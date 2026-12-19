@@ -1,0 +1,9 @@
+{
+  "id": "pure-tasks",
+  "name": "Pure Tasks",
+  "version": "1.0.0",
+  "minAppVersion": "1.4.0",
+  "description": "A clean, Apple Reminders & Todoist-inspired task manager for Obsidian with recurring schedules, reusable throwaway templates, board views, and Apple Reminders Today sync.",
+  "author": "Steve Sorensen",
+  "isDesktopOnly": false
+}

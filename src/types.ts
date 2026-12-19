@@ -1,0 +1,294 @@
+export type PriorityLevel = 0 | 1 | 2 | 3 | 4;
+
+export const PRIORITY_LABELS: Record<PriorityLevel, string> = {
+  4: "4 - Critical",
+  3: "3 - High",
+  2: "2 - Medium",
+  1: "1 - Low",
+  0: "0 - Someday",
+};
+
+export const DEFAULT_PRIORITY_COLORS: Record<PriorityLevel, string> = {
+  4: "#d1453b",
+  3: "#eb8909",
+  2: "#246fe0",
+  1: "#808080",
+  0: "#b5b5b5",
+};
+
+export interface DateColors {
+  overdue: string;
+  today: string;
+  upcoming: string;
+}
+
+export const DEFAULT_DATE_COLORS: DateColors = {
+  overdue: "#d1453b",
+  today: "#299438",
+  upcoming: "#692fc2",
+};
+
+export interface PureSubtask {
+  lineNumber: number;
+  title: string;
+  completed: boolean;
+}
+
+export interface PureTask {
+  id: string;
+  filePath: string;
+  lineNumber: number; // -1 for YAML task notes, >=0 for checklist line items
+  projectName: string;
+  projectFolder: string;
+  section: string;
+  title: string;
+  completed: boolean;
+  dueDate: string | null; // YYYY-MM-DD
+  dueTime: string | null; // HH:MM
+  recurrence: string | null; // e.g., "every day", "every 6 months"
+  priority: PriorityLevel; // 4 = Critical, 3 = High, 2 = Medium, 1 = Low, 0 = Someday
+  tags: string[];
+  notes: string[];
+  subtasks: PureSubtask[];
+  rawFrontmatter?: Record<string, unknown>;
+  isActiveChecklist?: boolean;
+  isYamlNote?: boolean;
+}
+
+export interface ProjectStyle {
+  icon?: string;
+  color?: string;
+}
+
+export interface PureProject {
+  name: string;
+  folderPath: string;
+  icon: string;
+  color: string;
+  sections: string[];
+  openCount: number;
+  isInbox: boolean;
+}
+
+export interface PureTemplate {
+  name: string;
+  filePath: string;
+  itemCount: number;
+}
+
+export interface PureActiveChecklist {
+  name: string;
+  filePath: string;
+  openCount: number;
+  totalCount: number;
+}
+
+export type PureThemeId =
+  | "moonstone"
+  | "indigo"
+  | "todoist"
+  | "tangerine"
+  | "kale"
+  | "blueberry"
+  | "lavender"
+  | "raspberry"
+  | "gold";
+
+export const ACCENT_PRESETS: Array<{ name: string; hex: string }> = [
+  { name: "Slate", hex: "#3f4a5a" },
+  { name: "Indigo", hex: "#2c2299" },
+  { name: "Red", hex: "#d1453b" },
+  { name: "Orange", hex: "#c96f00" },
+  { name: "Green", hex: "#297a36" },
+  { name: "Blue", hex: "#246fe0" },
+  { name: "Purple", hex: "#7856c2" },
+];
+
+export type SmartViewType = "today" | "scheduled" | "all" | "inbox";
+export type LayoutMode = "list" | "board" | "calendar" | "table";
+export type SortMode = "default" | "priority" | "dueDate" | "title";
+export type GroupMode = "default" | "none" | "project" | "priority" | "dueDate";
+export type DateFilterMode = "all" | "overdue" | "today" | "week" | "nodate";
+export type PriorityFilterMode = "all" | "4" | "3" | "2" | "1" | "0";
+
+export type FilterField =
+  | "project"
+  | "type"
+  | "priority"
+  | "dueDate"
+  | "recurrence"
+  | "tags"
+  | "subtasks"
+  | "yaml";
+
+export type FilterOperator =
+  | "is"
+  | "is_not"
+  | "contains"
+  | "gte"
+  | "lte"
+  | "has_priority"
+  | "no_priority"
+  | "overdue"
+  | "today"
+  | "next_7_days"
+  | "has_date"
+  | "no_date"
+  | "is_recurring"
+  | "not_recurring"
+  | "includes"
+  | "excludes"
+  | "has_any"
+  | "has_none"
+  | "has_open"
+  | "exists"
+  | "not_exists";
+
+export interface FilterRule {
+  field: FilterField;
+  operator: FilterOperator;
+  value?: string;
+  yamlKey?: string;
+}
+
+export interface SavedFilter {
+  id: string;
+  name: string;
+  matchMode: "all" | "any";
+  rules: FilterRule[];
+  favorite?: boolean;
+  defaultLayout?: LayoutMode;
+  defaultGroupMode?: GroupMode;
+  defaultSortMode?: SortMode;
+}
+
+export const DEFAULT_SAVED_FILTERS: SavedFilter[] = [
+  {
+    id: "flt-all-projects",
+    name: "All Projects",
+    matchMode: "all",
+    rules: [{ field: "project", operator: "is_not", value: "Inbox" }],
+    favorite: false,
+    defaultGroupMode: "project",
+  },
+  {
+    id: "flt-no-date",
+    name: "No Date",
+    matchMode: "all",
+    rules: [{ field: "dueDate", operator: "no_date" }],
+    favorite: false,
+  },
+  {
+    id: "flt-no-date-or-prio",
+    name: "No Date or Priority",
+    matchMode: "all",
+    rules: [
+      { field: "dueDate", operator: "no_date" },
+      { field: "priority", operator: "no_priority" },
+    ],
+    favorite: false,
+  },
+  {
+    id: "flt-prio-and-date",
+    name: "Priority & Date",
+    matchMode: "all",
+    rules: [
+      { field: "priority", operator: "has_priority" },
+      { field: "dueDate", operator: "has_date" },
+    ],
+    favorite: false,
+    defaultGroupMode: "priority",
+  },
+  {
+    id: "flt-prio-no-date",
+    name: "Priority & No Date",
+    matchMode: "all",
+    rules: [
+      { field: "priority", operator: "has_priority" },
+      { field: "dueDate", operator: "no_date" },
+    ],
+    favorite: false,
+    defaultGroupMode: "priority",
+  },
+  {
+    id: "flt-date-no-prio",
+    name: "Date No Priority",
+    matchMode: "all",
+    rules: [
+      { field: "dueDate", operator: "has_date" },
+      { field: "priority", operator: "no_priority" },
+    ],
+    favorite: false,
+  },
+  {
+    id: "flt-recurring",
+    name: "Recurring",
+    matchMode: "all",
+    rules: [{ field: "recurrence", operator: "is_recurring" }],
+    favorite: false,
+    defaultSortMode: "dueDate",
+  },
+];
+
+export type AiProvider = "gemini" | "openai" | "anthropic";
+
+export const DEFAULT_AI_MODELS: Record<AiProvider, string> = {
+  gemini: "gemini-2.5-flash",
+  openai: "gpt-4o-mini",
+  anthropic: "claude-3-5-haiku-latest",
+};
+
+export interface PureTasksSettings {
+  tasksFolder: string;
+  templatesFolder: string;
+  activeFolder: string;
+  includeProjectTodoFolders: boolean;
+  remindersSyncScript: string;
+  remindersListName: string;
+  showCompleted: boolean;
+  theme: PureThemeId;
+  accentColor: string;
+  monochromeSidebar: boolean;
+  sidebarCollapsed: boolean;
+  projectStyles: Record<string, ProjectStyle>;
+  priorityColors: Record<PriorityLevel, string>;
+  dateColors: DateColors;
+  savedFilters: SavedFilter[];
+  favoriteTags: string[];
+  favoriteProjects: string[];
+  aiProvider: AiProvider;
+  aiApiKey: string;
+  aiModel: string;
+}
+
+export const DEFAULT_SETTINGS: PureTasksSettings = {
+  tasksFolder: "Pure Tasks",
+  templatesFolder: "Pure Tasks/Templates",
+  activeFolder: "Pure Tasks/Active",
+  includeProjectTodoFolders: true,
+  remindersSyncScript: "/Users/Steve/GitHub/PureTasks/sync/sync_today_to_reminders.py",
+  remindersListName: "Today",
+  showCompleted: false,
+  theme: "moonstone",
+  accentColor: "#3f4a5a",
+  monochromeSidebar: true,
+  sidebarCollapsed: false,
+  projectStyles: {},
+  priorityColors: { ...DEFAULT_PRIORITY_COLORS },
+  dateColors: { ...DEFAULT_DATE_COLORS },
+  savedFilters: DEFAULT_SAVED_FILTERS.map((f) => ({ ...f, rules: f.rules.map((r) => ({ ...r })) })),
+  favoriteTags: [],
+  favoriteProjects: [],
+  aiProvider: "gemini",
+  aiApiKey: "",
+  aiModel: DEFAULT_AI_MODELS.gemini,
+};
+
+export type ViewFilter =
+  | { kind: "smart"; smart: SmartViewType }
+  | { kind: "project"; folderPath: string; name: string }
+  | { kind: "filtersHome" }
+  | { kind: "savedFilter"; filterId: string }
+  | { kind: "tag"; tag: string }
+  | { kind: "templates" }
+  | { kind: "active"; filePath: string; name: string };

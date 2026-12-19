@@ -1,0 +1,694 @@
+import { App, TFile, TFolder } from "obsidian";
+import {
+  PRIORITY_LABELS,
+  PriorityLevel,
+  PureActiveChecklist,
+  PureProject,
+  PureSubtask,
+  PureTask,
+  PureTasksSettings,
+  PureTemplate,
+} from "./types";
+import { computeNextOccurrence } from "./recurrence";
+
+const PROJECT_COLORS = [
+  "#007AFF", // Apple Blue
+  "#34C759", // Apple Green
+  "#FF9500", // Apple Orange
+  "#AF52DE", // Apple Purple
+  "#FF3B30", // Apple Red
+  "#5AC8FA", // Apple Teal
+];
+
+const CHECKBOX_RE = /^(\s*)-\s+\[([ xX])\]\s+(.*)$/;
+
+export function parsePriorityValue(val: unknown): PriorityLevel {
+  if (val === null || val === undefined) return 0;
+  const s = String(val).trim().toLowerCase();
+  if (!s) return 0;
+  if (s.includes("critical") || s.startsWith("4")) return 4;
+  if (s.includes("high") || s.startsWith("3")) return 3;
+  if (s.includes("medium") || s.startsWith("2")) return 2;
+  if (s.includes("low") || s.startsWith("1")) return 1;
+  return 0;
+}
+
+export function formatPriorityValue(priority: PriorityLevel): string {
+  return PRIORITY_LABELS[priority] ?? "0 - Someday";
+}
+
+export function sanitizeFilename(name: string): string {
+  return name
+    .replace(/[\\/:*?"<>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120) || "Untitled Task";
+}
+
+/**
+ * Extracts clean Markdown checkboxes (`- [ ]` / `- [x]`) from a note's body as subtasks.
+ */
+export function parseBodySubtasks(content: string): PureSubtask[] {
+  const lines = content.split(/\r?\n/);
+  const subtasks: PureSubtask[] = [];
+  let inFrontmatter = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (i === 0 && line.trim() === "---") {
+      inFrontmatter = true;
+      continue;
+    }
+    if (inFrontmatter) {
+      if (line.trim() === "---") inFrontmatter = false;
+      continue;
+    }
+    const m = line.match(CHECKBOX_RE);
+    if (!m) continue;
+    subtasks.push({
+      lineNumber: i,
+      completed: m[2].toLowerCase() === "x",
+      title: m[3].trim(),
+    });
+  }
+  return subtasks;
+}
+
+/**
+ * Extracts non-empty body summary lines (e.g., URLs or short notes) outside headings & checkboxes.
+ */
+function parseBodyNotes(content: string): string[] {
+  const lines = content.split(/\r?\n/);
+  const notes: string[] = [];
+  let inFrontmatter = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (i === 0 && line.trim() === "---") {
+      inFrontmatter = true;
+      continue;
+    }
+    if (inFrontmatter) {
+      if (line.trim() === "---") inFrontmatter = false;
+      continue;
+    }
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("#")) continue;
+    if (CHECKBOX_RE.test(line)) continue;
+    notes.push(trimmed);
+    if (notes.length >= 2) break;
+  }
+  return notes;
+}
+
+/**
+ * Parses a plain `- [ ]` Markdown checklist file (used for Templates & Active Checklists).
+ */
+export function parseChecklistFile(
+  content: string,
+  filePath: string,
+  projectName: string,
+  projectFolder: string
+): PureTask[] {
+  const lines = content.split(/\r?\n/);
+  const tasks: PureTask[] = [];
+  let currentSection = "";
+  let inFrontmatter = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (i === 0 && line.trim() === "---") {
+      inFrontmatter = true;
+      continue;
+    }
+    if (inFrontmatter) {
+      if (line.trim() === "---") inFrontmatter = false;
+      continue;
+    }
+    const secMatch = line.match(/^##\s+(.+)$/);
+    if (secMatch) {
+      currentSection = secMatch[1].trim();
+      continue;
+    }
+    const m = line.match(CHECKBOX_RE);
+    if (!m) continue;
+
+    tasks.push({
+      id: `${filePath}::${i}`,
+      filePath,
+      lineNumber: i,
+      projectName,
+      projectFolder,
+      section: currentSection,
+      title: m[3].trim(),
+      completed: m[2].toLowerCase() === "x",
+      dueDate: null,
+      dueTime: null,
+      recurrence: null,
+      priority: 0,
+      tags: [],
+      notes: [],
+      subtasks: [],
+      isActiveChecklist: true,
+      isYamlNote: false,
+    });
+  }
+  return tasks;
+}
+
+function normalizeTagsField(val: unknown): string[] {
+  if (!val) return [];
+  const arr = Array.isArray(val) ? val : typeof val === "string" ? val.split(/[\s,]+/) : [];
+  const seen = new Set<string>();
+  for (const raw of arr) {
+    const clean = String(raw).trim().replace(/^#/, "");
+    if (clean) seen.add(clean);
+  }
+  return Array.from(seen);
+}
+
+function normalizeDateField(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return val.toISOString().slice(0, 10);
+  }
+  const s = String(val).trim();
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : null;
+}
+
+export async function loadVaultData(
+  app: App,
+  settings: PureTasksSettings
+): Promise<{
+  tasks: PureTask[];
+  projects: PureProject[];
+  templates: PureTemplate[];
+  activeChecklists: PureActiveChecklist[];
+}> {
+  const tasks: PureTask[] = [];
+  const projectMap = new Map<string, PureProject>();
+  const templates: PureTemplate[] = [];
+  const activeChecklists: PureActiveChecklist[] = [];
+
+  const tasksRoot = settings.tasksFolder.replace(/\/+$/, "");
+  const templatesRoot = settings.templatesFolder.replace(/\/+$/, "");
+  const activeRoot = settings.activeFolder.replace(/\/+$/, "");
+
+  let colorIdx = 0;
+  const ensureProject = (name: string, folderPath: string, isInbox = false): PureProject => {
+    let proj = projectMap.get(folderPath);
+    if (!proj) {
+      const custom = settings.projectStyles?.[folderPath];
+      proj = {
+        name,
+        folderPath,
+        icon: custom?.icon || (isInbox ? "inbox" : "hash"),
+        color: custom?.color || (isInbox ? "#246fe0" : PROJECT_COLORS[colorIdx++ % PROJECT_COLORS.length]),
+        sections: [],
+        openCount: 0,
+        isInbox,
+      };
+      projectMap.set(folderPath, proj);
+    }
+    return proj;
+  };
+
+  // Discover all immediate subfolders under Pure Tasks as Projects (even if empty)
+  const rootAbstract = app.vault.getAbstractFileByPath(tasksRoot);
+  if (rootAbstract instanceof TFolder) {
+    const childFolders = rootAbstract.children
+      .filter((c): c is TFolder => c instanceof TFolder)
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const folder of childFolders) {
+      if (folder.path === templatesRoot || folder.path === activeRoot) continue;
+      const isInbox = folder.name.toLowerCase() === "inbox";
+      ensureProject(folder.name, folder.path, isInbox);
+    }
+  }
+
+  const allFiles = app.vault.getMarkdownFiles().sort((a, b) => a.path.localeCompare(b.path));
+
+  for (const file of allFiles) {
+    const parentPath = file.parent?.path ?? "";
+
+    // 1. Templates folder -> plain checklist templates
+    if (parentPath === templatesRoot) {
+      const content = await app.vault.cachedRead(file);
+      const tplItems = parseChecklistFile(content, file.path, file.basename, parentPath);
+      templates.push({ name: file.basename, filePath: file.path, itemCount: tplItems.length });
+      continue;
+    }
+
+    // 2. Active throwaway checklists folder -> plain checklist items
+    if (parentPath === activeRoot) {
+      const content = await app.vault.cachedRead(file);
+      const chkItems = parseChecklistFile(content, file.path, file.basename, parentPath);
+      tasks.push(...chkItems);
+      activeChecklists.push({
+        name: file.basename,
+        filePath: file.path,
+        openCount: chkItems.filter((t) => !t.completed).length,
+        totalCount: chkItems.length,
+      });
+      continue;
+    }
+
+    // 3. Any folder inside Pure Tasks/ -> Folder = Project, .md = YAML Task Note
+    if (file.path.startsWith(`${tasksRoot}/`)) {
+      const rel = file.path.slice(tasksRoot.length + 1);
+      const segments = rel.split("/");
+      if (segments.length < 2) {
+        // Skip loose files directly in Pure Tasks/ root
+        continue;
+      }
+      const projectName = segments[0];
+      const projectFolder = `${tasksRoot}/${projectName}`;
+      if (projectFolder === templatesRoot || projectFolder === activeRoot) continue;
+
+      const isInbox = projectName.toLowerCase() === "inbox";
+      const proj = ensureProject(projectName, projectFolder, isInbox);
+
+      const cache = app.metadataCache.getFileCache(file);
+      const fm = cache?.frontmatter ?? {};
+      const statusRaw = String(fm.status ?? "Todo").trim().toLowerCase();
+      if (statusRaw === "archived") continue;
+
+      const completed = statusRaw === "done" || statusRaw === "completed";
+      const subfolderSection = segments.length > 2 ? segments[1] : "";
+      const section = String(fm.section ?? fm.type ?? subfolderSection ?? "").trim();
+      if (section && !proj.sections.includes(section)) proj.sections.push(section);
+
+      const content = await app.vault.cachedRead(file);
+      const subtasks = parseBodySubtasks(content);
+      const notes = parseBodyNotes(content);
+
+      const dueDate = normalizeDateField(fm.due);
+      const dueTime = fm.due_time ? String(fm.due_time).trim() : null;
+      const recurrence = fm.recurrence ? String(fm.recurrence).trim() : null;
+      const priority = parsePriorityValue(fm.priority);
+      const tags = normalizeTagsField(fm.tags);
+      const title = fm.title ? String(fm.title).trim() : file.basename;
+
+      tasks.push({
+        id: file.path,
+        filePath: file.path,
+        lineNumber: -1,
+        projectName,
+        projectFolder,
+        section,
+        title,
+        completed,
+        dueDate,
+        dueTime,
+        recurrence,
+        priority,
+        tags,
+        notes,
+        subtasks,
+        rawFrontmatter: { ...fm },
+        isActiveChecklist: false,
+        isYamlNote: true,
+      });
+
+      if (!completed) proj.openCount++;
+      continue;
+    }
+
+    // 4. External Todo/ folders elsewhere in the vault (e.g., Phoenix/Todo/)
+    if (settings.includeProjectTodoFolders && /(^|\/)Todo$/i.test(parentPath)) {
+      const cache = app.metadataCache.getFileCache(file);
+      const fm = cache?.frontmatter;
+      if (!fm) continue;
+      const statusRaw = String(fm.status ?? "Todo").trim().toLowerCase();
+      if (statusRaw === "archived") continue;
+
+      const folderParts = parentPath.split("/");
+      const projectName = folderParts.length >= 2 ? `${folderParts[folderParts.length - 2]} Todo` : "Todo";
+      const proj = ensureProject(projectName, parentPath, false);
+
+      const completed = statusRaw === "done" || statusRaw === "completed";
+      const section = String(fm.section ?? fm.type ?? fm.task_type ?? "General").trim();
+      if (section && !proj.sections.includes(section)) proj.sections.push(section);
+
+      const content = await app.vault.cachedRead(file);
+      const subtasks = parseBodySubtasks(content);
+
+      tasks.push({
+        id: file.path,
+        filePath: file.path,
+        lineNumber: -1,
+        projectName,
+        projectFolder: parentPath,
+        section,
+        title: fm.title ? String(fm.title).trim() : file.basename,
+        completed,
+        dueDate: normalizeDateField(fm.due),
+        dueTime: fm.due_time ? String(fm.due_time).trim() : null,
+        recurrence: fm.recurrence ? String(fm.recurrence).trim() : null,
+        priority: parsePriorityValue(fm.priority),
+        tags: normalizeTagsField(fm.tags),
+        notes: [],
+        subtasks,
+        rawFrontmatter: { ...fm },
+        isActiveChecklist: false,
+        isYamlNote: true,
+      });
+
+      if (!completed) proj.openCount++;
+    }
+  }
+
+  const projects = Array.from(projectMap.values()).sort((a, b) => {
+    if (a.isInbox !== b.isInbox) return a.isInbox ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  return { tasks, projects, templates, activeChecklists };
+}
+
+export async function toggleTaskComplete(app: App, task: PureTask): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile)) return;
+
+  if (task.isYamlNote) {
+    await app.fileManager.processFrontMatter(file, (fm) => {
+      if (!task.completed && task.recurrence) {
+        const nextDue = computeNextOccurrence(task.dueDate, task.recurrence);
+        if (nextDue) {
+          fm.due = nextDue;
+          fm.status = "Todo";
+        } else {
+          fm.status = "Done";
+        }
+      } else {
+        fm.status = task.completed ? "Todo" : "Done";
+      }
+    });
+    return;
+  }
+
+  // Active checklist line item
+  const content = await app.vault.read(file);
+  const lines = content.split(/\r?\n/);
+  if (task.lineNumber < 0 || task.lineNumber >= lines.length) return;
+  const nextBox = task.completed ? " " : "x";
+  lines[task.lineNumber] = lines[task.lineNumber].replace(/^(\s*-\s+\[)[ xX](\])/, `$1${nextBox}$2`);
+  await app.vault.modify(file, lines.join("\n"));
+}
+
+export async function toggleSubtask(app: App, task: PureTask, subtask: PureSubtask): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile)) return;
+
+  const content = await app.vault.read(file);
+  const lines = content.split(/\r?\n/);
+  if (subtask.lineNumber < 0 || subtask.lineNumber >= lines.length) return;
+  const nextBox = subtask.completed ? " " : "x";
+  lines[subtask.lineNumber] = lines[subtask.lineNumber].replace(/^(\s*-\s+\[)[ xX](\])/, `$1${nextBox}$2`);
+  await app.vault.modify(file, lines.join("\n"));
+}
+
+export async function updateTaskDue(app: App, task: PureTask, newDueDate: string | null): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile) || !task.isYamlNote) return;
+
+  await app.fileManager.processFrontMatter(file, (fm) => {
+    if (newDueDate) {
+      fm.due = newDueDate;
+    } else {
+      delete fm.due;
+    }
+  });
+}
+
+export async function updateTaskPriority(app: App, task: PureTask, priority: PriorityLevel): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile) || !task.isYamlNote) return;
+
+  await app.fileManager.processFrontMatter(file, (fm) => {
+    fm.priority = formatPriorityValue(priority);
+  });
+}
+
+export async function updateTaskSchedule(
+  app: App,
+  task: PureTask,
+  opts: { dueDate?: string | null; dueTime?: string | null; recurrence?: string | null }
+): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile) || !task.isYamlNote) return;
+
+  await app.fileManager.processFrontMatter(file, (fm) => {
+    if (opts.dueDate !== undefined) {
+      if (opts.dueDate) fm.due = opts.dueDate;
+      else delete fm.due;
+    }
+    if (opts.dueTime !== undefined) {
+      if (opts.dueTime) fm.due_time = opts.dueTime;
+      else delete fm.due_time;
+    }
+    if (opts.recurrence !== undefined) {
+      if (opts.recurrence && opts.recurrence.trim()) fm.recurrence = opts.recurrence.trim();
+      else delete fm.recurrence;
+    }
+  });
+}
+
+export async function updateTaskTags(app: App, task: PureTask, tags: string[]): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile) || !task.isYamlNote) return;
+  const clean = Array.from(new Set(tags.map((t) => t.trim().replace(/^#/, "")).filter(Boolean)));
+
+  await app.fileManager.processFrontMatter(file, (fm) => {
+    if (clean.length > 0) {
+      fm.tags = clean;
+    } else {
+      delete fm.tags;
+    }
+  });
+}
+
+export async function renameTask(app: App, task: PureTask, newTitle: string): Promise<string> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile) || !task.isYamlNote) return task.filePath;
+  const trimmed = newTitle.trim();
+  if (!trimmed || trimmed === task.title) return task.filePath;
+
+  const parent = file.parent?.path ?? "";
+  const safe = sanitizeFilename(trimmed);
+  let newPath = parent ? `${parent}/${safe}.md` : `${safe}.md`;
+  if (newPath !== file.path) {
+    let counter = 2;
+    while (app.vault.getAbstractFileByPath(newPath)) {
+      newPath = parent ? `${parent}/${safe} ${counter++}.md` : `${safe} ${counter++}.md`;
+    }
+    await app.fileManager.renameFile(file, newPath);
+  }
+  await app.fileManager.processFrontMatter(file, (fm) => {
+    if (fm.title !== undefined) fm.title = trimmed;
+  });
+  return file.path;
+}
+
+export async function addSubtask(app: App, task: PureTask, subtaskTitle: string): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile)) return;
+  const trimmed = subtaskTitle.trim();
+  if (!trimmed) return;
+  const content = await app.vault.read(file);
+  const base = content.replace(/\s+$/, "");
+  await app.vault.modify(file, `${base}\n- [ ] ${trimmed}\n`);
+}
+
+function splitFrontmatter(content: string): { frontmatter: string; body: string } {
+  const match = content.match(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/);
+  if (!match) return { frontmatter: "", body: content };
+  return { frontmatter: match[0], body: content.slice(match[0].length) };
+}
+
+/**
+ * Reads the note body prose (excluding YAML frontmatter and checkbox sub-task lines).
+ */
+export async function readTaskNoteBody(app: App, task: PureTask): Promise<string> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile)) return "";
+  const content = await app.vault.cachedRead(file);
+  const { body } = splitFrontmatter(content);
+  const proseLines = body.split(/\r?\n/).filter((line) => !CHECKBOX_RE.test(line));
+  return proseLines.join("\n").trim();
+}
+
+/**
+ * Updates the note body prose while preserving YAML frontmatter and all checkbox sub-task lines.
+ */
+export async function writeTaskNoteBody(app: App, task: PureTask, newBody: string): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile)) return;
+  const content = await app.vault.read(file);
+  const { frontmatter, body } = splitFrontmatter(content);
+  const checkboxLines = body.split(/\r?\n/).filter((line) => CHECKBOX_RE.test(line));
+  const cleanBody = newBody.trim();
+
+  const parts: string[] = [];
+  if (cleanBody) parts.push(cleanBody);
+  if (checkboxLines.length > 0) parts.push(checkboxLines.join("\n"));
+
+  const prefix = frontmatter
+    ? frontmatter.endsWith("\n")
+      ? frontmatter
+      : `${frontmatter}\n`
+    : "";
+  const bodyBlock = parts.length > 0 ? `\n${parts.join("\n\n")}\n` : "\n";
+  await app.vault.modify(file, `${prefix}${bodyBlock}`);
+}
+
+export async function updateTaskType(app: App, task: PureTask, newType: string | null): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile) || !task.isYamlNote) return;
+
+  await app.fileManager.processFrontMatter(file, (fm) => {
+    const useSection = fm.section !== undefined && fm.type === undefined;
+    if (newType && newType.trim()) {
+      if (useSection) {
+        fm.section = newType.trim();
+      } else {
+        fm.type = newType.trim();
+      }
+    } else {
+      delete fm.type;
+      delete fm.section;
+    }
+  });
+}
+
+export async function deleteTask(app: App, task: PureTask): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile)) return;
+
+  if (task.isYamlNote) {
+    await app.vault.trash(file, true);
+    return;
+  }
+
+  // Active checklist line item
+  const content = await app.vault.read(file);
+  const lines = content.split(/\r?\n/);
+  if (task.lineNumber < 0 || task.lineNumber >= lines.length) return;
+  lines.splice(task.lineNumber, 1);
+  await app.vault.modify(file, lines.join("\n"));
+}
+
+export async function createTaskNote(
+  app: App,
+  folderPath: string,
+  section: string,
+  task: Pick<PureTask, "title" | "dueDate" | "dueTime" | "recurrence" | "priority">,
+  bodyNotes: string[] = []
+): Promise<string> {
+  const cleanFolder = folderPath.replace(/\/+$/, "");
+  if (!(app.vault.getAbstractFileByPath(cleanFolder) instanceof TFolder)) {
+    await app.vault.createFolder(cleanFolder);
+  }
+
+  const baseName = sanitizeFilename(task.title);
+  let targetPath = `${cleanFolder}/${baseName}.md`;
+  let counter = 2;
+  while (app.vault.getAbstractFileByPath(targetPath)) {
+    targetPath = `${cleanFolder}/${baseName} ${counter++}.md`;
+  }
+
+  const fmLines: string[] = ["---", "status: Todo"];
+  if (section) fmLines.push(`section: ${section}`);
+  if (task.dueDate) fmLines.push(`due: ${task.dueDate}`);
+  if (task.dueTime) fmLines.push(`due_time: "${task.dueTime}"`);
+  if (task.recurrence) fmLines.push(`recurrence: ${task.recurrence}`);
+  if (task.priority > 0) fmLines.push(`priority: ${formatPriorityValue(task.priority)}`);
+  fmLines.push("---", "");
+
+  if (bodyNotes.length > 0) {
+    fmLines.push(...bodyNotes, "");
+  }
+
+  await app.vault.create(targetPath, fmLines.join("\n"));
+  return targetPath;
+}
+
+export async function addChecklistItem(app: App, filePath: string, title: string): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(filePath);
+  if (!(file instanceof TFile)) return;
+  const content = await app.vault.read(file);
+  const trimmed = content.replace(/\s+$/, "");
+  await app.vault.modify(file, `${trimmed}\n- [ ] ${title.trim()}\n`);
+}
+
+/**
+ * Moves a YAML task note to a target project folder and/or updates its YAML section.
+ */
+export async function moveTask(
+  app: App,
+  task: PureTask,
+  targetProjectFolder: string,
+  targetSection: string
+): Promise<string> {
+  if (!task.isYamlNote) return task.filePath;
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile)) return task.filePath;
+
+  const cleanTargetFolder = targetProjectFolder.replace(/\/+$/, "");
+  const currentParent = file.parent?.path ?? "";
+
+  if (currentParent !== cleanTargetFolder) {
+    if (!(app.vault.getAbstractFileByPath(cleanTargetFolder) instanceof TFolder)) {
+      await app.vault.createFolder(cleanTargetFolder);
+    }
+    let newPath = `${cleanTargetFolder}/${file.name}`;
+    let counter = 2;
+    while (app.vault.getAbstractFileByPath(newPath)) {
+      newPath = `${cleanTargetFolder}/${file.basename} ${counter++}.md`;
+    }
+    await app.fileManager.renameFile(file, newPath);
+  }
+
+  await app.fileManager.processFrontMatter(file, (fm) => {
+    const useSection = fm.section !== undefined && fm.type === undefined;
+    if (targetSection && targetSection !== "General") {
+      if (useSection) fm.section = targetSection;
+      else fm.type = targetSection;
+    } else {
+      delete fm.section;
+      delete fm.type;
+    }
+  });
+  return file.path;
+}
+
+export async function runTemplate(app: App, template: PureTemplate, activeFolder: string): Promise<string> {
+  const src = app.vault.getAbstractFileByPath(template.filePath);
+  if (!(src instanceof TFile)) throw new Error("Template not found");
+
+  const folder = activeFolder.replace(/\/+$/, "");
+  if (!(app.vault.getAbstractFileByPath(folder) instanceof TFolder)) {
+    await app.vault.createFolder(folder);
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  let targetPath = `${folder}/${template.name} (${today}).md`;
+  let counter = 2;
+  while (app.vault.getAbstractFileByPath(targetPath)) {
+    targetPath = `${folder}/${template.name} (${today} #${counter++}).md`;
+  }
+
+  const content = await app.vault.read(src);
+  await app.vault.create(targetPath, content);
+  return targetPath;
+}
+
+export async function discardActiveChecklist(app: App, filePath: string): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(filePath);
+  if (file instanceof TFile) {
+    await app.vault.trash(file, true);
+  }
+}

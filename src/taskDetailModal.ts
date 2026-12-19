@@ -1,0 +1,1259 @@
+import { App, Menu, Modal, Notice, setIcon } from "obsidian";
+import type PureTasksPlugin from "./main";
+import { askTaskAssistant, isAiEnabled, suggestTagsForTask, TaskAiResult } from "./ai";
+import {
+  DEFAULT_PRIORITY_COLORS,
+  PRIORITY_LABELS,
+  PriorityLevel,
+  PureProject,
+  PureTask,
+} from "./types";
+import {
+  addSubtask,
+  deleteTask,
+  loadVaultData,
+  moveTask,
+  readTaskNoteBody,
+  renameTask,
+  toggleSubtask,
+  toggleTaskComplete,
+  updateTaskPriority,
+  updateTaskSchedule,
+  updateTaskTags,
+  updateTaskType,
+  writeTaskNoteBody,
+} from "./parser";
+import { addDays, formatDateISO, formatOrdinal, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
+
+const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const FULL_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const FULL_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+function formatHumanTime(hhmm: string): string {
+  const m = hhmm.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return hhmm;
+  let h = parseInt(m[1], 10);
+  const min = m[2];
+  const ampm = h >= 12 ? "PM" : "AM";
+  h = h % 12 || 12;
+  return `${h}:${min} ${ampm}`;
+}
+
+function formatHumanDate(iso: string): string {
+  const today = todayISO();
+  if (iso === today) return "Today";
+  const tDate = parseDateISO(today);
+  const d = parseDateISO(iso);
+  const diffDays = Math.round((d.getTime() - tDate.getTime()) / 86400000);
+  if (diffDays === 1) return "Tomorrow";
+  if (diffDays === -1) return "Yesterday";
+  if (diffDays > 1 && diffDays <= 6) {
+    return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d.getDay()];
+  }
+  const sameYear = d.getFullYear() === tDate.getFullYear();
+  return sameYear ? `${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}` : `${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+}
+
+function formatShortPresetDate(iso: string): string {
+  const d = parseDateISO(iso);
+  return `${SHORT_DAYS[d.getDay()]} ${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+function nextWeekdayISO(targetDow: number, minDaysAhead = 1): string {
+  const base = parseDateISO(todayISO());
+  for (let i = minDaysAhead; i <= 14; i++) {
+    const cand = addDays(base, i);
+    if (cand.getDay() === targetDow) return formatDateISO(cand);
+  }
+  return formatDateISO(addDays(base, 7));
+}
+
+export class TaskDetailModal extends Modal {
+  private plugin: PureTasksPlugin;
+  private taskPath: string;
+  private task: PureTask;
+  private allTasks: PureTask[];
+  private projects: PureProject[];
+  private onChanged: () => Promise<void>;
+
+  private datePickerOpen = false;
+  private calYear: number;
+  private calMonth: number;
+  private addingSubtask = false;
+  private addingTag = false;
+  private addingType = false;
+  private editingTime = false;
+  private noteBody = "";
+  private noteBodyLoaded = false;
+  private noteSavedFlash = false;
+  private aiPanelOpen = false;
+  private aiPrompt = "";
+  private aiResult: TaskAiResult | null = null;
+  private aiLoading = false;
+  private aiTagSuggestions: string[] = [];
+  private aiTagLoading = false;
+
+  constructor(
+    app: App,
+    plugin: PureTasksPlugin,
+    task: PureTask,
+    allTasks: PureTask[],
+    projects: PureProject[],
+    onChanged: () => Promise<void>,
+    openDatePicker = false
+  ) {
+    super(app);
+    this.plugin = plugin;
+    this.task = task;
+    this.taskPath = task.filePath;
+    this.allTasks = allTasks;
+    this.projects = projects;
+    this.onChanged = onChanged;
+    this.datePickerOpen = openDatePicker;
+
+    const refDate = task.dueDate ? parseDateISO(task.dueDate) : new Date();
+    this.calYear = refDate.getFullYear();
+    this.calMonth = refDate.getMonth();
+  }
+
+  onOpen(): void {
+    this.modalEl.addClass("pt-detail-modal-shell");
+    const accent = this.plugin.settings.accentColor || "#3f4a5a";
+    this.contentEl.style.setProperty("--pt-accent", accent);
+    this.contentEl.style.setProperty("--pt-accent-soft", `color-mix(in srgb, ${accent} 12%, transparent)`);
+    const pColors = this.plugin.settings.priorityColors || DEFAULT_PRIORITY_COLORS;
+    for (const lvl of [0, 1, 2, 3, 4] as PriorityLevel[]) {
+      this.contentEl.style.setProperty(`--pt-prio-${lvl}`, pColors[lvl] || DEFAULT_PRIORITY_COLORS[lvl]);
+    }
+    this.render();
+    void this.loadNoteBody();
+  }
+
+  private async loadNoteBody(): Promise<void> {
+    this.noteBody = await readTaskNoteBody(this.app, this.task);
+    this.noteBodyLoaded = true;
+    this.render();
+  }
+
+  private collectVaultTags(): string[] {
+    const set = new Set<string>();
+    for (const t of this.allTasks) {
+      for (const tg of t.tags) set.add(tg);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }
+
+  private async runAiAssistant(instruction: string): Promise<void> {
+    const trimmed = instruction.trim();
+    if (!trimmed) return;
+    this.aiPrompt = trimmed;
+    this.aiLoading = true;
+    this.aiPanelOpen = true;
+    this.render();
+    try {
+      const body = this.noteBodyLoaded ? this.noteBody : await readTaskNoteBody(this.app, this.task);
+      this.aiResult = await askTaskAssistant(this.plugin.settings, this.task, trimmed, {
+        noteBody: body,
+        existingVaultTags: this.collectVaultTags(),
+      });
+      const hasAnything =
+        Boolean(this.aiResult.noteContent) ||
+        Boolean(this.aiResult.subtasks?.length) ||
+        Boolean(this.aiResult.tags?.length);
+      if (!hasAnything) {
+        new Notice("AI returned no changes for this prompt.");
+      }
+    } catch (err) {
+      new Notice(err instanceof Error ? err.message : String(err));
+    } finally {
+      this.aiLoading = false;
+      this.render();
+    }
+  }
+
+  private async reloadTask(newPath?: string): Promise<void> {
+    if (newPath) this.taskPath = newPath;
+    // Brief yield so Obsidian's metadataCache reflects frontmatter changes
+    await new Promise((r) => setTimeout(r, 80));
+    const data = await loadVaultData(this.app, this.plugin.settings);
+    this.allTasks = data.tasks;
+    this.projects = data.projects;
+    const found = data.tasks.find((t) => t.filePath === this.taskPath);
+    if (found) {
+      this.task = found;
+    }
+    this.noteBody = await readTaskNoteBody(this.app, this.task);
+    this.noteBodyLoaded = true;
+    await this.onChanged();
+    this.render();
+  }
+
+  private render(): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass("pt-detail-modal");
+
+    const task = this.task;
+    const currentProj = this.projects.find((p) => p.folderPath === task.projectFolder);
+
+    // --- TOP HEADER BAR ---
+    const topBar = contentEl.createDiv({ cls: "pt-detail-top" });
+    const crumb = topBar.createDiv({ cls: "pt-detail-crumb" });
+    const crumbIco = crumb.createSpan({ cls: "pt-detail-crumb-ico" });
+    setIcon(crumbIco, currentProj?.icon || (currentProj?.isInbox ? "inbox" : "hash"));
+    if (currentProj && !this.plugin.settings.monochromeSidebar) {
+      crumbIco.style.color = currentProj.color;
+    }
+    crumb.createSpan({ text: task.projectName });
+    if (task.section) {
+      crumb.createSpan({ cls: "pt-detail-crumb-sep", text: "/" });
+      crumb.createSpan({ text: task.section });
+    }
+
+    const topActs = topBar.createDiv({ cls: "pt-detail-top-acts" });
+    const openNoteBtn = topActs.createEl("button", {
+      cls: "pt-mini-btn",
+      attr: { title: "Open Markdown note", "aria-label": "Open Markdown note" },
+    });
+    setIcon(openNoteBtn, "file-text");
+    openNoteBtn.addEventListener("click", () => {
+      this.close();
+      this.app.workspace.openLinkText(task.filePath, "", false);
+    });
+
+    const delBtn = topActs.createEl("button", {
+      cls: "pt-mini-btn pt-mini-danger",
+      attr: { title: "Delete task", "aria-label": "Delete task" },
+    });
+    setIcon(delBtn, "trash-2");
+    delBtn.addEventListener("click", async () => {
+      await deleteTask(this.app, task);
+      this.close();
+      await this.onChanged();
+    });
+
+
+
+    // --- TWO-COLUMN BODY ---
+    const grid = contentEl.createDiv({ cls: "pt-detail-grid" });
+    const leftPane = grid.createDiv({ cls: "pt-detail-left" });
+    const rightPane = grid.createDiv({ cls: "pt-detail-right" });
+
+    // --- LEFT PANE: Title + Subtasks ---
+    const titleRow = leftPane.createDiv({ cls: "pt-detail-title-row" });
+    const cb = titleRow.createEl("button", {
+      cls: `pt-check pt-check-p${task.priority} ${task.completed ? "is-checked" : ""}`,
+      attr: { "aria-label": `Complete ${task.title}` },
+    });
+    cb.addEventListener("click", async () => {
+      await toggleTaskComplete(this.app, task);
+      if (!task.completed && task.recurrence) {
+        new Notice(`Rescheduled "${task.title}" (${task.recurrence})`);
+      }
+      await this.reloadTask();
+    });
+
+    const titleInput = titleRow.createEl("input", {
+      cls: `pt-detail-title-input ${task.completed ? "is-done" : ""}`,
+      attr: { type: "text", value: task.title, "aria-label": "Task title" },
+    });
+    const commitTitle = async () => {
+      const next = titleInput.value.trim();
+      if (!next || next === task.title) {
+        titleInput.value = task.title;
+        return;
+      }
+      const nextPath = await renameTask(this.app, task, next);
+      await this.reloadTask(nextPath);
+    };
+    titleInput.addEventListener("blur", commitTitle);
+    titleInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        titleInput.blur();
+      }
+    });
+
+    // Subtasks
+    const subWrap = leftPane.createDiv({ cls: "pt-detail-subtasks" });
+    if (task.subtasks.length > 0) {
+      const doneCount = task.subtasks.filter((s) => s.completed).length;
+      subWrap.createDiv({
+        cls: "pt-detail-sub-head",
+        text: `Sub-tasks (${doneCount}/${task.subtasks.length})`,
+      });
+      for (const sub of task.subtasks) {
+        const sRow = subWrap.createDiv({ cls: `pt-subtask-row ${sub.completed ? "is-done" : ""}` });
+        const sCb = sRow.createEl("button", {
+          cls: `pt-subtask-check ${sub.completed ? "is-checked" : ""}`,
+          attr: { "aria-label": `Toggle subtask ${sub.title}` },
+        });
+        sCb.addEventListener("click", async () => {
+          await toggleSubtask(this.app, task, sub);
+          await this.reloadTask();
+        });
+        sRow.createSpan({ cls: "pt-subtask-text", text: sub.title });
+      }
+    }
+
+    if (this.addingSubtask) {
+      const addBox = subWrap.createDiv({ cls: "pt-detail-sub-editor" });
+      const subInput = addBox.createEl("input", {
+        cls: "pt-quick-input",
+        attr: { type: "text", placeholder: "Sub-task name..." },
+      });
+      const subBtns = addBox.createDiv({ cls: "pt-detail-sub-btns" });
+      const cancelSub = subBtns.createEl("button", { cls: "pt-btn", text: "Cancel" });
+      const saveSub = subBtns.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Add" });
+
+      const submitSub = async () => {
+        const val = subInput.value.trim();
+        if (!val) return;
+        await addSubtask(this.app, task, val);
+        this.addingSubtask = false;
+        await this.reloadTask();
+      };
+      cancelSub.addEventListener("click", () => {
+        this.addingSubtask = false;
+        this.render();
+      });
+      saveSub.addEventListener("click", submitSub);
+      subInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submitSub();
+        } else if (e.key === "Escape") {
+          this.addingSubtask = false;
+          this.render();
+        }
+      });
+      setTimeout(() => subInput.focus(), 10);
+    } else {
+      const subActs = subWrap.createDiv({ cls: "pt-detail-sub-actions" });
+      const addSubBtn = subActs.createEl("button", { cls: "pt-inline-add-btn" });
+      const plusIco = addSubBtn.createSpan({ cls: "pt-inline-add-ico" });
+      setIcon(plusIco, "plus");
+      addSubBtn.createSpan({ text: "Add sub-task" });
+      addSubBtn.addEventListener("click", () => {
+        this.addingSubtask = true;
+        this.render();
+      });
+
+      if (isAiEnabled(this.plugin.settings)) {
+        const aiBtn = subActs.createEl("button", {
+          cls: `pt-inline-add-btn pt-ai-sub-btn ${this.aiPanelOpen ? "is-active" : ""}`,
+          attr: { title: "Ask AI about this note" },
+        });
+        const aiIco = aiBtn.createSpan({ cls: "pt-inline-add-ico" });
+        setIcon(aiIco, "sparkles");
+        aiBtn.createSpan({ text: this.aiLoading ? "Thinking..." : "Ask AI" });
+        aiBtn.addEventListener("click", () => {
+          this.aiPanelOpen = !this.aiPanelOpen;
+          this.render();
+        });
+      }
+    }
+
+    // Inline context-aware AI Assistant drawer
+    if (isAiEnabled(this.plugin.settings) && this.aiPanelOpen) {
+      const aiBox = subWrap.createDiv({ cls: "pt-ai-drawer" });
+      const chipRow = aiBox.createDiv({ cls: "pt-ai-chips" });
+      const quickChips: Array<{ label: string; prompt: string }> = [
+        { label: "Fill in description", prompt: "Write a concise, helpful description and key details for this item." },
+        { label: "Suggest sub-tasks", prompt: "Suggest 4 to 6 concrete, actionable sub-tasks for this item." },
+        { label: "Suggest tags", prompt: "Suggest relevant tags for this note, strongly preferring my existing vault tags." },
+      ];
+      for (const chip of quickChips) {
+        const cBtn = chipRow.createEl("button", { cls: "pt-ai-chip", text: chip.label });
+        if (this.aiLoading) cBtn.disabled = true;
+        cBtn.addEventListener("click", () => void this.runAiAssistant(chip.prompt));
+      }
+
+      const promptRow = aiBox.createDiv({ cls: "pt-ai-prompt-row" });
+      const promptInput = promptRow.createEl("input", {
+        cls: "pt-quick-input pt-ai-prompt-input",
+        attr: {
+          type: "text",
+          placeholder: 'Ask AI (e.g. "Fill in a description of this show", "Add subtasks")...',
+        },
+      });
+      promptInput.value = this.aiPrompt;
+      promptInput.disabled = this.aiLoading;
+      promptInput.addEventListener("input", () => {
+        this.aiPrompt = promptInput.value;
+      });
+      promptInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void this.runAiAssistant(promptInput.value);
+        } else if (e.key === "Escape") {
+          this.aiPanelOpen = false;
+          this.render();
+        }
+      });
+
+      const runBtn = promptRow.createEl("button", {
+        cls: "pt-btn pt-btn-primary pt-ai-run-btn",
+        text: this.aiLoading ? "..." : "Run",
+      });
+      runBtn.disabled = this.aiLoading;
+      runBtn.addEventListener("click", () => void this.runAiAssistant(promptInput.value));
+
+      if (this.aiResult) {
+        const res = this.aiResult;
+        const sugBox = aiBox.createDiv({ cls: "pt-ai-suggest-box" });
+        const sugHead = sugBox.createDiv({ cls: "pt-ai-suggest-head" });
+        sugHead.createSpan({ text: "AI Result" });
+        const dismissBtn = sugHead.createEl("button", { cls: "pt-link-btn", text: "Dismiss" });
+        dismissBtn.addEventListener("click", () => {
+          this.aiResult = null;
+          this.render();
+        });
+
+        if (res.noteContent) {
+          sugBox.createDiv({ cls: "pt-ai-note-preview", text: res.noteContent });
+          const noteActs = sugBox.createDiv({ cls: "pt-ai-note-acts" });
+          if (this.noteBody.trim()) {
+            const appendBtn = noteActs.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Append to Note" });
+            appendBtn.addEventListener("click", async () => {
+              const combined = `${this.noteBody.trim()}\n\n${res.noteContent!}`;
+              await writeTaskNoteBody(this.app, this.task, combined);
+              this.aiResult = { ...res, noteContent: undefined };
+              if (!this.aiResult.subtasks?.length && !this.aiResult.tags?.length) this.aiResult = null;
+              await this.reloadTask();
+            });
+            const replaceBtn = noteActs.createEl("button", { cls: "pt-btn", text: "Replace Note" });
+            replaceBtn.addEventListener("click", async () => {
+              await writeTaskNoteBody(this.app, this.task, res.noteContent!);
+              this.aiResult = { ...res, noteContent: undefined };
+              if (!this.aiResult.subtasks?.length && !this.aiResult.tags?.length) this.aiResult = null;
+              await this.reloadTask();
+            });
+          } else {
+            const insertBtn = noteActs.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Insert into Note" });
+            insertBtn.addEventListener("click", async () => {
+              await writeTaskNoteBody(this.app, this.task, res.noteContent!);
+              this.aiResult = { ...res, noteContent: undefined };
+              if (!this.aiResult.subtasks?.length && !this.aiResult.tags?.length) this.aiResult = null;
+              await this.reloadTask();
+            });
+          }
+        }
+
+        if (res.subtasks && res.subtasks.length > 0) {
+          const subHead = sugBox.createDiv({ cls: "pt-ai-sub-section-head" });
+          subHead.createSpan({ text: "Suggested Sub-tasks" });
+          const addAllSub = subHead.createEl("button", { cls: "pt-link-btn", text: "Add all" });
+          addAllSub.addEventListener("click", async () => {
+            const toAdd = [...(res.subtasks || [])];
+            this.aiResult = { ...res, subtasks: undefined };
+            if (!this.aiResult.noteContent && !this.aiResult.tags?.length) this.aiResult = null;
+            for (const s of toAdd) await addSubtask(this.app, this.task, s);
+            await this.reloadTask();
+          });
+          for (const s of res.subtasks) {
+            const itemBtn = sugBox.createEl("button", { cls: "pt-ai-suggest-item" });
+            itemBtn.createSpan({ cls: "pt-ai-suggest-plus", text: "+" });
+            itemBtn.createSpan({ text: s });
+            itemBtn.addEventListener("click", async () => {
+              const remaining = (res.subtasks || []).filter((x) => x !== s);
+              this.aiResult = { ...res, subtasks: remaining.length ? remaining : undefined };
+              if (!this.aiResult.noteContent && !this.aiResult.subtasks?.length && !this.aiResult.tags?.length) {
+                this.aiResult = null;
+              }
+              await addSubtask(this.app, this.task, s);
+              await this.reloadTask();
+            });
+          }
+        }
+
+        if (res.tags && res.tags.length > 0) {
+          const tagHead = sugBox.createDiv({ cls: "pt-ai-sub-section-head" });
+          tagHead.createSpan({ text: "Suggested Tags" });
+          const addAllTags = tagHead.createEl("button", { cls: "pt-link-btn", text: "Add all" });
+          addAllTags.addEventListener("click", async () => {
+            const nextTags = Array.from(new Set([...this.task.tags, ...(res.tags || [])]));
+            this.aiResult = { ...res, tags: undefined };
+            if (!this.aiResult.noteContent && !this.aiResult.subtasks?.length) this.aiResult = null;
+            await updateTaskTags(this.app, this.task, nextTags);
+            await this.reloadTask();
+          });
+          const tagChips = sugBox.createDiv({ cls: "pt-tag-suggestions" });
+          for (const tg of res.tags) {
+            const tBtn = tagChips.createEl("button", { cls: "pt-tag-sug", text: `+ #${tg}` });
+            tBtn.addEventListener("click", async () => {
+              const remaining = (res.tags || []).filter((x) => x !== tg);
+              this.aiResult = { ...res, tags: remaining.length ? remaining : undefined };
+              if (!this.aiResult.noteContent && !this.aiResult.subtasks?.length && !this.aiResult.tags?.length) {
+                this.aiResult = null;
+              }
+              await updateTaskTags(this.app, this.task, Array.from(new Set([...this.task.tags, tg])));
+              await this.reloadTask();
+            });
+          }
+        }
+      }
+    }
+
+    // Note Contents box (below sub-tasks)
+    const noteWrap = leftPane.createDiv({ cls: "pt-detail-notes" });
+    const noteHead = noteWrap.createDiv({ cls: "pt-detail-note-head" });
+    noteHead.createSpan({ cls: "pt-detail-sub-head", text: "Notes" });
+    if (this.noteSavedFlash) {
+      noteHead.createSpan({ cls: "pt-detail-note-saved", text: "Saved" });
+    }
+    const noteArea = noteWrap.createEl("textarea", {
+      cls: "pt-detail-note-box",
+      attr: {
+        rows: "6",
+        placeholder: "Add notes, links, or a description...",
+      },
+    });
+    noteArea.value = this.noteBody;
+    noteArea.addEventListener("input", () => {
+      this.noteBody = noteArea.value;
+    });
+    noteArea.addEventListener("blur", async () => {
+      if (!this.noteBodyLoaded) return;
+      await writeTaskNoteBody(this.app, this.task, noteArea.value);
+      this.noteSavedFlash = true;
+      await this.onChanged();
+      this.render();
+      setTimeout(() => {
+        this.noteSavedFlash = false;
+        if (this.modalEl.isConnected) {
+          const badge = this.contentEl.querySelector(".pt-detail-note-saved");
+          if (badge) badge.remove();
+        }
+      }, 1800);
+    });
+
+    // --- RIGHT SIDEBAR: Project, Type, Date, Priority, Tags ---
+    // 1. Project
+    const projField = rightPane.createDiv({ cls: "pt-detail-field" });
+    projField.createDiv({ cls: "pt-detail-label", text: "Project" });
+    const projBtn = projField.createEl("button", { cls: "pt-detail-row-btn" });
+    const pIco = projBtn.createSpan({ cls: "pt-detail-row-ico" });
+    setIcon(pIco, currentProj?.icon || (currentProj?.isInbox ? "inbox" : "hash"));
+    if (currentProj && !this.plugin.settings.monochromeSidebar) {
+      pIco.style.color = currentProj.color;
+    }
+    projBtn.createSpan({ text: task.projectName });
+    projBtn.addEventListener("click", (e) => {
+      const menu = new Menu();
+      for (const p of this.projects) {
+        menu.addItem((item) =>
+          item
+            .setTitle(p.name)
+            .setIcon(p.icon || (p.isInbox ? "inbox" : "hash"))
+            .setChecked(p.folderPath === task.projectFolder)
+            .onClick(async () => {
+              if (p.folderPath === task.projectFolder) return;
+              const nextPath = await moveTask(this.app, task, p.folderPath, task.section);
+              await this.reloadTask(nextPath);
+            })
+        );
+      }
+      menu.showAtMouseEvent(e);
+    });
+
+    // 2. Type (YAML type / section)
+    const typeField = rightPane.createDiv({ cls: "pt-detail-field" });
+    typeField.createDiv({ cls: "pt-detail-label", text: "Type" });
+    if (this.addingType) {
+      const tRow = typeField.createDiv({ cls: "pt-detail-inline-form" });
+      const tInput = tRow.createEl("input", {
+        cls: "pt-quick-input pt-detail-mini-input",
+        attr: { type: "text", placeholder: "New type..." },
+      });
+      const saveT = async () => {
+        const val = tInput.value.trim();
+        this.addingType = false;
+        if (val) {
+          await updateTaskType(this.app, task, val);
+          await this.reloadTask();
+        } else {
+          this.render();
+        }
+      };
+      tInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          saveT();
+        } else if (e.key === "Escape") {
+          this.addingType = false;
+          this.render();
+        }
+      });
+      tInput.addEventListener("blur", saveT);
+      setTimeout(() => tInput.focus(), 10);
+    } else {
+      const typeBtn = typeField.createEl("button", { cls: "pt-detail-row-btn" });
+      const tIco = typeBtn.createSpan({ cls: "pt-detail-row-ico" });
+      setIcon(tIco, "layers");
+      typeBtn.createSpan({
+        cls: task.section ? "" : "pt-detail-muted",
+        text: task.section || "None",
+      });
+      typeBtn.addEventListener("click", (e) => {
+        const menu = new Menu();
+        const typeSet = new Set<string>();
+        for (const t of this.allTasks) {
+          if (t.isYamlNote && t.section) typeSet.add(t.section);
+        }
+        const sortedTypes = Array.from(typeSet).sort((a, b) => a.localeCompare(b));
+        for (const val of sortedTypes) {
+          menu.addItem((item) =>
+            item
+              .setTitle(val)
+              .setIcon("layers")
+              .setChecked(task.section.toLowerCase() === val.toLowerCase())
+              .onClick(async () => {
+                await updateTaskType(this.app, task, val);
+                await this.reloadTask();
+              })
+          );
+        }
+        if (sortedTypes.length > 0) menu.addSeparator();
+        menu.addItem((item) =>
+          item.setTitle("Add new type...").setIcon("plus").onClick(() => {
+            this.addingType = true;
+            this.render();
+          })
+        );
+        if (task.section) {
+          menu.addItem((item) =>
+            item.setTitle("Clear type").setIcon("x-circle").onClick(async () => {
+              await updateTaskType(this.app, task, null);
+              await this.reloadTask();
+            })
+          );
+        }
+        menu.showAtMouseEvent(e);
+      });
+    }
+
+    // 3. Date (expands into Todoist-style picker)
+    const dateField = rightPane.createDiv({ cls: "pt-detail-field" });
+    dateField.createDiv({ cls: "pt-detail-label", text: "Date" });
+    const today = todayISO();
+    const isOverdue = !task.completed && task.dueDate !== null && task.dueDate < today;
+    const isToday = !task.completed && task.dueDate === today;
+    const dateBtn = dateField.createEl("button", {
+      cls: `pt-detail-row-btn ${this.datePickerOpen ? "is-open" : ""}`,
+    });
+    const dIco = dateBtn.createSpan({
+      cls: `pt-detail-row-ico ${isOverdue ? "pt-meta-overdue" : isToday ? "pt-meta-today" : ""}`,
+    });
+    setIcon(dIco, "calendar");
+    const dateText = task.dueDate
+      ? task.dueTime
+        ? `${formatHumanDate(task.dueDate)} · ${task.dueTime}`
+        : formatHumanDate(task.dueDate)
+      : "No date";
+    dateBtn.createSpan({
+      cls: task.dueDate ? (isOverdue ? "pt-meta-overdue" : isToday ? "pt-meta-today" : "") : "pt-detail-muted",
+      text: dateText,
+    });
+    if (task.recurrence) {
+      const rIco = dateBtn.createSpan({ cls: "pt-detail-rec-ico" });
+      setIcon(rIco, "repeat-2");
+    }
+    dateBtn.addEventListener("click", () => {
+      this.datePickerOpen = !this.datePickerOpen;
+      if (this.datePickerOpen && task.dueDate) {
+        const d = parseDateISO(task.dueDate);
+        this.calYear = d.getFullYear();
+        this.calMonth = d.getMonth();
+      }
+      this.render();
+    });
+
+    if (this.datePickerOpen) {
+      this.renderDatePicker(dateField);
+    }
+
+    // 4. Priority (0 - 4 with colored circle)
+    const prioField = rightPane.createDiv({ cls: "pt-detail-field" });
+    prioField.createDiv({ cls: "pt-detail-label", text: "Priority" });
+    const prioBtn = prioField.createEl("button", { cls: "pt-detail-row-btn" });
+    const prioDot = prioBtn.createSpan({ cls: `pt-detail-prio-dot pt-check-p${task.priority}` });
+    prioDot.setText("");
+    prioBtn.createSpan({ text: PRIORITY_LABELS[task.priority] });
+    prioBtn.addEventListener("click", (e) => {
+      const menu = new Menu();
+      for (const lvl of [4, 3, 2, 1, 0] as PriorityLevel[]) {
+        menu.addItem((item) =>
+          item
+            .setTitle(PRIORITY_LABELS[lvl])
+            .setIcon("circle-dot")
+            .setChecked(task.priority === lvl)
+            .onClick(async () => {
+              await updateTaskPriority(this.app, task, lvl);
+              await this.reloadTask();
+            })
+        );
+      }
+      menu.showAtMouseEvent(e);
+    });
+
+    // 5. Tags (YAML tags property)
+    const tagField = rightPane.createDiv({ cls: "pt-detail-field" });
+    const tagHead = tagField.createDiv({ cls: "pt-detail-label-row" });
+    tagHead.createSpan({ cls: "pt-detail-label", text: "Tags" });
+    const tagHeadActs = tagHead.createDiv({ cls: "pt-detail-tag-head-acts" });
+    if (isAiEnabled(this.plugin.settings)) {
+      const aiTagBtn = tagHeadActs.createEl("button", {
+        cls: "pt-mini-btn",
+        attr: {
+          title: "Suggest tags with AI (using existing vault tags)",
+          "aria-label": "Suggest tags with AI",
+        },
+      });
+      setIcon(aiTagBtn, "sparkles");
+      if (this.aiTagLoading) aiTagBtn.disabled = true;
+      aiTagBtn.addEventListener("click", async () => {
+        this.aiTagLoading = true;
+        this.render();
+        try {
+          const body = this.noteBodyLoaded ? this.noteBody : await readTaskNoteBody(this.app, task);
+          this.aiTagSuggestions = await suggestTagsForTask(
+            this.plugin.settings,
+            task,
+            body,
+            this.collectVaultTags()
+          );
+          if (this.aiTagSuggestions.length === 0) {
+            new Notice("No additional tags suggested.");
+          }
+        } catch (err) {
+          new Notice(err instanceof Error ? err.message : String(err));
+        } finally {
+          this.aiTagLoading = false;
+          this.render();
+        }
+      });
+    }
+    const addTagIconBtn = tagHeadActs.createEl("button", {
+      cls: "pt-mini-btn",
+      attr: { title: "Add tag", "aria-label": "Add tag" },
+    });
+    setIcon(addTagIconBtn, "plus");
+    addTagIconBtn.addEventListener("click", () => {
+      this.addingTag = !this.addingTag;
+      this.render();
+    });
+
+    const tagList = tagField.createDiv({ cls: "pt-detail-tags" });
+    for (const tag of task.tags) {
+      const chip = tagList.createSpan({ cls: "pt-tag-chip" });
+      chip.createSpan({ text: `#${tag}` });
+      const rm = chip.createEl("button", {
+        cls: "pt-tag-rm",
+        text: "×",
+        attr: { title: `Remove #${tag}`, "aria-label": `Remove ${tag}` },
+      });
+      rm.addEventListener("click", async () => {
+        const nextTags = task.tags.filter((x) => x !== tag);
+        await updateTaskTags(this.app, task, nextTags);
+        await this.reloadTask();
+      });
+    }
+
+    if (this.aiTagLoading) {
+      tagField.createDiv({ cls: "pt-detail-muted pt-ai-tag-status", text: "Suggesting tags..." });
+    } else if (this.aiTagSuggestions.length > 0) {
+      const aiTagBox = tagField.createDiv({ cls: "pt-ai-tag-box" });
+      const aiTagHead = aiTagBox.createDiv({ cls: "pt-ai-suggest-head" });
+      aiTagHead.createSpan({ text: "AI Tags" });
+      const aiTagActs = aiTagHead.createDiv({ cls: "pt-ai-suggest-head-acts" });
+      const addAllBtn = aiTagActs.createEl("button", { cls: "pt-link-btn", text: "Add all" });
+      addAllBtn.addEventListener("click", async () => {
+        const nextTags = Array.from(new Set([...task.tags, ...this.aiTagSuggestions]));
+        this.aiTagSuggestions = [];
+        await updateTaskTags(this.app, task, nextTags);
+        await this.reloadTask();
+      });
+      const dismissBtn = aiTagActs.createEl("button", { cls: "pt-link-btn", text: "×" });
+      dismissBtn.addEventListener("click", () => {
+        this.aiTagSuggestions = [];
+        this.render();
+      });
+      const sugWrap = aiTagBox.createDiv({ cls: "pt-tag-suggestions" });
+      for (const tg of this.aiTagSuggestions) {
+        const sBtn = sugWrap.createEl("button", { cls: "pt-tag-sug", text: `+ #${tg}` });
+        sBtn.addEventListener("click", async () => {
+          this.aiTagSuggestions = this.aiTagSuggestions.filter((x) => x !== tg);
+          await updateTaskTags(this.app, task, Array.from(new Set([...task.tags, tg])));
+          await this.reloadTask();
+        });
+      }
+    }
+
+    if (this.addingTag) {
+      const tagForm = tagField.createDiv({ cls: "pt-detail-tag-form" });
+      const tagInput = tagForm.createEl("input", {
+        cls: "pt-quick-input pt-detail-mini-input",
+        attr: { type: "text", placeholder: "Type tag and press Enter..." },
+      });
+
+      // Suggest existing vault tags not yet on this task
+      const existingTagSet = new Set<string>();
+      for (const t of this.allTasks) {
+        for (const tg of t.tags) {
+          if (!task.tags.includes(tg)) existingTagSet.add(tg);
+        }
+      }
+      const suggestions = Array.from(existingTagSet).sort((a, b) => a.localeCompare(b));
+
+      const commitTag = async (raw: string) => {
+        const clean = raw.trim().replace(/^#/, "");
+        if (!clean) {
+          this.addingTag = false;
+          this.render();
+          return;
+        }
+        const nextTags = Array.from(new Set([...task.tags, clean]));
+        this.addingTag = false;
+        await updateTaskTags(this.app, task, nextTags);
+        await this.reloadTask();
+      };
+
+      tagInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commitTag(tagInput.value);
+        } else if (e.key === "Escape") {
+          this.addingTag = false;
+          this.render();
+        }
+      });
+
+      if (suggestions.length > 0) {
+        const sugWrap = tagForm.createDiv({ cls: "pt-tag-suggestions" });
+        for (const s of suggestions.slice(0, 12)) {
+          const sBtn = sugWrap.createEl("button", { cls: "pt-tag-sug", text: `#${s}` });
+          sBtn.addEventListener("click", () => commitTag(s));
+        }
+      }
+
+      setTimeout(() => tagInput.focus(), 10);
+    }
+  }
+
+  private renderDatePicker(container: HTMLElement): void {
+    const task = this.task;
+    const today = todayISO();
+    const tomorrow = formatDateISO(addDays(parseDateISO(today), 1));
+    const nextMon = nextWeekdayISO(1, 1);
+    const nextSat = nextWeekdayISO(6, 1);
+
+    const picker = container.createDiv({ cls: "pt-date-picker" });
+
+    // Natural language input (e.g. "every Saturday", "next Fri")
+    const nlInput = picker.createEl("input", {
+      cls: "pt-dp-nl-input",
+      attr: {
+        type: "text",
+        placeholder: 'Type a date or repeat (e.g. "every Saturday")',
+        value: task.recurrence || "",
+      },
+    });
+    nlInput.addEventListener("keydown", async (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const raw = nlInput.value.trim();
+      if (!raw) return;
+      const parsed = parseQuickAdd(`placeholder ${raw}`);
+      await updateTaskSchedule(this.app, task, {
+        dueDate: parsed.dueDate ?? task.dueDate ?? today,
+        dueTime: parsed.dueTime ?? task.dueTime,
+        recurrence: parsed.recurrence ?? (raw.toLowerCase().startsWith("every ") ? raw : task.recurrence),
+      });
+      await this.reloadTask();
+    });
+
+    // Quick Presets
+    const presetsWrap = picker.createDiv({ cls: "pt-dp-presets" });
+    const presets: Array<{ label: string; sub: string; icon: string; color: string; date: string | null }> = [
+      { label: "Today", sub: SHORT_DAYS[parseDateISO(today).getDay()], icon: "calendar-check-2", color: "#299438", date: today },
+      { label: "Tomorrow", sub: SHORT_DAYS[parseDateISO(tomorrow).getDay()], icon: "sun", color: "#eb8909", date: tomorrow },
+      { label: "Next week", sub: formatShortPresetDate(nextMon), icon: "calendar-arrow-up", color: "#7856c2", date: nextMon },
+      { label: "Next weekend", sub: formatShortPresetDate(nextSat), icon: "sofa", color: "#246fe0", date: nextSat },
+      { label: "No Date", sub: "", icon: "ban", color: "var(--text-muted)", date: null },
+    ];
+
+    for (const p of presets) {
+      const btn = presetsWrap.createEl("button", { cls: "pt-dp-preset" });
+      const ico = btn.createSpan({ cls: "pt-dp-preset-ico" });
+      setIcon(ico, p.icon);
+      ico.style.color = p.color;
+      btn.createSpan({ cls: "pt-dp-preset-label", text: p.label });
+      if (p.sub) btn.createSpan({ cls: "pt-dp-preset-sub", text: p.sub });
+      btn.addEventListener("click", async () => {
+        await updateTaskSchedule(this.app, task, { dueDate: p.date });
+        await this.reloadTask();
+      });
+    }
+
+    // Mini Month Calendar
+    const calWrap = picker.createDiv({ cls: "pt-dp-cal" });
+    const calHead = calWrap.createDiv({ cls: "pt-dp-cal-head" });
+    calHead.createSpan({
+      cls: "pt-dp-cal-month",
+      text: `${SHORT_MONTHS[this.calMonth]} ${this.calYear}`,
+    });
+    const nav = calHead.createDiv({ cls: "pt-dp-cal-nav" });
+    const prevBtn = nav.createEl("button", { cls: "pt-mini-btn", attr: { title: "Previous month" } });
+    setIcon(prevBtn, "chevron-left");
+    prevBtn.addEventListener("click", () => {
+      this.calMonth--;
+      if (this.calMonth < 0) {
+        this.calMonth = 11;
+        this.calYear--;
+      }
+      this.render();
+    });
+    const todayDotBtn = nav.createEl("button", { cls: "pt-mini-btn", attr: { title: "Jump to today" } });
+    setIcon(todayDotBtn, "circle");
+    todayDotBtn.addEventListener("click", () => {
+      const now = new Date();
+      this.calYear = now.getFullYear();
+      this.calMonth = now.getMonth();
+      this.render();
+    });
+    const nextBtn = nav.createEl("button", { cls: "pt-mini-btn", attr: { title: "Next month" } });
+    setIcon(nextBtn, "chevron-right");
+    nextBtn.addEventListener("click", () => {
+      this.calMonth++;
+      if (this.calMonth > 11) {
+        this.calMonth = 0;
+        this.calYear++;
+      }
+      this.render();
+    });
+
+    const dowRow = calWrap.createDiv({ cls: "pt-dp-dow" });
+    for (const d of ["S", "M", "T", "W", "T", "F", "S"]) {
+      dowRow.createSpan({ text: d });
+    }
+
+    const firstOfMonth = new Date(this.calYear, this.calMonth, 1);
+    const startOffset = firstOfMonth.getDay();
+    const gridStart = new Date(this.calYear, this.calMonth, 1 - startOffset);
+    const daysInMonth = new Date(this.calYear, this.calMonth + 1, 0).getDate();
+    const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+
+    const daysGrid = calWrap.createDiv({ cls: "pt-dp-days" });
+    for (let i = 0; i < totalCells; i++) {
+      const cellDate = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+      const cellISO = formatDateISO(cellDate);
+      const isOutside = cellDate.getMonth() !== this.calMonth;
+      const isCellToday = cellISO === today;
+      const isSelected = cellISO === task.dueDate;
+
+      const dayBtn = daysGrid.createEl("button", {
+        cls: `pt-dp-day ${isOutside ? "is-outside" : ""} ${isCellToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""}`,
+        text: String(cellDate.getDate()),
+      });
+      dayBtn.addEventListener("click", async () => {
+        await updateTaskSchedule(this.app, task, { dueDate: cellISO });
+        await this.reloadTask();
+      });
+    }
+
+    // Footer: Clean Todoist-style Time + Repeat buttons
+    const footer = picker.createDiv({ cls: "pt-dp-footer" });
+
+    // Time row
+    const timeRow = footer.createDiv({ cls: "pt-dp-foot-btn" });
+    if (this.editingTime) {
+      const clockIco = timeRow.createSpan({ cls: "pt-dp-preset-ico" });
+      setIcon(clockIco, "clock");
+      const timeInput = timeRow.createEl("input", {
+        cls: "pt-dp-time-input",
+        attr: { type: "time", value: task.dueTime || "09:00" },
+      });
+      timeInput.addEventListener("change", async () => {
+        this.editingTime = false;
+        await updateTaskSchedule(this.app, task, { dueTime: timeInput.value || null });
+        await this.reloadTask();
+      });
+      timeInput.addEventListener("blur", () => {
+        this.editingTime = false;
+        this.render();
+      });
+      setTimeout(() => timeInput.focus(), 10);
+    } else {
+      const timeBtn = timeRow.createEl("button", { cls: "pt-dp-foot-trigger" });
+      const clockIco = timeBtn.createSpan({ cls: "pt-dp-preset-ico" });
+      setIcon(clockIco, "clock");
+      timeBtn.createSpan({ text: task.dueTime ? formatHumanTime(task.dueTime) : "Time" });
+      timeBtn.addEventListener("click", () => {
+        this.editingTime = true;
+        this.render();
+      });
+      if (task.dueTime) {
+        const clearTime = timeRow.createEl("button", { cls: "pt-dp-clear-x", text: "×", attr: { title: "Clear time" } });
+        clearTime.addEventListener("click", async () => {
+          await updateTaskSchedule(this.app, task, { dueTime: null });
+          await this.reloadTask();
+        });
+      }
+    }
+
+    // Repeat row (Todoist-style presets + Custom repeat modal)
+    const repRow = footer.createDiv({ cls: "pt-dp-foot-btn" });
+    const repBtn = repRow.createEl("button", { cls: "pt-dp-foot-trigger" });
+    const repIco = repBtn.createSpan({ cls: "pt-dp-preset-ico" });
+    setIcon(repIco, "repeat-2");
+    repBtn.createSpan({ text: task.recurrence || "Repeat" });
+    repBtn.addEventListener("click", (e) => {
+      const menu = new Menu();
+      const refDate = parseDateISO(task.dueDate || today);
+      const dowName = FULL_DAYS[refDate.getDay()];
+      const dayOrd = formatOrdinal(refDate.getDate());
+      const monthName = FULL_MONTHS[refDate.getMonth()];
+
+      const presets: Array<{ label: string; rule: string }> = [
+        { label: "Every day", rule: "every day" },
+        { label: `Every week on ${dowName}`, rule: `every week on ${dowName}` },
+        { label: "Every weekday (Mon - Fri)", rule: "every weekday" },
+        { label: `Every month on the ${dayOrd}`, rule: `every month on the ${dayOrd}` },
+        { label: `Every year on ${monthName} ${dayOrd}`, rule: `every year on ${monthName} ${dayOrd}` },
+      ];
+      for (const p of presets) {
+        menu.addItem((item) =>
+          item
+            .setTitle(p.label)
+            .setChecked(task.recurrence?.toLowerCase() === p.rule.toLowerCase())
+            .onClick(async () => {
+              await updateTaskSchedule(this.app, task, {
+                dueDate: task.dueDate || today,
+                recurrence: p.rule,
+              });
+              await this.reloadTask();
+            })
+        );
+      }
+      menu.addSeparator();
+      menu.addItem((item) =>
+        item.setTitle("Custom...").onClick(() => {
+          new CustomRepeatModal(
+            this.app,
+            this.plugin.settings.accentColor || "#3f4a5a",
+            task.dueDate || today,
+            task.recurrence,
+            async (rule) => {
+              await updateTaskSchedule(this.app, task, {
+                dueDate: task.dueDate || today,
+                recurrence: rule,
+              });
+              await this.reloadTask();
+            }
+          ).open();
+        })
+      );
+      menu.showAtMouseEvent(e);
+    });
+    if (task.recurrence) {
+      const clearRep = repRow.createEl("button", { cls: "pt-dp-clear-x", text: "×", attr: { title: "Clear repeat" } });
+      clearRep.addEventListener("click", async () => {
+        await updateTaskSchedule(this.app, task, { recurrence: null });
+        await this.reloadTask();
+      });
+    }
+  }
+}
+
+type RepeatUnit = "day" | "week" | "weekday" | "month" | "year";
+
+class CustomRepeatModal extends Modal {
+  private accentColor: string;
+  private onSave: (rule: string) => Promise<void>;
+
+  private basedOn: "scheduled" | "completed" = "scheduled";
+  private interval = 1;
+  private unit: RepeatUnit = "day";
+  private selectedDays = new Set<number>();
+  private endsMode: "never" | "date" = "never";
+  private endDateISO: string;
+
+  constructor(
+    app: App,
+    accentColor: string,
+    refDateISO: string,
+    existingRule: string | null,
+    onSave: (rule: string) => Promise<void>
+  ) {
+    super(app);
+    this.accentColor = accentColor;
+    this.onSave = onSave;
+    this.endDateISO = formatDateISO(addDays(parseDateISO(refDateISO), 30));
+
+    if (existingRule) {
+      let r = existingRule.trim().toLowerCase();
+      const untilMatch = r.match(/\s+until\s+(\d{4}-\d{2}-\d{2})$/);
+      if (untilMatch) {
+        this.endsMode = "date";
+        this.endDateISO = untilMatch[1];
+        r = r.slice(0, untilMatch.index).trim();
+      }
+      if (r.startsWith("every!")) {
+        this.basedOn = "completed";
+        r = "every" + r.slice(6);
+      }
+      const m = r.match(/^every\s+(?:(\d+)\s+)?(weekday|workday|day|week|month|year)s?/);
+      if (m) {
+        this.interval = m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
+        const u = m[2];
+        if (u === "weekday" || u === "workday") this.unit = "weekday";
+        else if (u === "day" || u === "week" || u === "month" || u === "year") this.unit = u;
+      }
+      const onMatch = r.match(/\bon\s+(.+)$/);
+      if (onMatch && this.unit === "week") {
+        const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+        for (const part of onMatch[1].split(/,\s*|\s+and\s+/)) {
+          const idx = dayNames.findIndex((d) => part.trim().startsWith(d));
+          if (idx >= 0) this.selectedDays.add(idx);
+        }
+      }
+    }
+  }
+
+  onOpen(): void {
+    this.modalEl.addClass("pt-custom-repeat-shell");
+    this.contentEl.style.setProperty("--pt-accent", this.accentColor);
+    this.contentEl.style.setProperty("--pt-accent-soft", `color-mix(in srgb, ${this.accentColor} 12%, transparent)`);
+    this.render();
+  }
+
+  private buildRule(): string {
+    const prefix = this.basedOn === "completed" ? "every!" : "every";
+    const n = Math.max(1, Math.floor(this.interval) || 1);
+    const unitLabel = n === 1 ? this.unit : `${this.unit}s`;
+    let rule = n === 1 ? `${prefix} ${this.unit}` : `${prefix} ${n} ${unitLabel}`;
+
+    if (this.unit === "week" && this.selectedDays.size > 0) {
+      const names = Array.from(this.selectedDays)
+        .sort((a, b) => a - b)
+        .map((d) => SHORT_DAYS[d]);
+      rule += ` on ${names.join(", ")}`;
+    }
+    if (this.endsMode === "date" && this.endDateISO) {
+      rule += ` until ${this.endDateISO}`;
+    }
+    return rule;
+  }
+
+  private render(): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass("pt-custom-repeat");
+
+    contentEl.createEl("h3", { cls: "pt-modal-title pt-cr-title", text: "Custom repeat" });
+
+    // Based on
+    const basedSec = contentEl.createDiv({ cls: "pt-cr-section" });
+    basedSec.createDiv({ cls: "pt-cr-heading", text: "Based on" });
+    const addRadio = (
+      parent: HTMLElement,
+      name: string,
+      label: string,
+      checked: boolean,
+      onSelect: () => void
+    ): HTMLElement => {
+      const row = parent.createEl("label", { cls: "pt-cr-radio-row" });
+      const inp = row.createEl("input", { attr: { type: "radio", name } });
+      inp.checked = checked;
+      inp.addEventListener("change", onSelect);
+      row.createSpan({ text: label });
+      return row;
+    };
+
+    addRadio(basedSec, "pt-cr-based", "Scheduled date", this.basedOn === "scheduled", () => {
+      this.basedOn = "scheduled";
+    });
+    addRadio(basedSec, "pt-cr-based", "Completed date", this.basedOn === "completed", () => {
+      this.basedOn = "completed";
+    });
+
+    // Every N Unit
+    const everySec = contentEl.createDiv({ cls: "pt-cr-section" });
+    everySec.createDiv({ cls: "pt-cr-heading", text: "Every" });
+    const everyRow = everySec.createDiv({ cls: "pt-cr-every-row" });
+    const numInput = everyRow.createEl("input", {
+      cls: "pt-cr-num",
+      attr: { type: "number", min: "1", max: "365", value: String(this.interval) },
+    });
+    numInput.addEventListener("input", () => {
+      this.interval = Math.max(1, parseInt(numInput.value, 10) || 1);
+    });
+
+    const unitSel = everyRow.createEl("select", { cls: "pt-cr-unit" });
+    const units: Array<{ val: RepeatUnit; label: string }> = [
+      { val: "day", label: "Day" },
+      { val: "week", label: "Week" },
+      { val: "weekday", label: "Weekday" },
+      { val: "month", label: "Month" },
+      { val: "year", label: "Year" },
+    ];
+    for (const u of units) {
+      const opt = unitSel.createEl("option", { text: u.label, attr: { value: u.val } });
+      if (u.val === this.unit) opt.selected = true;
+    }
+    unitSel.addEventListener("change", () => {
+      this.unit = unitSel.value as RepeatUnit;
+      this.render();
+    });
+
+    if (this.unit === "week") {
+      const dowWrap = everySec.createDiv({ cls: "pt-cr-dow-row" });
+      const letters = ["S", "M", "T", "W", "T", "F", "S"];
+      for (let i = 0; i < 7; i++) {
+        const btn = dowWrap.createEl("button", {
+          cls: `pt-cr-dow-btn ${this.selectedDays.has(i) ? "is-selected" : ""}`,
+          text: letters[i],
+          attr: { title: FULL_DAYS[i] },
+        });
+        btn.addEventListener("click", () => {
+          if (this.selectedDays.has(i)) this.selectedDays.delete(i);
+          else this.selectedDays.add(i);
+          this.render();
+        });
+      }
+    }
+
+    // Ends
+    const endsSec = contentEl.createDiv({ cls: "pt-cr-section" });
+    endsSec.createDiv({ cls: "pt-cr-heading", text: "Ends" });
+    addRadio(endsSec, "pt-cr-ends", "Never", this.endsMode === "never", () => {
+      this.endsMode = "never";
+      this.render();
+    });
+    const onDateRow = addRadio(endsSec, "pt-cr-ends", "On date", this.endsMode === "date", () => {
+      this.endsMode = "date";
+      this.render();
+    });
+    if (this.endsMode === "date") {
+      const dateInp = onDateRow.createEl("input", {
+        cls: "pt-cr-end-date",
+        attr: { type: "date", value: this.endDateISO },
+      });
+      dateInp.addEventListener("change", () => {
+        this.endDateISO = dateInp.value;
+      });
+    }
+
+    // Footer
+    const footer = contentEl.createDiv({ cls: "pt-modal-footer pt-cr-footer" });
+    const cancelBtn = footer.createEl("button", { cls: "pt-btn", text: "Cancel" });
+    const saveBtn = footer.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Save" });
+    cancelBtn.addEventListener("click", () => this.close());
+    saveBtn.addEventListener("click", async () => {
+      await this.onSave(this.buildRule());
+      this.close();
+    });
+  }
+}
