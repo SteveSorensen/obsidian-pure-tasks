@@ -1,4 +1,4 @@
-import { App, Menu, Modal, Notice, setIcon } from "obsidian";
+import { App, Component, MarkdownRenderer, Menu, Modal, Notice, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { askTaskAssistant, isAiEnabled, suggestTagsForTask, TaskAiResult } from "./ai";
 import {
@@ -87,6 +87,8 @@ export class TaskDetailModal extends Modal {
   private noteBody = "";
   private noteBodyLoaded = false;
   private noteSavedFlash = false;
+  private editingNotes = false;
+  private mdComponent: Component | null = null;
   private aiPanelOpen = false;
   private aiPrompt = "";
   private aiResult: TaskAiResult | null = null;
@@ -128,6 +130,14 @@ export class TaskDetailModal extends Modal {
     }
     this.render();
     void this.loadNoteBody();
+  }
+
+  onClose(): void {
+    if (this.mdComponent) {
+      this.mdComponent.unload();
+      this.mdComponent = null;
+    }
+    this.contentEl.empty();
   }
 
   private async loadNoteBody(): Promise<void> {
@@ -190,6 +200,12 @@ export class TaskDetailModal extends Modal {
   }
 
   private render(): void {
+    if (this.mdComponent) {
+      this.mdComponent.unload();
+    }
+    this.mdComponent = new Component();
+    this.mdComponent.load();
+
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("pt-detail-modal");
@@ -293,7 +309,8 @@ export class TaskDetailModal extends Modal {
           await toggleSubtask(this.app, task, sub);
           await this.reloadTask();
         });
-        sRow.createSpan({ cls: "pt-subtask-text", text: sub.title });
+        const sText = sRow.createSpan({ cls: "pt-subtask-text" });
+        void MarkdownRenderer.render(this.app, sub.title, sText, task.filePath, this.mdComponent!);
       }
     }
 
@@ -496,27 +513,20 @@ export class TaskDetailModal extends Modal {
       }
     }
 
-    // Note Contents box (below sub-tasks)
+    // Note Contents box (below sub-tasks — rendered Markdown with inline Edit toggle)
     const noteWrap = leftPane.createDiv({ cls: "pt-detail-notes" });
     const noteHead = noteWrap.createDiv({ cls: "pt-detail-note-head" });
     noteHead.createSpan({ cls: "pt-detail-sub-head", text: "Notes" });
+    const noteHeadActs = noteHead.createDiv({ cls: "pt-detail-note-head-acts" });
     if (this.noteSavedFlash) {
-      noteHead.createSpan({ cls: "pt-detail-note-saved", text: "Saved" });
+      noteHeadActs.createSpan({ cls: "pt-detail-note-saved", text: "Saved" });
     }
-    const noteArea = noteWrap.createEl("textarea", {
-      cls: "pt-detail-note-box",
-      attr: {
-        rows: "6",
-        placeholder: "Add notes, links, or a description...",
-      },
-    });
-    noteArea.value = this.noteBody;
-    noteArea.addEventListener("input", () => {
-      this.noteBody = noteArea.value;
-    });
-    noteArea.addEventListener("blur", async () => {
+
+    const saveNotesAndExit = async (nextVal: string) => {
       if (!this.noteBodyLoaded) return;
-      await writeTaskNoteBody(this.app, this.task, noteArea.value);
+      this.noteBody = nextVal;
+      this.editingNotes = false;
+      await writeTaskNoteBody(this.app, this.task, nextVal);
       this.noteSavedFlash = true;
       await this.onChanged();
       this.render();
@@ -527,7 +537,75 @@ export class TaskDetailModal extends Modal {
           if (badge) badge.remove();
         }
       }, 1800);
-    });
+    };
+
+    if (this.editingNotes) {
+      const doneBtn = noteHeadActs.createEl("button", { cls: "pt-link-btn", text: "Done" });
+      const noteArea = noteWrap.createEl("textarea", {
+        cls: "pt-detail-note-box",
+        attr: {
+          rows: "8",
+          placeholder: "Add notes, links, or a description...",
+        },
+      });
+      noteArea.value = this.noteBody;
+      noteArea.addEventListener("input", () => {
+        this.noteBody = noteArea.value;
+      });
+      doneBtn.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        void saveNotesAndExit(noteArea.value);
+      });
+      noteArea.addEventListener("blur", () => {
+        void saveNotesAndExit(noteArea.value);
+      });
+      noteArea.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          void saveNotesAndExit(noteArea.value);
+        }
+      });
+      setTimeout(() => noteArea.focus(), 10);
+    } else {
+      const editBtn = noteHeadActs.createEl("button", {
+        cls: "pt-mini-btn",
+        attr: { title: "Edit notes", "aria-label": "Edit notes" },
+      });
+      setIcon(editBtn, "pencil");
+      editBtn.addEventListener("click", () => {
+        this.editingNotes = true;
+        this.render();
+      });
+
+      const renderedEl = noteWrap.createDiv({ cls: "pt-detail-note-rendered markdown-rendered" });
+      if (this.noteBody.trim()) {
+        void MarkdownRenderer.render(this.app, this.noteBody, renderedEl, task.filePath, this.mdComponent!);
+        renderedEl.addEventListener("click", (e) => {
+          const target = e.target as HTMLElement | null;
+          const internalLink = target?.closest("a.internal-link") as HTMLAnchorElement | null;
+          if (internalLink) {
+            e.preventDefault();
+            const href = internalLink.getAttribute("data-href") || internalLink.getAttribute("href");
+            if (href) {
+              this.close();
+              void this.app.workspace.openLinkText(href, task.filePath, false);
+            }
+          }
+        });
+        renderedEl.addEventListener("dblclick", () => {
+          this.editingNotes = true;
+          this.render();
+        });
+      } else {
+        renderedEl.addClass("is-empty");
+        renderedEl.setText("Add notes, links, or a description...");
+        renderedEl.addEventListener("click", () => {
+          this.editingNotes = true;
+          this.render();
+        });
+      }
+    }
 
     // --- RIGHT SIDEBAR: Project, Type, Date, Priority, Tags ---
     // 1. Project
