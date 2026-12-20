@@ -1,4 +1,4 @@
-import { App, ItemView, Menu, Modal, Notice, Platform, WorkspaceLeaf, setIcon } from "obsidian";
+import { ItemView, Menu, Notice, Platform, WorkspaceLeaf, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import {
   ACCENT_PRESETS,
@@ -31,7 +31,6 @@ import {
   updateTaskDue,
   updateTaskPriority,
   updateTaskTags,
-  updateTaskType,
 } from "./parser";
 import { addDays, formatDateISO, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
 import { isAiEnabled } from "./ai";
@@ -263,58 +262,6 @@ export class PureTasksView extends ItemView {
     e.stopPropagation();
     if (!task.isYamlNote) return;
     this.openTaskEditor(task, true);
-  }
-
-  private showTypeMenu(e: MouseEvent, task: PureTask): void {
-    e.stopPropagation();
-    if (!task.isYamlNote) return;
-    const menu = new Menu();
-
-    // Collect existing type/section values (project's own types first, then other vault types)
-    const projTypes = new Set<string>();
-    const otherTypes = new Set<string>();
-    for (const t of this.tasks) {
-      if (!t.isYamlNote || !t.section) continue;
-      if (t.projectFolder === task.projectFolder) projTypes.add(t.section);
-      else otherTypes.add(t.section);
-    }
-    const sortedProj = Array.from(projTypes).sort((a, b) => a.localeCompare(b));
-    const sortedOther = Array.from(otherTypes)
-      .filter((x) => !projTypes.has(x))
-      .sort((a, b) => a.localeCompare(b));
-    const allTypes = [...sortedProj, ...sortedOther];
-
-    for (const val of allTypes) {
-      menu.addItem((item) =>
-        item
-          .setTitle(val)
-          .setIcon("tag")
-          .setChecked(task.section.toLowerCase() === val.toLowerCase())
-          .onClick(async () => {
-            await updateTaskType(this.app, task, val);
-            await this.refresh();
-          })
-      );
-    }
-
-    if (allTypes.length > 0) menu.addSeparator();
-    menu.addItem((item) =>
-      item.setTitle("Add new type...").setIcon("plus").onClick(() => {
-        new NewTypeModal(this.app, this.plugin.settings.accentColor || "#3f4a5a", async (val) => {
-          await updateTaskType(this.app, task, val);
-          await this.refresh();
-        }).open();
-      })
-    );
-    if (task.section) {
-      menu.addItem((item) =>
-        item.setTitle("Clear type").setIcon("x-circle").onClick(async () => {
-          await updateTaskType(this.app, task, null);
-          await this.refresh();
-        })
-      );
-    }
-    menu.showAtMouseEvent(e);
   }
 
   private render(): void {
@@ -2190,91 +2137,10 @@ export class PureTasksView extends ItemView {
     // Collapsible inline subtasks
     this.renderSubtaskList(content, task);
 
-    // Hover action strip (0/5 subtask toggle + type + schedule + priority + open + delete)
-    const rowActions = row.createDiv({ cls: "pt-row-actions" });
-
-    this.renderSubtaskToggle(rowActions, task, bodyEl);
-
-    if (task.isYamlNote) {
-      const typeAct = rowActions.createEl("button", {
-        cls: "pt-mini-btn",
-        attr: { title: task.section ? `Type: ${task.section} (click to change)` : "Set type" },
-      });
-      setIcon(typeAct, "tag");
-      typeAct.addEventListener("click", (e) => this.showTypeMenu(e, task));
-
-      const dateAct = rowActions.createEl("button", { cls: "pt-mini-btn", attr: { title: "Schedule" } });
-      setIcon(dateAct, "calendar");
-      dateAct.addEventListener("click", (e) => this.showDateMenu(e, task));
-
-      const prioAct = rowActions.createEl("button", { cls: "pt-mini-btn", attr: { title: "Set priority" } });
-      setIcon(prioAct, "circle-dot");
-      prioAct.addEventListener("click", (e) => this.showPriorityMenu(e, task));
+    // Subtask counter toggle only (task properties are edited in the detail modal)
+    if (task.subtasks.length > 0) {
+      const rowActions = row.createDiv({ cls: "pt-row-actions" });
+      this.renderSubtaskToggle(rowActions, task, bodyEl);
     }
-
-    const openBtn = rowActions.createEl("button", { cls: "pt-mini-btn", attr: { title: "Open note" } });
-    setIcon(openBtn, "file-text");
-    openBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.app.workspace.openLinkText(task.filePath, "", false);
-    });
-
-    const delBtn = rowActions.createEl("button", {
-      cls: "pt-mini-btn pt-mini-danger",
-      attr: { title: "Delete task" },
-    });
-    setIcon(delBtn, "trash-2");
-    delBtn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      await deleteTask(this.app, task);
-      await this.refresh();
-    });
-  }
-}
-
-class NewTypeModal extends Modal {
-  private accentColor: string;
-  private onSubmit: (value: string) => void;
-
-  constructor(app: App, accentColor: string, onSubmit: (value: string) => void) {
-    super(app);
-    this.accentColor = accentColor;
-    this.onSubmit = onSubmit;
-  }
-
-  onOpen(): void {
-    const { contentEl } = this;
-    contentEl.empty();
-    contentEl.addClass("pt-modal");
-    contentEl.style.setProperty("--pt-accent", this.accentColor);
-    contentEl.style.setProperty("--pt-accent-soft", `color-mix(in srgb, ${this.accentColor} 12%, transparent)`);
-
-    contentEl.createEl("h3", { text: "New Type", cls: "pt-modal-title" });
-    const input = contentEl.createEl("input", {
-      cls: "pt-quick-input pt-modal-input",
-      attr: { type: "text", placeholder: "e.g. Coding, Property, Writing" },
-    });
-
-    const footer = contentEl.createDiv({ cls: "pt-modal-footer" });
-    const cancelBtn = footer.createEl("button", { cls: "pt-btn", text: "Cancel" });
-    const saveBtn = footer.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Save" });
-
-    const submit = () => {
-      const val = input.value.trim();
-      if (!val) return;
-      this.onSubmit(val);
-      this.close();
-    };
-
-    cancelBtn.addEventListener("click", () => this.close());
-    saveBtn.addEventListener("click", submit);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        submit();
-      }
-    });
-
-    setTimeout(() => input.focus(), 10);
   }
 }
