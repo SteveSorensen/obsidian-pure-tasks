@@ -334,7 +334,7 @@ export class PureTasksView extends ItemView {
       cls: "pt-modal-input pt-quick-input",
       attr: { type: "text", placeholder: "Project name (e.g. Taxes, Travel)..." },
     });
-    input.style.marginTop = "12px";
+    input.setCssStyles({ marginTop: "12px" });
 
     const footer = contentEl.createDiv({ cls: "pt-modal-footer" });
     const cancelBtn = footer.createEl("button", { cls: "pt-btn", text: "Cancel" });
@@ -361,7 +361,7 @@ export class PureTasksView extends ItemView {
     });
 
     modal.open();
-    setTimeout(() => input.focus(), 20);
+    window.setTimeout(() => input.focus(), 20);
   }
 
   private showProjectMenu(e: MouseEvent, proj: PureProject): void {
@@ -1403,21 +1403,21 @@ export class PureTasksView extends ItemView {
     const updatePreview = () => {
       preview.empty();
       if (this.filter.kind === "active") {
-        preview.style.display = "none";
+        preview.setCssStyles({ display: "none" });
         return;
       }
       const raw = input.value.trim();
       if (!raw) {
-        preview.style.display = "none";
+        preview.setCssStyles({ display: "none" });
         return;
       }
       const p = parseQuickAdd(raw);
       const hasTokens = Boolean(p.dueDate || p.recurrence || p.priority > 0 || p.projectHint || p.sectionHint);
       if (!hasTokens) {
-        preview.style.display = "none";
+        preview.setCssStyles({ display: "none" });
         return;
       }
-      preview.style.display = "flex";
+      preview.setCssStyles({ display: "flex" });
       if (p.dueDate) {
         const pill = preview.createSpan({ cls: "pt-pill pt-pill-today" });
         const ico = pill.createSpan({ cls: "pt-pill-ico" });
@@ -1532,7 +1532,7 @@ export class PureTasksView extends ItemView {
           this.render();
         }
       });
-      setTimeout(() => input.focus(), 10);
+      window.setTimeout(() => input.focus(), 10);
     }
 
     if (this.templates.length === 0) {
@@ -2006,7 +2006,7 @@ export class PureTasksView extends ItemView {
       [0, 0],
     ]);
     for (const e of allEntries) {
-      const p = (e.priority ?? 0) as PriorityLevel;
+      const p: PriorityLevel = e.priority ?? 0;
       prioCounts.set(p, (prioCounts.get(p) || 0) + 1);
     }
     const maxPr = Math.max(1, ...Array.from(prioCounts.values()));
@@ -3097,26 +3097,26 @@ export class PureTasksView extends ItemView {
       renderPills();
 
       const preview = box.createDiv({ cls: "pt-qa-preview" });
-      preview.style.display = "none";
+      preview.setCssStyles({ display: "none" });
 
       const updatePreview = () => {
         preview.empty();
         if (this.filter.kind === "active") {
-          preview.style.display = "none";
+          preview.setCssStyles({ display: "none" });
           return;
         }
         const raw = input.value.trim();
         if (!raw) {
-          preview.style.display = "none";
+          preview.setCssStyles({ display: "none" });
           return;
         }
         const p = parseQuickAdd(raw);
         const hasTokens = Boolean(p.dueDate || p.recurrence || p.priority > 0 || p.projectHint || p.sectionHint);
         if (!hasTokens) {
-          preview.style.display = "none";
+          preview.setCssStyles({ display: "none" });
           return;
         }
-        preview.style.display = "flex";
+        preview.setCssStyles({ display: "flex" });
         if (p.dueDate) {
           const pill = preview.createSpan({ cls: "pt-pill pt-pill-today" });
           const ico = pill.createSpan({ cls: "pt-pill-ico" });
@@ -3201,7 +3201,7 @@ export class PureTasksView extends ItemView {
         }
       });
 
-      setTimeout(() => input.focus(), 10);
+      window.setTimeout(() => input.focus(), 10);
     };
 
     renderTrigger();
@@ -3878,7 +3878,7 @@ export class PureTasksView extends ItemView {
       const finishSwipe = () => {
         if (direction !== "h") return;
         justSwiped = true;
-        setTimeout(() => {
+        window.setTimeout(() => {
           justSwiped = false;
         }, 260);
         if (currentX < -actionWidth * 0.38) {

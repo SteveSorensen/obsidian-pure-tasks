@@ -68,7 +68,7 @@ export function toSmartTitleCase(raw: string): string {
     .map((word, idx) => {
       const isFirst = idx === 0;
       const isLast = idx === words.length - 1;
-      const prevEndsBoundary = idx > 0 && /[:—–\-]$/.test(words[idx - 1]);
+      const prevEndsBoundary = idx > 0 && /[:—–-]$/.test(words[idx - 1]);
       const core = word.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
       if (core.length >= 2 && core === core.toUpperCase() && /[A-Z]/.test(core)) {
         return word;
@@ -714,7 +714,7 @@ export async function deleteTask(app: App, task: PureTask): Promise<void> {
   if (!(file instanceof TFile)) return;
 
   if (task.isYamlNote) {
-    await app.vault.trash(file, true);
+    await app.fileManager.trashFile(file);
     return;
   }
 
@@ -1012,7 +1012,7 @@ export async function moveProjectToColumn(
 
   const srcFolder = app.vault.getAbstractFileByPath(cleanSource);
   if (srcFolder instanceof TFolder && srcFolder.children.length === 0) {
-    await app.vault.trash(srcFolder, true);
+    await app.fileManager.trashFile(srcFolder);
   }
 
   return files.length;
@@ -1123,7 +1123,7 @@ export async function convertSectionToTemplate(
 
   // True convert: trash original task notes so there are no duplicates
   for (const file of matchingFiles) {
-    await app.vault.trash(file, true);
+    await app.fileManager.trashFile(file);
   }
   return { templatePath: targetPath, itemCount: matchingFiles.length };
 }
@@ -1191,11 +1191,11 @@ export async function convertProjectToTemplate(
 
   // True convert: trash original task notes and empty project folder
   for (const file of files) {
-    await app.vault.trash(file, true);
+    await app.fileManager.trashFile(file);
   }
   const srcFolder = app.vault.getAbstractFileByPath(cleanSource);
   if (srcFolder instanceof TFolder && srcFolder.children.length === 0) {
-    await app.vault.trash(srcFolder, true);
+    await app.fileManager.trashFile(srcFolder);
   }
   return { templatePath: targetPath, itemCount };
 }
@@ -1203,6 +1203,6 @@ export async function convertProjectToTemplate(
 export async function discardActiveChecklist(app: App, filePath: string): Promise<void> {
   const file = app.vault.getAbstractFileByPath(filePath);
   if (file instanceof TFile) {
-    await app.vault.trash(file, true);
+    await app.fileManager.trashFile(file);
   }
 }

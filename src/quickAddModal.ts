@@ -277,6 +277,6 @@ export class QuickAddModal extends Modal {
       }
     });
 
-    setTimeout(() => input.focus(), 20);
+    window.setTimeout(() => input.focus(), 20);
   }
 }

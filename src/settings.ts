@@ -16,7 +16,7 @@ export class PureTasksSettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
-    containerEl.createEl("h2", { text: "Pure Tasks Settings" });
+    new Setting(containerEl).setName("Pure Tasks").setHeading();
 
     new Setting(containerEl)
       .setName("Tasks folder")
@@ -92,7 +92,7 @@ export class PureTasksSettingTab extends PluginSettingTab {
 
     // Desktop-only AI Power Features
     if (isDesktopAiAvailable()) {
-      containerEl.createEl("h3", { text: "AI Power Features (Desktop Only)" });
+      new Setting(containerEl).setName("AI Power Features (Desktop Only)").setHeading();
 
       const currentProvider: AiProvider = this.plugin.settings.aiProvider || "gemini";
       let modelDropdown: DropdownComponent | null = null;
@@ -148,8 +148,9 @@ export class PureTasksSettingTab extends PluginSettingTab {
           populateModelDropdown([]);
           return;
         }
-        if (!force && this.cachedModels[currentProvider] && this.cachedModels[currentProvider]!.length > 0) {
-          populateModelDropdown(this.cachedModels[currentProvider]!);
+        const cached = this.cachedModels[currentProvider];
+        if (!force && cached && cached.length > 0) {
+          populateModelDropdown(cached);
           return;
         }
         populateModelDropdown([], true);

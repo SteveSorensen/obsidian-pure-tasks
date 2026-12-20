@@ -280,6 +280,6 @@ export class AiFilterPromptModal extends Modal {
         run();
       }
     });
-    setTimeout(() => input.focus(), 10);
+    window.setTimeout(() => input.focus(), 10);
   }
 }

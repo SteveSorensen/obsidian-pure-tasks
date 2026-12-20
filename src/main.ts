@@ -14,18 +14,18 @@ export default class PureTasksPlugin extends Plugin {
     this.registerView(VIEW_TYPE_PURE_TASKS, (leaf) => new PureTasksView(leaf, this));
 
     this.addRibbonIcon("check-circle-2", "Open Pure Tasks", () => {
-      this.activateView();
+      void this.activateView();
     });
 
     this.addCommand({
-      id: "open-pure-tasks",
-      name: "Open Pure Tasks",
-      callback: () => this.activateView(),
+      id: "open",
+      name: "Open view",
+      callback: () => { void this.activateView(); },
     });
 
     this.addCommand({
-      id: "pure-tasks-quick-add",
-      name: "Quick Add Task",
+      id: "quick-add",
+      name: "Quick add task",
       callback: () => new QuickAddModal(this.app, this).open(),
     });
 
@@ -64,14 +64,14 @@ export default class PureTasksPlugin extends Plugin {
       leaf = workspace.getLeaf("tab");
       await leaf.setViewState({ type: VIEW_TYPE_PURE_TASKS, active: true });
     }
-    workspace.revealLeaf(leaf);
+    await workspace.revealLeaf(leaf);
   }
 
   refreshOpenViews(): void {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)) {
       const view = leaf.view;
       if (view instanceof PureTasksView) {
-        view.refresh();
+        void view.refresh();
       }
     }
   }
@@ -88,7 +88,6 @@ export default class PureTasksPlugin extends Plugin {
     }
     try {
       // Dynamic require keeps mobile bundle completely free of Node imports
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { execFile } = (window as unknown as { require: NodeRequire }).require("child_process");
       const adapter = this.app.vault.adapter as unknown as { getBasePath?: () => string };
       const vaultPath = adapter.getBasePath ? adapter.getBasePath() : "";

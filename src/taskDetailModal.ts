@@ -188,7 +188,7 @@ export class TaskDetailModal extends Modal {
   private async reloadTask(newPath?: string): Promise<void> {
     if (newPath) this.taskPath = newPath;
     // Brief yield so Obsidian's metadataCache reflects frontmatter changes
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise((r) => window.setTimeout(r, 80));
     const data = await loadVaultData(this.app, this.plugin.settings);
     this.allTasks = data.tasks;
     this.projects = data.projects;
@@ -313,7 +313,7 @@ export class TaskDetailModal extends Modal {
           await this.reloadTask();
         });
         const sText = sRow.createSpan({ cls: "pt-subtask-text" });
-        void MarkdownRenderer.render(this.app, sub.title, sText, task.filePath, this.mdComponent!);
+        void MarkdownRenderer.render(this.app, sub.title, sText, task.filePath, this.mdComponent);
       }
     }
 
@@ -348,7 +348,7 @@ export class TaskDetailModal extends Modal {
           this.render();
         }
       });
-      setTimeout(() => subInput.focus(), 10);
+      window.setTimeout(() => subInput.focus(), 10);
     } else {
       const subActs = subWrap.createDiv({ cls: "pt-detail-sub-actions" });
       const addSubBtn = subActs.createEl("button", { cls: "pt-inline-add-btn" });
@@ -533,7 +533,7 @@ export class TaskDetailModal extends Modal {
       this.noteSavedFlash = true;
       await this.onChanged();
       this.render();
-      setTimeout(() => {
+      window.setTimeout(() => {
         this.noteSavedFlash = false;
         if (this.modalEl.isConnected) {
           const badge = this.contentEl.querySelector(".pt-detail-note-saved");
@@ -569,7 +569,7 @@ export class TaskDetailModal extends Modal {
           void saveNotesAndExit(noteArea.value);
         }
       });
-      setTimeout(() => noteArea.focus(), 10);
+      window.setTimeout(() => noteArea.focus(), 10);
     } else {
       const editBtn = noteHeadActs.createEl("button", {
         cls: "pt-mini-btn",
@@ -583,7 +583,7 @@ export class TaskDetailModal extends Modal {
 
       const renderedEl = noteWrap.createDiv({ cls: "pt-detail-note-rendered markdown-rendered" });
       if (this.noteBody.trim()) {
-        void MarkdownRenderer.render(this.app, this.noteBody, renderedEl, task.filePath, this.mdComponent!);
+        void MarkdownRenderer.render(this.app, this.noteBody, renderedEl, task.filePath, this.mdComponent);
         renderedEl.addEventListener("click", (e) => {
           const target = e.target as HTMLElement | null;
           const internalLink = target?.closest("a.internal-link") as HTMLAnchorElement | null;
@@ -668,7 +668,7 @@ export class TaskDetailModal extends Modal {
         }
       });
       tInput.addEventListener("blur", saveT);
-      setTimeout(() => tInput.focus(), 10);
+      window.setTimeout(() => tInput.focus(), 10);
     } else {
       const typeBtn = typeField.createEl("button", { cls: "pt-detail-row-btn" });
       const tIco = typeBtn.createSpan({ cls: "pt-detail-row-ico" });
@@ -943,7 +943,7 @@ export class TaskDetailModal extends Modal {
         }
       }
 
-      setTimeout(() => tagInput.focus(), 10);
+      window.setTimeout(() => tagInput.focus(), 10);
     }
   }
 
@@ -1089,7 +1089,7 @@ export class TaskDetailModal extends Modal {
         this.editingTime = false;
         this.render();
       });
-      setTimeout(() => timeInput.focus(), 10);
+      window.setTimeout(() => timeInput.focus(), 10);
     } else {
       const timeBtn = timeRow.createEl("button", { cls: "pt-dp-foot-trigger" });
       const clockIco = timeBtn.createSpan({ cls: "pt-dp-preset-ico" });
