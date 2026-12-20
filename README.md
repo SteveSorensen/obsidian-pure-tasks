@@ -18,24 +18,33 @@ Every task in Pure Tasks is a standard Markdown note with clean YAML frontmatter
 
 - **Folders are Projects:** Drop folders under `Pure Tasks/` to create projects automatically, with `type` or `section` YAML properties organizing tasks into collapsible sections.
 - **Rich Task Detail Modal:** Click any task to edit its title, sub-tasks, **rendered Markdown notes** (with one-click edit mode), **multi-stage status** (`Todo`, `In Progress`, `Done`, `Canceled`), project, type, priority (`0 - Someday` through `4 - Critical`), tags, and Todoist-style date & recurrence picker — or jump straight to the underlying Markdown file.
-- **Checklists & Templates:** Keep reusable checklist templates (packing lists, trip prep, routines) and spawn throwaway active checklists whenever you need them.
+- **Checklists, Templates & One-Click Convert:** Keep reusable checklist templates (packing lists, trip prep, routines), spawn throwaway active checklists whenever you need them, and convert any Project or Board column into a reusable template in one click.
+- **Smart Task Creation:** Pick Date, Priority, Tags, and Project/Section directly from quick-pick pills inside **Add Task**, with optional automatic smart **Title Case** formatting and automatic **duplicate merging** within the same project.
 
 ![Task Detail Modal with editable Notes box, Ask AI assistant, and expandable Date & Recurrence picker](assets/task-detail-modal.png)
 
 ## 3. Highlights
 
-### Layouts, Board Swimlanes, Multi-Level Sorting & Visible Properties
+### Layouts, Board Swimlanes, Calendar Sub-Views & Multi-Level Sorting
 Open the **View & Layout** popover in the top bar to switch seamlessly between **List**, **Board**, **Calendar**, and **Table** layouts, with a live **result count** next to every view title:
 
 - **Flexible Grouping:** Group by **Section**, **Status** (`Todo`, `In Progress`, `Done`, `Canceled` with colored status dots), **Project**, **Priority**, **Due Date**, or **Tag** — with drag-and-drop updates across groups.
 - **Board Swimlanes (Columns × Rows):** In **Board** layout, split columns across horizontal rows by **Type / Section**, **Project**, **Priority**, or **Tag**. Dragging a card into a cell updates both its column and swimlane properties, and each cell has its own inline **+ Add task**.
+- **Calendar Sub-Views:** Switch between **Month**, **Week**, **Agenda**, and **Year** views with drag-and-drop rescheduling and clean title truncation.
 - **Visible Properties Picker:** Toggle **Priority**, **Status**, **Type**, **Project**, or **Tags** to display Bases-style `key  value` metadata directly on cards and rows.
 - **Multi-Level Sorting:** Combine primary **Sorting** with a **Then by** tie-breaker (`Priority`, `Due Date`, `Name A–Z`, or `Default`).
+- **Clean Search & Filtering:** Done and Canceled tasks stay hidden by default with a quick **Done & Canceled** toggle during search and an `×` clear button.
 
 ![View and layout options popover showing List, Board, Calendar, and Table layouts](assets/view-layout-options.png)
 
+### Multi-Select & Bulk Edit
+Toggle **Select Mode** from the checkbox button in the header (or use `Cmd/Ctrl+Click` and `Shift+Click` range selection on desktop) to select multiple task rows and batch-edit **Due Date**, **Priority**, **Project / Section**, **Status**, **Complete**, or **Delete** from a sticky bulk action bar. Works seamlessly on both desktop and touch devices.
+
+### Dashboard & Productivity Insights
+Track daily, weekly, monthly, and yearly completions, active and best streaks, a 52-week activity heatmap, and project and priority breakdowns in the built-in **Dashboard** view.
+
 ### Themes, Priority Colors & Date Colors
-Switch to the **Theme & Colors** tab in the same popover to pick an accent theme (or custom color), toggle **Monochrome sidebar**, and customize individual **Priority Colors** and **Date Colors** (`Overdue`, `Today`, `Upcoming`) with one-click reset.
+Switch to the **Theme & Colors** tab in the View popover to pick an accent theme (or custom color), toggle **Monochrome sidebar**, and customize individual **Priority Colors** and **Date Colors** (`Overdue`, `Today`, `Upcoming`) with one-click reset.
 
 ![Theme and Colors popover showing accent swatches, Monochrome sidebar, Priority Colors, and Date Colors](assets/theme-and-colors.png)
 
@@ -50,12 +59,15 @@ Build reusable saved filters in **Filters & Tags** across `Title`, `Status`, `Du
 - **Rich Operators:** `is`, `is not`, `contains`, `does not contain`, `starts with`, `ends with`, `before` / `after` / `on or before` / `on or after` / `is within next N days`, `>=` / `<=` / `>` / `<`, `contains any of` / `contains all of`, and `is set` / `is empty`.
 - **Saved View Defaults:** Save optional default layout, grouping, Board swimlanes, and sorting per filter, star favorites into the sidebar, and see live match counts as you build.
 
-### Desktop, iPad & Mobile Ready
-Pure Tasks respects Obsidian's configured font size, automatically scales touch targets on iPad and mobile, keeps rows clutter-free without persistent hover icons, and supports iOS-style **swipe-left quick actions** (**Date**, **Priority**, **Delete**) on List rows.
-
 ![Filters & Tags view listing saved YAML filters with live open task counts and AI Filter button](assets/filters-and-tags.png)
 
 ![New Filter rule builder modal with live match count badge and Default View Settings](assets/filter-builder.png)
+
+### Desktop, iPad & Mobile Ready
+Pure Tasks respects Obsidian's configured font size, automatically switches to compact icon-only header controls on iPad mini and narrow screens, scales touch targets and Add Task inputs for comfortable mobile entry, keeps rows clutter-free without persistent hover icons, and supports iOS-style **swipe-left quick actions** (**Date**, **Priority**, **Delete**) on List rows.
+
+### Two-Way Apple Reminders Sync (macOS)
+Optionally sync Pure Tasks two-way with Apple Reminders via the included macOS EventKit companion script (`scripts/sync_apple_reminders.py`), defaulting to a dedicated `Pure Tasks` Reminders list with clean, note-free reminders and automatic vault Git sync support.
 
 ### Desktop-Only AI Power Features (BYO API Key)
 Add your own API key in **Settings → Pure Tasks → AI Power Features** (supports **Google Gemini**, **OpenAI**, and **Anthropic** with automatic live model discovery and a **Test API Key** button). AI settings and buttons are strictly desktop-only and stay hidden on mobile:
@@ -76,14 +88,6 @@ Add your own API key in **Settings → Pure Tasks → AI Power Features** (suppo
 | Date & Time | `today`, `tomorrow`, `next fri`, `8:30am`, `at 2pm` | Sets `due` and `due_time` YAML fields |
 | Recurrence (scheduled) | `every day`, `every weekday`, `every 2 weeks on mon, thu`, `every last day of the month`, `every first workday of the month` | Reschedules from scheduled due date on completion |
 | Recurrence (completed) | `every! 3 months`, `every! 2 weeks until 2027-06-01` | Reschedules from completion date, with optional end date |
-
-### Additional 1.0.0 Features
-- **Dashboard:** Track daily/weekly/monthly/yearly completions, streaks, a 52-week activity heatmap, and project/priority breakdowns.
-- **Calendar Sub-Views:** Switch between **Month**, **Week**, **Agenda**, and **Year** views with drag-and-drop rescheduling and clean title truncation.
-- **Convert to Template:** Convert any Project or Board column into a reusable checklist template in one click.
-- **Quick-Pick Pills, Auto Title Case & Duplicate Merge:** Pick Date, Priority, Tags, and Project/Section directly inside Add Task; optionally auto-format titles to smart Title Case and merge duplicate task names within the same project.
-- **Clean Search & Filtering:** Done and Canceled tasks stay hidden by default with a quick **Done & Canceled** toggle during search and an `×` clear button.
-- **Multi-Select & Bulk Edit:** Toggle Select Mode from the header (or `Cmd/Ctrl+Click` and `Shift+Click` rows on desktop) to batch-edit due dates, priority, project/section, status, completion, or deletion across multiple tasks.
 
 ## 5. Feedback, Support & Contributing
 
