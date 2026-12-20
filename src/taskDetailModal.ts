@@ -286,7 +286,7 @@ export class TaskDetailModal extends Modal {
       const nextPath = await renameTask(this.app, task, next);
       await this.reloadTask(nextPath);
     };
-    titleInput.addEventListener("blur", commitTitle);
+    titleInput.addEventListener("blur", () => { void commitTitle(); });
     titleInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
@@ -939,7 +939,7 @@ export class TaskDetailModal extends Modal {
         const sugWrap = tagForm.createDiv({ cls: "pt-tag-suggestions" });
         for (const s of suggestions.slice(0, 12)) {
           const sBtn = sugWrap.createEl("button", { cls: "pt-tag-sug", text: `#${s}` });
-          sBtn.addEventListener("click", () => commitTag(s));
+          sBtn.addEventListener("click", () => { void commitTag(s); });
         }
       }
 

@@ -16,8 +16,6 @@ export class PureTasksSettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
-    new Setting(containerEl).setName("General").setHeading();
-
     new Setting(containerEl)
       .setName("Tasks folder")
       .setDesc("Vault folder containing your project task lists (Inbox, Home, Life, etc.).")
