@@ -67,7 +67,7 @@ Build reusable saved filters in **Filters & Tags** across `Title`, `Status`, `Du
 Pure Tasks respects Obsidian's configured font size, automatically switches to compact icon-only header controls on iPad mini and narrow screens, scales touch targets and Add Task inputs for comfortable mobile entry, keeps rows clutter-free without persistent hover icons, and supports iOS-style **swipe-left quick actions** (**Date**, **Priority**, **Delete**) on List rows.
 
 ### Two-Way Apple Reminders Sync (macOS)
-Optionally sync Pure Tasks two-way with Apple Reminders via the included macOS EventKit companion script (`scripts/sync_apple_reminders.py`), defaulting to a dedicated `Pure Tasks` Reminders list with clean, note-free reminders and automatic vault Git sync support.
+Optionally sync Pure Tasks two-way with Apple Reminders via the included macOS EventKit companion script (`sync/sync_today_to_reminders.py`), defaulting to a dedicated `Pure Tasks` Reminders list with clean, note-free reminders and automatic vault Git sync support.
 
 ### Desktop-Only AI Power Features (BYO API Key)
 Add your own API key in **Settings → Pure Tasks → AI Power Features** (supports **Google Gemini**, **OpenAI**, and **Anthropic** with automatic live model discovery and a **Test API Key** button). AI settings and buttons are strictly desktop-only and stay hidden on mobile:
