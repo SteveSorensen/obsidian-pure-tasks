@@ -412,6 +412,42 @@ def complete_in_obsidian(item: dict):
     item["file"].write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def reschedule_in_obsidian(item: dict, new_due: str, new_time: str = None):
+    text = item["file"].read_text(encoding="utf-8")
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return
+    end_idx = -1
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end_idx = i
+            break
+    if end_idx == -1:
+        return
+
+    replaced_due = False
+    for i in range(1, end_idx):
+        if re.match(r"^due\s*:", lines[i], re.I):
+            lines[i] = f"due: {new_due}"
+            replaced_due = True
+            break
+    if not replaced_due:
+        lines.insert(end_idx, f"due: {new_due}")
+        end_idx += 1
+
+    if new_time:
+        replaced_time = False
+        for i in range(1, end_idx):
+            if re.match(r"^due_time\s*:", lines[i], re.I):
+                lines[i] = f'due_time: "{new_time}"'
+                replaced_time = True
+                break
+        if not replaced_time:
+            lines.insert(end_idx, f'due_time: "{new_time}"')
+
+    item["file"].write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--vault", default="/Users/Steve/GitHub/Sandbox")
@@ -439,18 +475,23 @@ def main():
                 pulled += 1
 
     # 2. Import NEW open reminders added directly in Apple Reminders ("Pure Tasks" list)
+    #    and pull due-date reschedules made in Reminders back into Obsidian
     all_tasks = parse_vault_tasks(tasks_dir)
-    open_obsidian_titles = {t["title"] for t in all_tasks if not t["completed"]}
+    open_tasks_by_title = {t["title"]: t for t in all_tasks if not t["completed"]}
+    open_obsidian_titles = set(open_tasks_by_title.keys())
 
     imported = 0
+    rescheduled = 0
     to_update = []
     remove_ids = list(completed_ids)
     kept_open_titles = set()
+    rescheduled_ids = set()
 
     for r in state.get("open", []):
         name = r.get("name", "").strip()
         if not name:
             continue
+        rem_due = r.get("dueDate")
         if not is_synced_reminder(r.get("body", "")):
             # User created this reminder directly in Apple Reminders
             if name not in open_obsidian_titles:
@@ -460,7 +501,6 @@ def main():
 
             # Keep in Reminders if due Today/Overdue (tag it as synced);
             # otherwise remove now that it's safely captured in Obsidian Inbox
-            rem_due = r.get("dueDate")
             if rem_due and rem_due <= today:
                 existing_body = (r.get("body") or "").strip()
                 new_body = f"{SYNC_MARKER} Inbox\n\n{existing_body}" if existing_body else f"{SYNC_MARKER} Inbox"
@@ -468,6 +508,20 @@ def main():
                 kept_open_titles.add(name)
             else:
                 remove_ids.append(r["id"])
+        else:
+            # Already-synced reminder: check if user rescheduled it to a future date in Reminders
+            obs_item = open_tasks_by_title.get(name)
+            if (
+                obs_item
+                and rem_due
+                and rem_due > today
+                and obs_item["dueDate"]
+                and obs_item["dueDate"] <= today
+            ):
+                reschedule_in_obsidian(obs_item, rem_due, r.get("dueTime"))
+                rescheduled += 1
+                remove_ids.append(r["id"])
+                rescheduled_ids.add(r["id"])
 
     # 3. Re-read Obsidian tasks due Today or Overdue and reconcile with Reminders
     all_tasks = parse_vault_tasks(tasks_dir)
@@ -480,7 +534,7 @@ def main():
     synced_open = {
         r["name"]: r["id"]
         for r in state.get("open", [])
-        if is_synced_reminder(r.get("body", ""))
+        if is_synced_reminder(r.get("body", "")) and r["id"] not in rescheduled_ids
     }
 
     to_add = [
@@ -507,7 +561,7 @@ def main():
     )
     print(
         f"Pure Tasks Sync: imported {imported} new, pulled {pulled} completed, "
-        f"pushed {res.get('added', 0)} today, cleaned {res.get('removed', 0)} stale."
+        f"rescheduled {rescheduled}, pushed {res.get('added', 0)} today, cleaned {res.get('removed', 0)} stale."
     )
 
 

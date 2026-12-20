@@ -875,6 +875,20 @@ export async function runTemplate(app: App, template: PureTemplate, activeFolder
   return targetPath;
 }
 
+export async function createProjectFolder(
+  app: App,
+  tasksRoot: string,
+  name: string
+): Promise<{ folderPath: string; name: string }> {
+  const cleanRoot = tasksRoot.replace(/\/+$/, "");
+  const safeName = sanitizeFilename(name);
+  const folderPath = `${cleanRoot}/${safeName}`;
+  if (!(app.vault.getAbstractFileByPath(folderPath) instanceof TFolder)) {
+    await app.vault.createFolder(folderPath);
+  }
+  return { folderPath, name: safeName };
+}
+
 export async function createTemplateFile(
   app: App,
   templatesFolder: string,

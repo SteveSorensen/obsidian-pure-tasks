@@ -120,6 +120,48 @@
   margin: 14px 10px 4px;
 }
 
+.pt-nav-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: 4px;
+}
+
+.pt-nav-add-btn {
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--text-muted) !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pt-nav-add-btn:hover {
+  background: var(--background-modifier-hover) !important;
+  color: var(--text-normal) !important;
+}
+
+.pt-nav-add-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+body.is-mobile .pt-nav-add-btn {
+  width: 34px !important;
+  height: 34px !important;
+}
+
+body.is-mobile .pt-nav-add-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
 .pt-nav-list {
   display: flex;
   flex-direction: column;

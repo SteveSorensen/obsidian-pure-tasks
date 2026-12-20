@@ -1,4 +1,4 @@
-import { ItemView, Menu, Notice, Platform, WorkspaceLeaf, setIcon } from "obsidian";
+import { ItemView, Menu, Modal, Notice, Platform, WorkspaceLeaf, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import {
   ACCENT_PRESETS,
@@ -26,6 +26,7 @@ import {
 import {
   addChecklistItem,
   convertSectionToProject,
+  createProjectFolder,
   createTaskNote,
   createTemplateFile,
   deleteTask,
@@ -295,6 +296,47 @@ export class PureTasksView extends ItemView {
     this.openTaskEditor(task, true);
   }
 
+  private openNewProjectModal(): void {
+    const modal = new Modal(this.app);
+    modal.modalEl.addClass("pt-modal");
+    const { contentEl } = modal;
+    contentEl.empty();
+
+    contentEl.createEl("h3", { cls: "pt-modal-title", text: "New Project" });
+    const input = contentEl.createEl("input", {
+      cls: "pt-modal-input pt-quick-input",
+      attr: { type: "text", placeholder: "Project name (e.g. Taxes, Travel)..." },
+    });
+    input.style.marginTop = "12px";
+
+    const footer = contentEl.createDiv({ cls: "pt-modal-footer" });
+    const cancelBtn = footer.createEl("button", { cls: "pt-btn", text: "Cancel" });
+    const createBtn = footer.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Create Project" });
+
+    const submit = async () => {
+      const name = input.value.trim();
+      if (!name) return;
+      const created = await createProjectFolder(this.app, this.plugin.settings.tasksFolder, name);
+      modal.close();
+      new Notice(`Created project "${created.name}"`);
+      this.filter = { kind: "project", folderPath: created.folderPath, name: created.name };
+      this.sidebarOpenMobile = false;
+      await this.refresh();
+    };
+
+    cancelBtn.addEventListener("click", () => modal.close());
+    createBtn.addEventListener("click", submit);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submit();
+      }
+    });
+
+    modal.open();
+    setTimeout(() => input.focus(), 20);
+  }
+
   private showProjectMenu(e: MouseEvent, proj: PureProject): void {
     e.stopPropagation();
     const menu = new Menu();
@@ -521,7 +563,17 @@ export class PureTasksView extends ItemView {
 
     // My Projects section
     const nonInboxProjects = this.projects.filter((p) => !p.isInbox);
-    sidebar.createDiv({ cls: "pt-nav-heading", text: "Projects" });
+    const projHeadRow = sidebar.createDiv({ cls: "pt-nav-heading pt-nav-heading-row" });
+    projHeadRow.createSpan({ text: "Projects" });
+    const addProjBtn = projHeadRow.createEl("button", {
+      cls: "pt-nav-add-btn",
+      attr: { title: "New project", "aria-label": "New project" },
+    });
+    setIcon(addProjBtn, "plus");
+    addProjBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.openNewProjectModal();
+    });
     const projList = sidebar.createDiv({ cls: "pt-nav-list" });
 
     for (const p of nonInboxProjects) {
