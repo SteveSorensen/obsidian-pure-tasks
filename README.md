@@ -83,6 +83,7 @@ Add your own API key in **Settings → Pure Tasks → AI Power Features** (suppo
 - **Convert to Template:** Convert any Project or Board column into a reusable checklist template in one click.
 - **Quick-Pick Pills, Auto Title Case & Duplicate Merge:** Pick Date, Priority, Tags, and Project/Section directly inside Add Task; optionally auto-format titles to smart Title Case and merge duplicate task names within the same project.
 - **Clean Search & Filtering:** Done and Canceled tasks stay hidden by default with a quick **Done & Canceled** toggle during search and an `×` clear button.
+- **Multi-Select & Bulk Edit:** Toggle Select Mode from the header (or `Cmd/Ctrl+Click` and `Shift+Click` rows on desktop) to batch-edit due dates, priority, project/section, status, completion, or deletion across multiple tasks.
 
 ## 5. Feedback, Support & Contributing
 

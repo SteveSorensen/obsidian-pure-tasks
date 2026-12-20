@@ -103,6 +103,12 @@ export class PureTasksView extends ItemView {
   private resultCountEl: HTMLElement | null = null;
   private activeSwipeClose: (() => void) | null = null;
 
+  // Multi-select & bulk edit state
+  private selectMode = false;
+  private selectedTaskIds = new Set<string>();
+  private lastSelectedTaskId: string | null = null;
+  private lastRenderedTaskIds: string[] = [];
+
   // Subtask expand/collapse state keyed by task.id
   private expandedSubtasks = new Set<string>();
   // Collapsible section state keyed by view + section label
@@ -155,6 +161,10 @@ export class PureTasksView extends ItemView {
     this.templates = data.templates;
     this.activeChecklists = data.activeChecklists;
     this.completionHistory = await readCompletionHistory(this.app, this.plugin.settings.tasksFolder);
+    const validIds = new Set(this.tasks.map((t) => t.id));
+    for (const id of Array.from(this.selectedTaskIds)) {
+      if (!validIds.has(id)) this.selectedTaskIds.delete(id);
+    }
     this.render();
   }
 
@@ -865,6 +875,30 @@ export class PureTasksView extends ItemView {
       if (this.viewMenuOpen) {
         this.renderViewPopover(viewWrap);
       }
+    }
+
+    // Multi-select toggle button (for bulk editing rows on desktop & iPad)
+    if (this.filter.kind !== "active") {
+      const selActive = this.selectMode || this.selectedTaskIds.size > 0;
+      const selectBtn = actions.createEl("button", {
+        cls: `pt-icon-btn pt-header-icon-btn pt-select-toggle-btn ${selActive ? "is-active" : ""}`,
+        attr: {
+          "aria-label": selActive ? "Exit multi-select" : "Select multiple tasks",
+          title: selActive ? "Exit multi-select" : "Select multiple tasks (or Cmd/Ctrl+Click rows)",
+        },
+      });
+      setIcon(selectBtn, "check-square");
+      selectBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (this.selectMode || this.selectedTaskIds.size > 0) {
+          this.selectMode = false;
+          this.selectedTaskIds.clear();
+          this.lastSelectedTaskId = null;
+        } else {
+          this.selectMode = true;
+        }
+        this.render();
+      });
     }
 
     // Project actions menu (customize, move project into another project as a column)
@@ -1989,9 +2023,297 @@ export class PureTasksView extends ItemView {
     }
   }
 
+  private toggleTaskSelection(taskId: string, shiftKey: boolean, bodyEl: HTMLElement): void {
+    if (shiftKey && this.lastSelectedTaskId && this.lastRenderedTaskIds.length > 0) {
+      const start = this.lastRenderedTaskIds.indexOf(this.lastSelectedTaskId);
+      const end = this.lastRenderedTaskIds.indexOf(taskId);
+      if (start !== -1 && end !== -1) {
+        const lo = Math.min(start, end);
+        const hi = Math.max(start, end);
+        for (let i = lo; i <= hi; i++) {
+          this.selectedTaskIds.add(this.lastRenderedTaskIds[i]);
+        }
+        this.lastSelectedTaskId = taskId;
+        this.selectMode = true;
+        this.renderTaskArea(bodyEl);
+        return;
+      }
+    }
+    if (this.selectedTaskIds.has(taskId)) {
+      this.selectedTaskIds.delete(taskId);
+    } else {
+      this.selectedTaskIds.add(taskId);
+      this.lastSelectedTaskId = taskId;
+    }
+    this.renderTaskArea(bodyEl);
+  }
+
+  private openBulkDateModal(selected: PureTask[]): void {
+    const modal = new Modal(this.app);
+    modal.titleEl.setText(`Set due date (${selected.length} ${selected.length === 1 ? "task" : "tasks"})`);
+    const body = modal.contentEl;
+    body.addClass("pt-bulk-modal");
+
+    const row = body.createDiv({ cls: "pt-bulk-modal-row" });
+    const input = row.createEl("input", {
+      type: "date",
+      cls: "pt-bulk-date-input",
+      value: todayISO(),
+    });
+
+    const footer = body.createDiv({ cls: "pt-bulk-modal-footer" });
+    const cancelBtn = footer.createEl("button", { text: "Cancel" });
+    cancelBtn.addEventListener("click", () => modal.close());
+
+    const applyBtn = footer.createEl("button", { cls: "mod-cta", text: "Apply" });
+    applyBtn.addEventListener("click", async () => {
+      const val = input.value || null;
+      modal.close();
+      for (const t of selected) {
+        await updateTaskDue(this.app, t, val);
+      }
+      new Notice(`Updated due date for ${selected.length} ${selected.length === 1 ? "task" : "tasks"}`);
+      await this.refresh();
+    });
+
+    modal.open();
+    input.focus();
+  }
+
+  private openBulkDeleteModal(selected: PureTask[]): void {
+    const modal = new Modal(this.app);
+    modal.titleEl.setText(`Delete ${selected.length} ${selected.length === 1 ? "task" : "tasks"}?`);
+    const body = modal.contentEl;
+    body.createEl("p", {
+      text: `Move ${selected.length} selected ${selected.length === 1 ? "task" : "tasks"} to Trash?`,
+    });
+    const footer = body.createDiv({ cls: "pt-bulk-modal-footer" });
+    const cancelBtn = footer.createEl("button", { text: "Cancel" });
+    cancelBtn.addEventListener("click", () => modal.close());
+
+    const delBtn = footer.createEl("button", { cls: "mod-warning", text: "Delete" });
+    delBtn.addEventListener("click", async () => {
+      modal.close();
+      for (const t of selected) {
+        await deleteTask(this.app, t);
+      }
+      this.selectedTaskIds.clear();
+      this.lastSelectedTaskId = null;
+      this.selectMode = false;
+      new Notice(`Deleted ${selected.length} ${selected.length === 1 ? "task" : "tasks"}`);
+      await this.refresh();
+    });
+    modal.open();
+  }
+
+  private renderBulkActionBar(bodyEl: HTMLElement, visibleList: PureTask[]): void {
+    const selectableVisible = visibleList.filter((t) => t.isYamlNote);
+    const selected = this.tasks.filter((t) => t.isYamlNote && this.selectedTaskIds.has(t.id));
+    const count = selected.length;
+    const allVisibleSelected =
+      selectableVisible.length > 0 &&
+      selectableVisible.every((t) => this.selectedTaskIds.has(t.id));
+
+    const bar = bodyEl.createDiv({ cls: "pt-bulk-bar" });
+    const left = bar.createDiv({ cls: "pt-bulk-left" });
+    left.createSpan({
+      cls: "pt-bulk-count",
+      text: count > 0 ? `${count} selected` : "Select tasks",
+    });
+
+    const toggleAllBtn = left.createEl("button", {
+      cls: "pt-bulk-btn pt-bulk-link",
+      text: allVisibleSelected ? "Deselect all" : `Select all (${selectableVisible.length})`,
+    });
+    toggleAllBtn.addEventListener("click", () => {
+      if (allVisibleSelected) {
+        for (const t of selectableVisible) this.selectedTaskIds.delete(t.id);
+      } else {
+        for (const t of selectableVisible) this.selectedTaskIds.add(t.id);
+      }
+      this.renderTaskArea(bodyEl);
+    });
+
+    const acts = bar.createDiv({ cls: "pt-bulk-actions" });
+
+    // Date
+    const dateBtn = acts.createEl("button", {
+      cls: "pt-bulk-btn",
+      attr: { "aria-label": "Set due date", title: "Set due date" },
+    });
+    dateBtn.disabled = count === 0;
+    const dateIco = dateBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(dateIco, "calendar");
+    dateBtn.createSpan({ cls: "pt-bulk-lbl", text: "Date" });
+    dateBtn.addEventListener("click", (e) => {
+      if (count === 0) return;
+      const menu = new Menu();
+      const today = todayISO();
+      const tomorrow = formatDateISO(addDays(parseDateISO(today), 1));
+      const nextWeek = formatDateISO(addDays(parseDateISO(today), 7));
+      const applyDate = async (val: string | null, label: string) => {
+        for (const t of selected) {
+          await updateTaskDue(this.app, t, val);
+        }
+        new Notice(`Set due date (${label}) for ${count} ${count === 1 ? "task" : "tasks"}`);
+        await this.refresh();
+      };
+      menu.addItem((item) => item.setTitle("Today").setIcon("calendar-check").onClick(() => applyDate(today, "Today")));
+      menu.addItem((item) => item.setTitle("Tomorrow").setIcon("sun").onClick(() => applyDate(tomorrow, "Tomorrow")));
+      menu.addItem((item) => item.setTitle("Next week").setIcon("calendar-plus").onClick(() => applyDate(nextWeek, "Next week")));
+      menu.addItem((item) => item.setTitle("Pick date...").setIcon("calendar").onClick(() => this.openBulkDateModal(selected)));
+      menu.addSeparator();
+      menu.addItem((item) => item.setTitle("No date").setIcon("x").onClick(() => applyDate(null, "No date")));
+      menu.showAtMouseEvent(e);
+    });
+
+    // Priority
+    const prioBtn = acts.createEl("button", {
+      cls: "pt-bulk-btn",
+      attr: { "aria-label": "Set priority", title: "Set priority" },
+    });
+    prioBtn.disabled = count === 0;
+    const prioIco = prioBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(prioIco, "flag");
+    prioBtn.createSpan({ cls: "pt-bulk-lbl", text: "Priority" });
+    prioBtn.addEventListener("click", (e) => {
+      if (count === 0) return;
+      const menu = new Menu();
+      const levels: PriorityLevel[] = [4, 3, 2, 1, 0];
+      for (const lvl of levels) {
+        menu.addItem((item) =>
+          item.setTitle(PRIORITY_LABELS[lvl]).setIcon("flag").onClick(async () => {
+            for (const t of selected) {
+              await updateTaskPriority(this.app, t, lvl);
+            }
+            new Notice(`Set priority (${PRIORITY_LABELS[lvl]}) for ${count} ${count === 1 ? "task" : "tasks"}`);
+            await this.refresh();
+          })
+        );
+      }
+      menu.showAtMouseEvent(e);
+    });
+
+    // Move (Project / Section)
+    const moveBtn = acts.createEl("button", {
+      cls: "pt-bulk-btn",
+      attr: { "aria-label": "Move to project", title: "Move to project or section" },
+    });
+    moveBtn.disabled = count === 0;
+    const moveIco = moveBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(moveIco, "folder-input");
+    moveBtn.createSpan({ cls: "pt-bulk-lbl", text: "Move" });
+    moveBtn.addEventListener("click", (e) => {
+      if (count === 0) return;
+      const menu = new Menu();
+      for (const proj of this.projects) {
+        menu.addItem((item) =>
+          item.setTitle(proj.name).setIcon("folder").onClick(async () => {
+            for (const t of selected) {
+              await moveTask(this.app, t, proj.folderPath, "");
+            }
+            new Notice(`Moved ${count} ${count === 1 ? "task" : "tasks"} to ${proj.name}`);
+            await this.refresh();
+          })
+        );
+        for (const sec of proj.sections) {
+          menu.addItem((item) =>
+            item.setTitle(`  ↳ ${proj.name} / ${sec}`).setIcon("columns").onClick(async () => {
+              for (const t of selected) {
+                await moveTask(this.app, t, proj.folderPath, sec);
+              }
+              new Notice(`Moved ${count} ${count === 1 ? "task" : "tasks"} to ${proj.name} / ${sec}`);
+              await this.refresh();
+            })
+          );
+        }
+      }
+      menu.showAtMouseEvent(e);
+    });
+
+    // Status
+    const statusBtn = acts.createEl("button", {
+      cls: "pt-bulk-btn",
+      attr: { "aria-label": "Set status", title: "Set status" },
+    });
+    statusBtn.disabled = count === 0;
+    const statusIco = statusBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(statusIco, "circle-dot");
+    statusBtn.createSpan({ cls: "pt-bulk-lbl", text: "Status" });
+    statusBtn.addEventListener("click", (e) => {
+      if (count === 0) return;
+      const menu = new Menu();
+      for (const st of TASK_STATUSES) {
+        menu.addItem((item) =>
+          item.setTitle(st).setIcon("circle-dot").onClick(async () => {
+            for (const t of selected) {
+              await updateTaskStatus(this.app, t, st);
+            }
+            new Notice(`Set status (${st}) for ${count} ${count === 1 ? "task" : "tasks"}`);
+            await this.refresh();
+          })
+        );
+      }
+      menu.showAtMouseEvent(e);
+    });
+
+    // Complete
+    const compBtn = acts.createEl("button", {
+      cls: "pt-bulk-btn",
+      attr: { "aria-label": "Complete selected", title: "Complete selected tasks" },
+    });
+    compBtn.disabled = count === 0;
+    const compIco = compBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(compIco, "check-circle-2");
+    compBtn.createSpan({ cls: "pt-bulk-lbl", text: "Complete" });
+    compBtn.addEventListener("click", async () => {
+      if (count === 0) return;
+      for (const t of selected) {
+        if (!t.completed) {
+          await toggleTaskComplete(this.app, t, this.plugin.settings.tasksFolder);
+        }
+      }
+      this.selectedTaskIds.clear();
+      this.lastSelectedTaskId = null;
+      new Notice(`Completed ${count} ${count === 1 ? "task" : "tasks"}`);
+      await this.refresh();
+    });
+
+    // Delete
+    const delBtn = acts.createEl("button", {
+      cls: "pt-bulk-btn is-danger",
+      attr: { "aria-label": "Delete selected", title: "Delete selected tasks" },
+    });
+    delBtn.disabled = count === 0;
+    const delIco = delBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(delIco, "trash-2");
+    delBtn.createSpan({ cls: "pt-bulk-lbl", text: "Delete" });
+    delBtn.addEventListener("click", () => {
+      if (count === 0) return;
+      this.openBulkDeleteModal(selected);
+    });
+
+    // Done (exit select mode)
+    const doneBtn = acts.createEl("button", {
+      cls: "pt-bulk-btn is-done-btn",
+      text: "Done",
+    });
+    doneBtn.addEventListener("click", () => {
+      this.selectMode = false;
+      this.selectedTaskIds.clear();
+      this.lastSelectedTaskId = null;
+      this.render();
+    });
+  }
+
   private renderTaskArea(bodyEl: HTMLElement): void {
     bodyEl.empty();
     const list = this.getFilteredTasks();
+    this.lastRenderedTaskIds = list.filter((t) => t.isYamlNote).map((t) => t.id);
+
+    if ((this.selectMode || this.selectedTaskIds.size > 0) && this.filter.kind !== "active") {
+      this.renderBulkActionBar(bodyEl, list);
+    }
 
     if (this.resultCountEl) {
       this.resultCountEl.setText(`${list.length} ${list.length === 1 ? "result" : "results"}`);
@@ -3400,7 +3722,12 @@ export class PureTasksView extends ItemView {
     const isToday = !task.completed && task.dueDate === today;
 
     const isExpanded = task.subtasks.length > 0 && this.expandedSubtasks.has(task.id);
-    const enableSwipe = !compact && Platform.isMobile;
+    const isSelected = this.selectedTaskIds.has(task.id);
+    const showSelectBox =
+      (this.selectMode || this.selectedTaskIds.size > 0) &&
+      task.isYamlNote &&
+      this.filter.kind !== "active";
+    const enableSwipe = !compact && Platform.isMobile && !showSelectBox;
     const rowHost = enableSwipe ? parent.createDiv({ cls: "pt-swipe-wrap" }) : parent;
 
     let closeSwipe: (() => void) | null = null;
@@ -3453,8 +3780,24 @@ export class PureTasksView extends ItemView {
     }
 
     const row = rowHost.createDiv({
-      cls: `pt-row ${task.completed ? "is-done" : ""} ${compact ? "is-card" : ""} ${isExpanded ? "is-expanded" : ""} ${enableSwipe ? "is-swipeable" : ""}`,
+      cls: `pt-row ${task.completed ? "is-done" : ""} ${compact ? "is-card" : ""} ${isExpanded ? "is-expanded" : ""} ${enableSwipe ? "is-swipeable" : ""} ${isSelected ? "is-selected" : ""}`,
     });
+
+    if (task.isYamlNote && this.filter.kind !== "active") {
+      row.addEventListener("click", (e) => {
+        if (
+          e.metaKey ||
+          e.ctrlKey ||
+          (e.shiftKey && this.selectedTaskIds.size > 0) ||
+          this.selectMode ||
+          this.selectedTaskIds.size > 0
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.toggleTaskSelection(task.id, e.shiftKey, bodyEl);
+        }
+      });
+    }
 
     if (enableSwipe) {
       const actionWidth = task.isYamlNote ? 196 : 74;
@@ -3578,6 +3921,23 @@ export class PureTasksView extends ItemView {
       });
     }
 
+    if (showSelectBox) {
+      const selCb = row.createEl("button", {
+        cls: `pt-row-sel-cb ${isSelected ? "is-checked" : ""}`,
+        attr: {
+          "aria-label": isSelected ? `Deselect ${task.title}` : `Select ${task.title}`,
+          title: isSelected ? "Deselect" : "Select",
+        },
+      });
+      if (isSelected) {
+        setIcon(selCb, "check");
+      }
+      selCb.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.toggleTaskSelection(task.id, e.shiftKey, bodyEl);
+      });
+    }
+
     const cb = row.createEl("button", {
       cls: `pt-check pt-check-p${task.priority} ${task.completed ? "is-checked" : ""}`,
       attr: {
@@ -3600,7 +3960,21 @@ export class PureTasksView extends ItemView {
 
     const content = row.createDiv({ cls: "pt-row-content" });
     const titleEl = content.createDiv({ cls: "pt-row-title is-clickable", text: task.title });
-    titleEl.addEventListener("click", () => {
+    titleEl.addEventListener("click", (e) => {
+      if (
+        task.isYamlNote &&
+        this.filter.kind !== "active" &&
+        (e.metaKey ||
+          e.ctrlKey ||
+          (e.shiftKey && this.selectedTaskIds.size > 0) ||
+          this.selectMode ||
+          this.selectedTaskIds.size > 0)
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.toggleTaskSelection(task.id, e.shiftKey, bodyEl);
+        return;
+      }
       if (!task.isYamlNote && task.subtasks.length > 0) {
         if (this.expandedSubtasks.has(task.id)) this.expandedSubtasks.delete(task.id);
         else this.expandedSubtasks.add(task.id);
