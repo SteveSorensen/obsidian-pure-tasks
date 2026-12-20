@@ -3,6 +3,8 @@ import type PureTasksPlugin from "./main";
 import {
   ACCENT_PRESETS,
   BUILTIN_VISIBLE_PROPERTIES,
+  CalendarSubView,
+  CompletionLogEntry,
   DEFAULT_DATE_COLORS,
   DEFAULT_PRIORITY_COLORS,
   DateFilterMode,
@@ -25,9 +27,11 @@ import {
 } from "./types";
 import {
   addChecklistItem,
+  convertProjectToTemplate,
   convertSectionToProject,
+  convertSectionToTemplate,
+  createOrMergeTaskNote,
   createProjectFolder,
-  createTaskNote,
   createTemplateFile,
   deleteTask,
   discardActiveChecklist,
@@ -35,6 +39,7 @@ import {
   moveProjectToColumn,
   moveSectionToProject,
   moveTask,
+  readCompletionHistory,
   runTemplate,
   toggleSubtask,
   toggleTaskComplete,
@@ -78,6 +83,7 @@ export class PureTasksView extends ItemView {
   private projects: PureProject[] = [];
   private templates: PureTemplate[] = [];
   private activeChecklists: PureActiveChecklist[] = [];
+  private completionHistory: CompletionLogEntry[] = [];
 
   private filter: ViewFilter = { kind: "smart", smart: "today" };
   private layout: LayoutMode = "list";
@@ -92,6 +98,7 @@ export class PureTasksView extends ItemView {
   private viewMenuOpen = false;
   private viewMenuTab: "view" | "colors" = "view";
   private searchQuery = "";
+  private searchShowCompleted = false;
   private sidebarOpenMobile = false;
   private resultCountEl: HTMLElement | null = null;
   private activeSwipeClose: (() => void) | null = null;
@@ -104,8 +111,13 @@ export class PureTasksView extends ItemView {
   private creatingTemplate = false;
 
   // Calendar state
+  private calSubView: CalendarSubView = "month";
   private calYear = new Date().getFullYear();
   private calMonth = new Date().getMonth();
+  private calAnchorDate = todayISO();
+
+  // Dashboard state
+  private dashPeriod: "day" | "week" | "month" | "year" = "week";
 
   // Table sort state
   private tableSortKey: TableSortKey = "dueDate";
@@ -142,6 +154,7 @@ export class PureTasksView extends ItemView {
     this.projects = data.projects;
     this.templates = data.templates;
     this.activeChecklists = data.activeChecklists;
+    this.completionHistory = await readCompletionHistory(this.app, this.plugin.settings.tasksFolder);
     this.render();
   }
 
@@ -192,10 +205,14 @@ export class PureTasksView extends ItemView {
           ) ?? null
         : null;
     const filterHasStatusRule = Boolean(activeSavedFilter?.rules.some((r) => r.field === "status"));
-    const showComp = this.plugin.settings.showCompleted || this.groupMode === "status" || filterHasStatusRule;
+    const showComp =
+      this.plugin.settings.showCompleted ||
+      (Boolean(q) && this.searchShowCompleted) ||
+      filterHasStatusRule;
 
     const list = this.tasks.filter((t) => {
-      if (!showComp && t.completed && this.filter.kind !== "active") return false;
+      const isClosed = t.completed || t.status === "Done" || t.status === "Canceled";
+      if (!showComp && isClosed && this.filter.kind !== "active") return false;
       if (
         q &&
         !t.title.toLowerCase().includes(q) &&
@@ -357,6 +374,25 @@ export class PureTasksView extends ItemView {
         });
     });
 
+    if (!proj.isInbox) {
+      menu.addItem((item) => {
+        item
+          .setTitle(`Convert "${proj.name}" to Template`)
+          .setIcon("copy-plus")
+          .onClick(async () => {
+            const res = await convertProjectToTemplate(
+              this.app,
+              this.plugin.settings.templatesFolder,
+              proj.folderPath,
+              proj.name
+            );
+            new Notice(`Converted "${proj.name}" to Template (${res.itemCount} items).`);
+            this.filter = { kind: "templates" };
+            await this.refresh();
+          });
+      });
+    }
+
     const otherProjects = this.projects.filter(
       (p) => !p.isInbox && p.folderPath !== proj.folderPath
     );
@@ -400,6 +436,23 @@ export class PureTasksView extends ItemView {
           );
           new Notice(`Converted "${sectionName}" to project "${res.projectName}" (${res.movedCount} tasks).`);
           this.filter = { kind: "project", folderPath: res.targetFolder, name: res.projectName };
+          await this.refresh();
+        });
+    });
+
+    menu.addItem((item) => {
+      item
+        .setTitle(`Convert "${sectionName}" to Template`)
+        .setIcon("copy-plus")
+        .onClick(async () => {
+          const res = await convertSectionToTemplate(
+            this.app,
+            this.plugin.settings.templatesFolder,
+            sourceProjectFolder,
+            sectionName
+          );
+          new Notice(`Converted "${sectionName}" to Template (${res.itemCount} items).`);
+          this.filter = { kind: "templates" };
           await this.refresh();
         });
     });
@@ -503,6 +556,18 @@ export class PureTasksView extends ItemView {
     fltHomeRow.createSpan({ cls: "pt-nav-name", text: "Filters & Tags" });
     fltHomeRow.addEventListener("click", () => {
       this.filter = { kind: "filtersHome" };
+      this.sidebarOpenMobile = false;
+      this.render();
+    });
+
+    // Dashboard nav item
+    const dashActive = this.filter.kind === "dashboard";
+    const dashRow = smartList.createDiv({ cls: `pt-nav-item ${dashActive ? "is-active" : ""}` });
+    const dashIco = dashRow.createSpan({ cls: "pt-nav-ico" });
+    setIcon(dashIco, "bar-chart-3");
+    dashRow.createSpan({ cls: "pt-nav-name", text: "Dashboard" });
+    dashRow.addEventListener("click", () => {
+      this.filter = { kind: "dashboard" };
       this.sidebarOpenMobile = false;
       this.render();
     });
@@ -703,6 +768,8 @@ export class PureTasksView extends ItemView {
         ? "Templates"
         : this.filter.kind === "filtersHome"
         ? "Filters & Tags"
+        : this.filter.kind === "dashboard"
+        ? "Dashboard"
         : this.filter.kind === "savedFilter"
         ? activeSavedFilter?.name || "Filter"
         : this.filter.kind === "tag"
@@ -710,7 +777,10 @@ export class PureTasksView extends ItemView {
         : this.filter.name;
 
     left.createEl("h1", { cls: "pt-title", text: titleText });
-    const isTaskView = this.filter.kind !== "templates" && this.filter.kind !== "filtersHome";
+    const isTaskView =
+      this.filter.kind !== "templates" &&
+      this.filter.kind !== "filtersHome" &&
+      this.filter.kind !== "dashboard";
     this.resultCountEl = isTaskView ? left.createSpan({ cls: "pt-result-count" }) : null;
 
     const actions = header.createDiv({ cls: "pt-header-actions" });
@@ -725,14 +795,48 @@ export class PureTasksView extends ItemView {
     }
 
     if (isTaskView) {
-      // Search input
-      const searchInput = actions.createEl("input", {
+      // Search input with explicit clear X button
+      const searchWrap = actions.createDiv({ cls: "pt-search-wrap" });
+      const searchInput = searchWrap.createEl("input", {
         cls: "pt-search",
-        attr: { type: "search", placeholder: "Search..." },
+        attr: { type: "text", placeholder: "Search...", "aria-label": "Search tasks" },
       });
       searchInput.value = this.searchQuery;
+      const clearBtn = searchWrap.createEl("button", {
+        cls: `pt-search-clear ${this.searchQuery ? "is-visible" : ""}`,
+        text: "×",
+        attr: { title: "Clear search", "aria-label": "Clear search" },
+      });
+
+      // Compact "Done & Canceled" toggle pill shown when searching
+      const searchCompBtn = actions.createEl("button", {
+        cls: `pt-search-comp-toggle ${this.searchShowCompleted ? "is-active" : ""} ${this.searchQuery.trim() ? "is-visible" : ""}`,
+        text: "Done & Canceled",
+        attr: {
+          title: "Include completed and canceled tasks in search results",
+          "aria-label": "Include completed and canceled tasks in search results",
+        },
+      });
+      searchCompBtn.addEventListener("click", () => {
+        this.searchShowCompleted = !this.searchShowCompleted;
+        searchCompBtn.toggleClass("is-active", this.searchShowCompleted);
+        this.renderTaskArea(bodyEl);
+      });
+
       searchInput.addEventListener("input", () => {
         this.searchQuery = searchInput.value;
+        clearBtn.toggleClass("is-visible", this.searchQuery.length > 0);
+        searchCompBtn.toggleClass("is-visible", this.searchQuery.trim().length > 0);
+        this.renderTaskArea(bodyEl);
+      });
+
+      clearBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.searchQuery = "";
+        searchInput.value = "";
+        clearBtn.removeClass("is-visible");
+        searchCompBtn.removeClass("is-visible");
+        searchInput.focus();
         this.renderTaskArea(bodyEl);
       });
 
@@ -844,6 +948,8 @@ export class PureTasksView extends ItemView {
       this.renderTemplatesView(bodyEl);
     } else if (this.filter.kind === "filtersHome") {
       this.renderFiltersHomeView(bodyEl);
+    } else if (this.filter.kind === "dashboard") {
+      this.renderDashboardView(bodyEl);
     } else {
       this.renderTaskArea(bodyEl);
     }
@@ -1090,6 +1196,15 @@ export class PureTasksView extends ItemView {
         ],
         (v) => (this.swimlaneMode = v as SwimlaneMode)
       );
+
+      const unassRow = pop.createDiv({ cls: "pt-pop-row" });
+      unassRow.createSpan({ cls: "pt-pop-label", text: "Show unassigned column" });
+      const unassToggle = unassRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
+      unassToggle.checked = this.plugin.settings.showUnassignedColumn !== false;
+      unassToggle.addEventListener("change", async () => {
+        this.plugin.settings.showUnassignedColumn = unassToggle.checked;
+        await this.plugin.saveSettings();
+      });
     }
 
     const addSortRow = (
@@ -1323,13 +1438,23 @@ export class PureTasksView extends ItemView {
         parsed.dueDate = todayISO();
       }
 
-      await createTaskNote(this.app, targetFolder, targetSection, {
-        title: parsed.title,
-        dueDate: parsed.dueDate,
-        dueTime: parsed.dueTime,
-        recurrence: parsed.recurrence,
-        priority: parsed.priority,
-      });
+      const res = await createOrMergeTaskNote(
+        this.app,
+        targetFolder,
+        targetSection,
+        {
+          title: parsed.title,
+          dueDate: parsed.dueDate,
+          dueTime: parsed.dueTime,
+          recurrence: parsed.recurrence,
+          priority: parsed.priority,
+        },
+        [],
+        { autoTitleCase: this.plugin.settings.autoTitleCase ?? true, mergeDuplicates: true }
+      );
+      if (res.merged) {
+        new Notice(`Merged into existing task "${res.title}"`);
+      }
       input.value = "";
       updatePreview();
       await this.refresh();
@@ -1638,6 +1763,232 @@ export class PureTasksView extends ItemView {
     }
   }
 
+  private renderDashboardView(bodyEl: HTMLElement): void {
+    bodyEl.empty();
+    const today = todayISO();
+    const todayDate = parseDateISO(today);
+
+    // Combine persisted history + backfill from existing Done tasks not yet in history
+    const loggedPaths = new Set(this.completionHistory.map((e) => e.filePath).filter(Boolean));
+    const allEntries: CompletionLogEntry[] = [...this.completionHistory];
+    for (const t of this.tasks) {
+      if (t.isActiveChecklist || t.status !== "Done") continue;
+      if (loggedPaths.has(t.filePath)) continue;
+      const d = t.completedDate || (t.mtime ? formatDateISO(new Date(t.mtime)) : null);
+      if (!d) continue;
+      allEntries.push({
+        date: d,
+        title: t.title,
+        project: t.projectName,
+        section: t.section,
+        priority: t.priority,
+        filePath: t.filePath,
+        recurring: Boolean(t.recurrence),
+      });
+    }
+
+    const byDay = new Map<string, number>();
+    for (const e of allEntries) {
+      byDay.set(e.date, (byDay.get(e.date) || 0) + 1);
+    }
+
+    const weekStartIso = formatDateISO(addDays(todayDate, -todayDate.getDay()));
+    const monthPrefix = today.slice(0, 7);
+    const yearPrefix = today.slice(0, 4);
+
+    let countToday = 0;
+    let countWeek = 0;
+    let countMonth = 0;
+    let countYear = 0;
+    for (const e of allEntries) {
+      if (e.date === today) countToday++;
+      if (e.date >= weekStartIso && e.date <= today) countWeek++;
+      if (e.date.startsWith(monthPrefix)) countMonth++;
+      if (e.date.startsWith(yearPrefix)) countYear++;
+    }
+
+    // Current completion streak (consecutive days ending today or yesterday)
+    let streak = 0;
+    let cursor = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate());
+    if (!byDay.get(formatDateISO(cursor))) {
+      cursor = addDays(cursor, -1);
+    }
+    while ((byDay.get(formatDateISO(cursor)) || 0) > 0) {
+      streak++;
+      cursor = addDays(cursor, -1);
+    }
+
+    const openTasks = this.getAllOpenCount();
+
+    const dash = bodyEl.createDiv({ cls: "pt-dash" });
+
+    // KPI Cards
+    const kpiGrid = dash.createDiv({ cls: "pt-dash-kpis" });
+    const kpis: Array<{ label: string; value: string; sub?: string }> = [
+      { label: "Today", value: String(countToday) },
+      { label: "This Week", value: String(countWeek) },
+      { label: "This Month", value: String(countMonth) },
+      { label: "This Year", value: String(countYear) },
+      { label: "Streak", value: `${streak}d` },
+      { label: "Open Tasks", value: String(openTasks) },
+    ];
+    for (const k of kpis) {
+      const card = kpiGrid.createDiv({ cls: "pt-dash-kpi" });
+      card.createDiv({ cls: "pt-dash-kpi-val", text: k.value });
+      card.createDiv({ cls: "pt-dash-kpi-lbl", text: k.label });
+    }
+
+    // 52-Week Activity Heatmap
+    const heatSec = dash.createDiv({ cls: "pt-dash-card" });
+    const heatHead = heatSec.createDiv({ cls: "pt-dash-card-head" });
+    heatHead.createSpan({ cls: "pt-dash-card-title", text: "52-Week Activity" });
+    heatHead.createSpan({ cls: "pt-dash-card-sub", text: `${allEntries.length} total completed` });
+
+    const heatWrap = heatSec.createDiv({ cls: "pt-dash-heat-wrap" });
+    const heatGrid = heatWrap.createDiv({ cls: "pt-dash-heatmap" });
+    const endDay = todayDate;
+    const startSunday = addDays(endDay, -endDay.getDay() - 51 * 7);
+    const totalHeatDays = Math.round((endDay.getTime() - startSunday.getTime()) / 86400000) + 1;
+
+    for (let i = 0; i < totalHeatDays; i++) {
+      const d = addDays(startSunday, i);
+      const iso = formatDateISO(d);
+      const c = byDay.get(iso) || 0;
+      const lvl = c === 0 ? 0 : c === 1 ? 1 : c <= 3 ? 2 : c <= 5 ? 3 : 4;
+      heatGrid.createDiv({
+        cls: `pt-heat-cell lvl-${lvl}`,
+        attr: { title: `${iso}: ${c} completed` },
+      });
+    }
+
+    // Period Bar Chart (Day / Week / Month / Year)
+    const chartSec = dash.createDiv({ cls: "pt-dash-card" });
+    const chartHead = chartSec.createDiv({ cls: "pt-dash-card-head" });
+    chartHead.createSpan({ cls: "pt-dash-card-title", text: "Completions Over Time" });
+    const periodTabs = chartHead.createDiv({ cls: "pt-cal-subtabs" });
+    const periods: Array<{ key: "day" | "week" | "month" | "year"; label: string }> = [
+      { key: "day", label: "Day" },
+      { key: "week", label: "Week" },
+      { key: "month", label: "Month" },
+      { key: "year", label: "Year" },
+    ];
+    for (const p of periods) {
+      const btn = periodTabs.createEl("button", {
+        cls: `pt-cal-subtab ${this.dashPeriod === p.key ? "is-active" : ""}`,
+        text: p.label,
+      });
+      btn.addEventListener("click", () => {
+        this.dashPeriod = p.key;
+        this.renderDashboardView(bodyEl);
+      });
+    }
+
+    const bars: Array<{ label: string; count: number; title: string }> = [];
+    const shortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    if (this.dashPeriod === "day") {
+      for (let i = 13; i >= 0; i--) {
+        const d = addDays(todayDate, -i);
+        const iso = formatDateISO(d);
+        const c = byDay.get(iso) || 0;
+        bars.push({ label: `${d.getMonth() + 1}/${d.getDate()}`, count: c, title: `${iso}: ${c}` });
+      }
+    } else if (this.dashPeriod === "week") {
+      const thisSun = addDays(todayDate, -todayDate.getDay());
+      for (let w = 11; w >= 0; w--) {
+        const ws = addDays(thisSun, -w * 7);
+        let c = 0;
+        for (let k = 0; k < 7; k++) {
+          c += byDay.get(formatDateISO(addDays(ws, k))) || 0;
+        }
+        bars.push({
+          label: `${ws.getMonth() + 1}/${ws.getDate()}`,
+          count: c,
+          title: `Week of ${formatDateISO(ws)}: ${c}`,
+        });
+      }
+    } else if (this.dashPeriod === "month") {
+      for (let m = 11; m >= 0; m--) {
+        const dt = new Date(todayDate.getFullYear(), todayDate.getMonth() - m, 1);
+        const pref = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+        const c = allEntries.filter((e) => e.date.startsWith(pref)).length;
+        bars.push({ label: shortMonths[dt.getMonth()], count: c, title: `${pref}: ${c}` });
+      }
+    } else {
+      const curY = todayDate.getFullYear();
+      for (let y = curY - 4; y <= curY; y++) {
+        const pref = String(y);
+        const c = allEntries.filter((e) => e.date.startsWith(pref)).length;
+        bars.push({ label: pref, count: c, title: `${pref}: ${c}` });
+      }
+    }
+
+    const maxBar = Math.max(1, ...bars.map((b) => b.count));
+    const barChart = chartSec.createDiv({ cls: "pt-dash-bars" });
+    for (const b of bars) {
+      const col = barChart.createDiv({ cls: "pt-dash-bar-col", attr: { title: b.title } });
+      col.createDiv({ cls: "pt-dash-bar-num", text: b.count > 0 ? String(b.count) : "" });
+      const track = col.createDiv({ cls: "pt-dash-bar-track" });
+      const fill = track.createDiv({ cls: "pt-dash-bar-fill" });
+      fill.style.height = `${Math.round((b.count / maxBar) * 100)}%`;
+      col.createDiv({ cls: "pt-dash-bar-lbl", text: b.label });
+    }
+
+    // Breakdowns: Completed by Project & Completed by Priority
+    const split = dash.createDiv({ cls: "pt-dash-split" });
+
+    const projCard = split.createDiv({ cls: "pt-dash-card" });
+    projCard.createDiv({ cls: "pt-dash-card-title", text: "Completed by Project" });
+    const projCounts = new Map<string, number>();
+    for (const e of allEntries) {
+      const key = e.project || "Inbox";
+      projCounts.set(key, (projCounts.get(key) || 0) + 1);
+    }
+    const sortedProjs = Array.from(projCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8);
+    if (sortedProjs.length === 0) {
+      projCard.createDiv({ cls: "pt-fl-empty", text: "Complete tasks to see project breakdown." });
+    } else {
+      const maxP = Math.max(1, sortedProjs[0][1]);
+      const listEl = projCard.createDiv({ cls: "pt-dash-break-list" });
+      for (const [name, cnt] of sortedProjs) {
+        const row = listEl.createDiv({ cls: "pt-dash-break-row" });
+        const top = row.createDiv({ cls: "pt-dash-break-top" });
+        top.createSpan({ text: name });
+        top.createSpan({ cls: "pt-dash-break-cnt", text: String(cnt) });
+        const bar = row.createDiv({ cls: "pt-dash-break-track" });
+        const fill = bar.createDiv({ cls: "pt-dash-break-fill" });
+        fill.style.width = `${Math.round((cnt / maxP) * 100)}%`;
+      }
+    }
+
+    const prioCard = split.createDiv({ cls: "pt-dash-card" });
+    prioCard.createDiv({ cls: "pt-dash-card-title", text: "Completed by Priority" });
+    const prioCounts = new Map<PriorityLevel, number>([
+      [4, 0],
+      [3, 0],
+      [2, 0],
+      [1, 0],
+      [0, 0],
+    ]);
+    for (const e of allEntries) {
+      const p = (e.priority ?? 0) as PriorityLevel;
+      prioCounts.set(p, (prioCounts.get(p) || 0) + 1);
+    }
+    const maxPr = Math.max(1, ...Array.from(prioCounts.values()));
+    const prioList = prioCard.createDiv({ cls: "pt-dash-break-list" });
+    for (const lvl of [4, 3, 2, 1, 0] as PriorityLevel[]) {
+      const cnt = prioCounts.get(lvl) || 0;
+      const row = prioList.createDiv({ cls: "pt-dash-break-row" });
+      const top = row.createDiv({ cls: "pt-dash-break-top" });
+      top.createSpan({ text: PRIORITY_LABELS[lvl] });
+      top.createSpan({ cls: "pt-dash-break-cnt", text: String(cnt) });
+      const bar = row.createDiv({ cls: "pt-dash-break-track" });
+      const fill = bar.createDiv({ cls: `pt-dash-break-fill pt-dash-prio-${lvl}` });
+      fill.style.width = `${Math.round((cnt / maxPr) * 100)}%`;
+    }
+  }
+
   private renderTaskArea(bodyEl: HTMLElement): void {
     bodyEl.empty();
     const list = this.getFilteredTasks();
@@ -1676,7 +2027,13 @@ export class PureTasksView extends ItemView {
 
     if (this.groupMode === "status") {
       const defCtx = this.getDefaultAddContext();
-      for (const st of TASK_STATUSES) {
+      const showClosedCols =
+        this.plugin.settings.showCompleted ||
+        (Boolean(this.searchQuery.trim()) && this.searchShowCompleted);
+      const visibleStatuses = showClosedCols
+        ? TASK_STATUSES
+        : TASK_STATUSES.filter((st) => st !== "Done" && st !== "Canceled");
+      for (const st of visibleStatuses) {
         groups.set(st, {
           label: st,
           targetProjectFolder: defCtx.projectFolder,
@@ -1858,12 +2215,22 @@ export class PureTasksView extends ItemView {
     };
 
     if (this.layout === "board") {
+      const showUnassigned = this.plugin.settings.showUnassignedColumn !== false;
+      const boardBuckets = showUnassigned
+        ? orderedBuckets
+        : orderedBuckets.filter((b) => {
+            if (this.groupMode === "default" && (b.label === "General" || b.label === "No Section")) return false;
+            if (this.groupMode === "tag" && b.targetTag === null) return false;
+            if (this.groupMode === "dueDate" && !b.targetDueDate) return false;
+            if (this.groupMode === "priority" && b.targetPriority === 0) return false;
+            return true;
+          });
       if (this.swimlaneMode !== "none") {
-        this.renderSwimlaneBoard(bodyEl, orderedBuckets);
+        this.renderSwimlaneBoard(bodyEl, boardBuckets);
         return;
       }
       const board = bodyEl.createDiv({ cls: "pt-board" });
-      for (const bucket of orderedBuckets) {
+      for (const bucket of boardBuckets) {
         const col = board.createDiv({ cls: "pt-board-col" });
         const colHead = col.createDiv({ cls: "pt-board-head" });
         const headLeft = colHead.createSpan({ cls: "pt-board-head-left" });
@@ -2263,6 +2630,150 @@ export class PureTasksView extends ItemView {
         },
       });
 
+      let pickedDueDate: string | null = ctx.dueDate;
+      let pickedPriority: PriorityLevel = ctx.priority;
+      let pickedTags: string[] = [...(ctx.tags ?? [])];
+      let pickedFolder = ctx.projectFolder;
+      let pickedSection = ctx.section;
+
+      const pillsRow = this.filter.kind === "active" ? null : box.createDiv({ cls: "pt-qa-picks" });
+      const renderPills = () => {
+        if (!pillsRow) return;
+        pillsRow.empty();
+
+        // Date pill
+        const dateBtn = pillsRow.createEl("button", {
+          cls: `pt-qa-pick ${pickedDueDate ? "is-set" : ""}`,
+          attr: { type: "button" },
+        });
+        const dIco = dateBtn.createSpan({ cls: "pt-pill-ico" });
+        setIcon(dIco, "calendar");
+        dateBtn.createSpan({ text: pickedDueDate ? formatHumanDate(pickedDueDate) : "Date" });
+        dateBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const menu = new Menu();
+          const tIso = todayISO();
+          const tomorrowIso = formatDateISO(addDays(parseDateISO(tIso), 1));
+          const nextMon = (() => {
+            const d = parseDateISO(tIso);
+            const delta = (8 - d.getDay()) % 7 || 7;
+            return formatDateISO(addDays(d, delta));
+          })();
+          menu.addItem((item) => item.setTitle("Today").setIcon("calendar-check").onClick(() => { pickedDueDate = tIso; renderPills(); }));
+          menu.addItem((item) => item.setTitle("Tomorrow").setIcon("sun").onClick(() => { pickedDueDate = tomorrowIso; renderPills(); }));
+          menu.addItem((item) => item.setTitle("Next week").setIcon("calendar-days").onClick(() => { pickedDueDate = nextMon; renderPills(); }));
+          menu.addSeparator();
+          menu.addItem((item) => item.setTitle("No date").setIcon("x").onClick(() => { pickedDueDate = null; renderPills(); }));
+          menu.showAtMouseEvent(e);
+        });
+
+        // Priority pill
+        const prioBtn = pillsRow.createEl("button", {
+          cls: `pt-qa-pick ${pickedPriority > 0 ? "is-set" : ""}`,
+          attr: { type: "button" },
+        });
+        const pIco = prioBtn.createSpan({ cls: "pt-pill-ico" });
+        setIcon(pIco, "flag");
+        prioBtn.createSpan({ text: pickedPriority > 0 ? PRIORITY_LABELS[pickedPriority] : "Priority" });
+        prioBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const menu = new Menu();
+          for (const lvl of [4, 3, 2, 1, 0] as PriorityLevel[]) {
+            menu.addItem((item) =>
+              item
+                .setTitle(PRIORITY_LABELS[lvl])
+                .setChecked(pickedPriority === lvl)
+                .onClick(() => {
+                  pickedPriority = lvl;
+                  renderPills();
+                })
+            );
+          }
+          menu.showAtMouseEvent(e);
+        });
+
+        // Tags pill
+        const tagBtn = pillsRow.createEl("button", {
+          cls: `pt-qa-pick ${pickedTags.length > 0 ? "is-set" : ""}`,
+          attr: { type: "button" },
+        });
+        const tIco = tagBtn.createSpan({ cls: "pt-pill-ico" });
+        setIcon(tIco, "tag");
+        tagBtn.createSpan({ text: pickedTags.length > 0 ? pickedTags.map((x) => `#${x}`).join(" ") : "Tags" });
+        tagBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const menu = new Menu();
+          const allTags = this.getAllTagCounts().map((x) => x.tag);
+          if (allTags.length === 0) {
+            menu.addItem((item) => item.setTitle("No tags yet").setDisabled(true));
+          } else {
+            for (const tg of allTags.slice(0, 20)) {
+              const has = pickedTags.includes(tg);
+              menu.addItem((item) =>
+                item
+                  .setTitle(`#${tg}`)
+                  .setChecked(has)
+                  .onClick(() => {
+                    pickedTags = has ? pickedTags.filter((x) => x !== tg) : [...pickedTags, tg];
+                    renderPills();
+                  })
+              );
+            }
+          }
+          if (pickedTags.length > 0) {
+            menu.addSeparator();
+            menu.addItem((item) => item.setTitle("Clear tags").setIcon("x").onClick(() => { pickedTags = []; renderPills(); }));
+          }
+          menu.showAtMouseEvent(e);
+        });
+
+        // Project / Section pill
+        const projObj = this.projects.find((p) => p.folderPath === pickedFolder);
+        const projLabel = projObj
+          ? pickedSection
+            ? `${projObj.name} / ${pickedSection}`
+            : projObj.name
+          : "Inbox";
+        const projBtn = pillsRow.createEl("button", {
+          cls: "pt-qa-pick is-set",
+          attr: { type: "button" },
+        });
+        const prIco = projBtn.createSpan({ cls: "pt-pill-ico" });
+        setIcon(prIco, projObj?.icon || "inbox");
+        projBtn.createSpan({ text: projLabel });
+        projBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const menu = new Menu();
+          for (const p of this.projects) {
+            menu.addItem((item) =>
+              item
+                .setTitle(p.name)
+                .setIcon(p.icon || "hash")
+                .setChecked(pickedFolder === p.folderPath && !pickedSection)
+                .onClick(() => {
+                  pickedFolder = p.folderPath;
+                  pickedSection = "";
+                  renderPills();
+                })
+            );
+            for (const sec of p.sections) {
+              menu.addItem((item) =>
+                item
+                  .setTitle(`  ${p.name} / ${sec}`)
+                  .setChecked(pickedFolder === p.folderPath && pickedSection === sec)
+                  .onClick(() => {
+                    pickedFolder = p.folderPath;
+                    pickedSection = sec;
+                    renderPills();
+                  })
+              );
+            }
+          }
+          menu.showAtMouseEvent(e);
+        });
+      };
+      renderPills();
+
       const preview = box.createDiv({ cls: "pt-qa-preview" });
       preview.style.display = "none";
 
@@ -2327,22 +2838,32 @@ export class PureTasksView extends ItemView {
         const parsed = parseQuickAdd(raw);
         if (!parsed.title) return;
 
-        let targetFolder = ctx.projectFolder;
-        const targetSection = parsed.sectionHint || ctx.section;
+        let targetFolder = pickedFolder;
+        const targetSection = parsed.sectionHint || pickedSection;
         if (parsed.projectHint) {
           const match = this.projects.find((pr) => pr.name.toLowerCase() === parsed.projectHint!.toLowerCase());
           targetFolder = match ? match.folderPath : `${this.plugin.settings.tasksFolder}/${parsed.projectHint}`;
         }
 
-        await createTaskNote(this.app, targetFolder, targetSection, {
-          title: parsed.title,
-          dueDate: parsed.dueDate ?? ctx.dueDate,
-          dueTime: parsed.dueTime,
-          recurrence: parsed.recurrence,
-          priority: parsed.priority > 0 ? parsed.priority : ctx.priority,
-          tags: ctx.tags,
-          status: ctx.status,
-        });
+        const res = await createOrMergeTaskNote(
+          this.app,
+          targetFolder,
+          targetSection,
+          {
+            title: parsed.title,
+            dueDate: parsed.dueDate ?? pickedDueDate,
+            dueTime: parsed.dueTime,
+            recurrence: parsed.recurrence,
+            priority: parsed.priority > 0 ? parsed.priority : pickedPriority,
+            tags: pickedTags,
+            status: ctx.status,
+          },
+          [],
+          { autoTitleCase: this.plugin.settings.autoTitleCase ?? true, mergeDuplicates: true }
+        );
+        if (res.merged) {
+          new Notice(`Merged into existing task "${res.title}"`);
+        }
         await this.refresh();
       };
 
@@ -2409,37 +2930,8 @@ export class PureTasksView extends ItemView {
       "January", "February", "March", "April", "May", "June",
       "July", "August", "September", "October", "November", "December",
     ];
-
-    const header = bodyEl.createDiv({ cls: "pt-cal-header" });
-    header.createEl("h2", { cls: "pt-cal-title", text: `${monthNames[this.calMonth]} ${this.calYear}` });
-
-    const nav = header.createDiv({ cls: "pt-cal-nav" });
-    const prevBtn = nav.createEl("button", { cls: "pt-btn", text: "‹ Prev" });
-    const todayBtn = nav.createEl("button", { cls: "pt-btn", text: "Today" });
-    const nextBtn = nav.createEl("button", { cls: "pt-btn", text: "Next ›" });
-
-    prevBtn.addEventListener("click", () => {
-      this.calMonth--;
-      if (this.calMonth < 0) {
-        this.calMonth = 11;
-        this.calYear--;
-      }
-      this.renderTaskArea(bodyEl);
-    });
-    todayBtn.addEventListener("click", () => {
-      const now = new Date();
-      this.calYear = now.getFullYear();
-      this.calMonth = now.getMonth();
-      this.renderTaskArea(bodyEl);
-    });
-    nextBtn.addEventListener("click", () => {
-      this.calMonth++;
-      if (this.calMonth > 11) {
-        this.calMonth = 0;
-        this.calYear++;
-      }
-      this.renderTaskArea(bodyEl);
-    });
+    const shortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
     const byDate = new Map<string, PureTask[]>();
     const unscheduled: PureTask[] = [];
@@ -2452,28 +2944,91 @@ export class PureTasksView extends ItemView {
       }
     }
 
-    const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const dowRow = bodyEl.createDiv({ cls: "pt-cal-dow" });
-    for (const d of weekdays) {
-      dowRow.createDiv({ cls: "pt-cal-dow-cell", text: d });
+    const anchorDate = parseDateISO(this.calAnchorDate);
+    const weekStart = addDays(anchorDate, -anchorDate.getDay());
+    const weekEnd = addDays(weekStart, 6);
+
+    const headerTitle =
+      this.calSubView === "year"
+        ? `${this.calYear}`
+        : this.calSubView === "week"
+        ? `${shortMonths[weekStart.getMonth()]} ${weekStart.getDate()} – ${shortMonths[weekEnd.getMonth()]} ${weekEnd.getDate()}, ${weekEnd.getFullYear()}`
+        : this.calSubView === "agenda"
+        ? `Agenda · ${shortMonths[anchorDate.getMonth()]} ${anchorDate.getDate()}, ${anchorDate.getFullYear()}`
+        : `${monthNames[this.calMonth]} ${this.calYear}`;
+
+    const header = bodyEl.createDiv({ cls: "pt-cal-header" });
+    header.createEl("h2", { cls: "pt-cal-title", text: headerTitle });
+
+    const controls = header.createDiv({ cls: "pt-cal-controls" });
+    const subTabs = controls.createDiv({ cls: "pt-cal-subtabs" });
+    const subModes: Array<{ key: CalendarSubView; label: string }> = [
+      { key: "month", label: "Month" },
+      { key: "week", label: "Week" },
+      { key: "agenda", label: "Agenda" },
+      { key: "year", label: "Year" },
+    ];
+    for (const sm of subModes) {
+      const btn = subTabs.createEl("button", {
+        cls: `pt-cal-subtab ${this.calSubView === sm.key ? "is-active" : ""}`,
+        text: sm.label,
+      });
+      btn.addEventListener("click", () => {
+        this.calSubView = sm.key;
+        this.renderTaskArea(bodyEl);
+      });
     }
 
-    const firstOfMonth = new Date(this.calYear, this.calMonth, 1);
-    const startOffset = firstOfMonth.getDay();
-    const gridStart = new Date(this.calYear, this.calMonth, 1 - startOffset);
-    const daysInMonth = new Date(this.calYear, this.calMonth + 1, 0).getDate();
-    const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+    const nav = controls.createDiv({ cls: "pt-cal-nav" });
+    const prevBtn = nav.createEl("button", { cls: "pt-btn", text: "‹ Prev" });
+    const todayBtn = nav.createEl("button", { cls: "pt-btn", text: "Today" });
+    const nextBtn = nav.createEl("button", { cls: "pt-btn", text: "Next ›" });
 
-    const grid = bodyEl.createDiv({ cls: "pt-cal-grid" });
+    prevBtn.addEventListener("click", () => {
+      if (this.calSubView === "year") {
+        this.calYear--;
+      } else if (this.calSubView === "week") {
+        this.calAnchorDate = formatDateISO(addDays(anchorDate, -7));
+      } else if (this.calSubView === "agenda") {
+        this.calAnchorDate = formatDateISO(addDays(anchorDate, -14));
+      } else {
+        this.calMonth--;
+        if (this.calMonth < 0) {
+          this.calMonth = 11;
+          this.calYear--;
+        }
+      }
+      this.renderTaskArea(bodyEl);
+    });
+    todayBtn.addEventListener("click", () => {
+      const now = new Date();
+      this.calYear = now.getFullYear();
+      this.calMonth = now.getMonth();
+      this.calAnchorDate = todayISO();
+      this.renderTaskArea(bodyEl);
+    });
+    nextBtn.addEventListener("click", () => {
+      if (this.calSubView === "year") {
+        this.calYear++;
+      } else if (this.calSubView === "week") {
+        this.calAnchorDate = formatDateISO(addDays(anchorDate, 7));
+      } else if (this.calSubView === "agenda") {
+        this.calAnchorDate = formatDateISO(addDays(anchorDate, 14));
+      } else {
+        this.calMonth++;
+        if (this.calMonth > 11) {
+          this.calMonth = 0;
+          this.calYear++;
+        }
+      }
+      this.renderTaskArea(bodyEl);
+    });
 
-    for (let i = 0; i < totalCells; i++) {
-      const cellDate = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+    const renderDayCell = (grid: HTMLElement, cellDate: Date, isOutside: boolean, extraCls = "") => {
       const cellISO = formatDateISO(cellDate);
-      const isOutside = cellDate.getMonth() !== this.calMonth;
       const isToday = cellISO === today;
-
       const cell = grid.createDiv({
-        cls: `pt-cal-cell ${isOutside ? "is-outside" : ""} ${isToday ? "is-today" : ""}`,
+        cls: `pt-cal-cell ${isOutside ? "is-outside" : ""} ${isToday ? "is-today" : ""} ${extraCls}`,
       });
 
       cell.addEventListener("dragover", (e) => {
@@ -2541,7 +3096,7 @@ export class PureTasksView extends ItemView {
         });
         cb.addEventListener("click", async (e) => {
           e.stopPropagation();
-          await toggleTaskComplete(this.app, t);
+          await toggleTaskComplete(this.app, t, this.plugin.settings.tasksFolder);
           if (!t.completed && t.recurrence) {
             new Notice(`Rescheduled "${t.title}" (${t.recurrence})`);
           }
@@ -2552,6 +3107,115 @@ export class PureTasksView extends ItemView {
         textSpan.addEventListener("click", () => {
           this.openTaskEditor(t);
         });
+      }
+    };
+
+    if (this.calSubView === "year") {
+      const yearGrid = bodyEl.createDiv({ cls: "pt-cal-year-grid" });
+      for (let m = 0; m < 12; m++) {
+        const mCard = yearGrid.createDiv({ cls: "pt-cal-mini-month" });
+        const mHead = mCard.createEl("button", {
+          cls: "pt-cal-mini-head",
+          text: monthNames[m],
+          attr: { title: `Jump to ${monthNames[m]} ${this.calYear}` },
+        });
+        mHead.addEventListener("click", () => {
+          this.calMonth = m;
+          this.calSubView = "month";
+          this.renderTaskArea(bodyEl);
+        });
+
+        const dow = mCard.createDiv({ cls: "pt-cal-mini-dow" });
+        for (const d of ["S", "M", "T", "W", "T", "F", "S"]) {
+          dow.createSpan({ text: d });
+        }
+
+        const mDays = mCard.createDiv({ cls: "pt-cal-mini-days" });
+        const firstDay = new Date(this.calYear, m, 1).getDay();
+        const numDays = new Date(this.calYear, m + 1, 0).getDate();
+        for (let pad = 0; pad < firstDay; pad++) {
+          mDays.createSpan({ cls: "pt-cal-mini-day is-empty" });
+        }
+        for (let day = 1; day <= numDays; day++) {
+          const iso = formatDateISO(new Date(this.calYear, m, day));
+          const count = (byDate.get(iso) || []).length;
+          const level = count === 0 ? 0 : count === 1 ? 1 : count <= 3 ? 2 : 3;
+          const dEl = mDays.createSpan({
+            cls: `pt-cal-mini-day ${iso === today ? "is-today" : ""} ${level > 0 ? `has-tasks lvl-${level}` : ""}`,
+            text: String(day),
+            attr: { title: count > 0 ? `${iso}: ${count} ${count === 1 ? "task" : "tasks"}` : iso },
+          });
+          dEl.addEventListener("click", () => {
+            this.calMonth = m;
+            this.calAnchorDate = iso;
+            this.calSubView = "month";
+            this.renderTaskArea(bodyEl);
+          });
+        }
+      }
+      return;
+    }
+
+    if (this.calSubView === "agenda") {
+      const agendaWrap = bodyEl.createDiv({ cls: "pt-cal-agenda" });
+      const overdueTasks = list.filter((t) => !t.completed && t.dueDate !== null && t.dueDate < today);
+      if (this.calAnchorDate === today && overdueTasks.length > 0) {
+        const sec = agendaWrap.createDiv({ cls: "pt-cal-agenda-day is-overdue" });
+        sec.createDiv({ cls: "pt-cal-agenda-head", text: `Overdue · ${overdueTasks.length}` });
+        const ul = sec.createDiv({ cls: "pt-list" });
+        for (const t of overdueTasks) {
+          this.renderTaskRow(ul, t, false, bodyEl);
+        }
+      }
+      let renderedDays = 0;
+      for (let i = 0; i < 30; i++) {
+        const d = addDays(anchorDate, i);
+        const iso = formatDateISO(d);
+        const dayTasks = byDate.get(iso) || [];
+        if (dayTasks.length === 0) continue;
+        renderedDays++;
+        const sec = agendaWrap.createDiv({ cls: `pt-cal-agenda-day ${iso === today ? "is-today" : ""}` });
+        const dayLabel = `${weekdays[d.getDay()]}, ${shortMonths[d.getMonth()]} ${d.getDate()}`;
+        sec.createDiv({
+          cls: "pt-cal-agenda-head",
+          text: iso === today ? `Today · ${dayLabel}` : dayLabel,
+        });
+        const ul = sec.createDiv({ cls: "pt-list" });
+        for (const t of dayTasks) {
+          this.renderTaskRow(ul, t, false, bodyEl);
+        }
+      }
+      if (renderedDays === 0 && (this.calAnchorDate !== today || overdueTasks.length === 0)) {
+        agendaWrap.createDiv({ cls: "pt-empty", text: "No scheduled tasks in this 30-day window." });
+      }
+      return;
+    }
+
+    if (this.calSubView === "week") {
+      const dowRow = bodyEl.createDiv({ cls: "pt-cal-dow" });
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(weekStart, i);
+        dowRow.createDiv({ cls: "pt-cal-dow-cell", text: `${weekdays[i]} ${d.getDate()}` });
+      }
+      const grid = bodyEl.createDiv({ cls: "pt-cal-grid pt-cal-week-grid" });
+      for (let i = 0; i < 7; i++) {
+        renderDayCell(grid, addDays(weekStart, i), false, "pt-cal-week-cell");
+      }
+    } else {
+      const dowRow = bodyEl.createDiv({ cls: "pt-cal-dow" });
+      for (const d of weekdays) {
+        dowRow.createDiv({ cls: "pt-cal-dow-cell", text: d });
+      }
+      const firstOfMonth = new Date(this.calYear, this.calMonth, 1);
+      const startOffset = firstOfMonth.getDay();
+      const gridStart = new Date(this.calYear, this.calMonth, 1 - startOffset);
+      const daysInMonth = new Date(this.calYear, this.calMonth + 1, 0).getDate();
+      const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+
+      const grid = bodyEl.createDiv({ cls: "pt-cal-grid" });
+      for (let i = 0; i < totalCells; i++) {
+        const cellDate = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+        renderDayCell(grid, cellDate, cellDate.getMonth() !== this.calMonth);
       }
     }
 
@@ -2644,7 +3308,7 @@ export class PureTasksView extends ItemView {
         attr: { "aria-label": `Complete ${task.title}` },
       });
       cb.addEventListener("click", async () => {
-        await toggleTaskComplete(this.app, task);
+        await toggleTaskComplete(this.app, task, this.plugin.settings.tasksFolder);
         if (!task.completed && task.recurrence) {
           new Notice(`Rescheduled "${task.title}" (${task.recurrence})`);
         }
@@ -2923,7 +3587,7 @@ export class PureTasksView extends ItemView {
     });
     cb.addEventListener("click", async (e) => {
       e.stopPropagation();
-      await toggleTaskComplete(this.app, task);
+      await toggleTaskComplete(this.app, task, this.plugin.settings.tasksFolder);
       if (!task.completed && task.recurrence) {
         new Notice(`Rescheduled "${task.title}" (${task.recurrence})`);
       }

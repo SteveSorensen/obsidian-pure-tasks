@@ -1173,15 +1173,24 @@ export class TaskDetailModal extends Modal {
 }
 
 type RepeatUnit = "day" | "week" | "weekday" | "month" | "year";
+type MonthOnMode = "same" | "first_day" | "last_day" | "nth";
+type YearOnMode = "same" | "first_day" | "last_day" | "first_workday" | "last_workday" | "nth";
+type OrdinalVal = "1st" | "2nd" | "3rd" | "4th" | "last";
 
 class CustomRepeatModal extends Modal {
   private accentColor: string;
+  private refDate: Date;
   private onSave: (rule: string) => Promise<void>;
 
   private basedOn: "scheduled" | "completed" = "scheduled";
   private interval = 1;
   private unit: RepeatUnit = "day";
   private selectedDays = new Set<number>();
+  private monthOnMode: MonthOnMode = "same";
+  private yearOnMode: YearOnMode = "same";
+  private nthOrdinal: OrdinalVal = "last";
+  private nthDaySpec = "workday";
+  private yearMonthIdx: number;
   private endsMode: "never" | "date" = "never";
   private endDateISO: string;
 
@@ -1194,8 +1203,10 @@ class CustomRepeatModal extends Modal {
   ) {
     super(app);
     this.accentColor = accentColor;
+    this.refDate = parseDateISO(refDateISO);
+    this.yearMonthIdx = this.refDate.getMonth();
     this.onSave = onSave;
-    this.endDateISO = formatDateISO(addDays(parseDateISO(refDateISO), 30));
+    this.endDateISO = formatDateISO(addDays(this.refDate, 30));
 
     if (existingRule) {
       let r = existingRule.trim().toLowerCase();
@@ -1209,13 +1220,29 @@ class CustomRepeatModal extends Modal {
         this.basedOn = "completed";
         r = "every" + r.slice(6);
       }
-      const m = r.match(/^every\s+(?:(\d+)\s+)?(weekday|workday|day|week|month|year)s?/);
-      if (m) {
-        this.interval = m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
-        const u = m[2];
-        if (u === "weekday" || u === "workday") this.unit = "weekday";
-        else if (u === "day" || u === "week" || u === "month" || u === "year") this.unit = u;
+
+      if (r.includes("last day of the year") || r.includes("years on the last day") || r.includes("year on the last day")) {
+        this.unit = "year";
+        this.yearOnMode = "last_day";
+      } else if (r.includes("first day of the year") || r.includes("1st day of the year") || r.includes("year on the first day")) {
+        this.unit = "year";
+        this.yearOnMode = "first_day";
+      } else if (r.includes("last day") && !r.includes("year")) {
+        this.unit = "month";
+        this.monthOnMode = "last_day";
+      } else if ((r.includes("first day of") || r.includes("1st day of")) && r.includes("month")) {
+        this.unit = "month";
+        this.monthOnMode = "first_day";
+      } else {
+        const m = r.match(/^every\s+(?:(\d+)\s+)?(weekday|workday|day|week|month|year)s?/);
+        if (m) {
+          this.interval = m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
+          const u = m[2];
+          if (u === "weekday" || u === "workday") this.unit = "weekday";
+          else if (u === "day" || u === "week" || u === "month" || u === "year") this.unit = u;
+        }
       }
+
       const onMatch = r.match(/\bon\s+(.+)$/);
       if (onMatch && this.unit === "week") {
         const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -1245,7 +1272,33 @@ class CustomRepeatModal extends Modal {
         .sort((a, b) => a - b)
         .map((d) => SHORT_DAYS[d]);
       rule += ` on ${names.join(", ")}`;
+    } else if (this.unit === "month") {
+      if (this.monthOnMode === "first_day") {
+        rule = n === 1 ? `${prefix} first day of the month` : `${prefix} ${n} months on the first day`;
+      } else if (this.monthOnMode === "last_day") {
+        rule = n === 1 ? `${prefix} last day of the month` : `${prefix} ${n} months on the last day`;
+      } else if (this.monthOnMode === "nth") {
+        rule = n === 1
+          ? `${prefix} ${this.nthOrdinal} ${this.nthDaySpec} of the month`
+          : `${prefix} ${n} months on the ${this.nthOrdinal} ${this.nthDaySpec}`;
+      }
+    } else if (this.unit === "year") {
+      if (this.yearOnMode === "first_day") {
+        rule = n === 1 ? `${prefix} first day of the year` : `${prefix} ${n} years on the first day`;
+      } else if (this.yearOnMode === "last_day") {
+        rule = n === 1 ? `${prefix} last day of the year` : `${prefix} ${n} years on the last day`;
+      } else if (this.yearOnMode === "first_workday") {
+        rule = n === 1 ? `${prefix} first workday of the year` : `${prefix} ${n} years on the first workday`;
+      } else if (this.yearOnMode === "last_workday") {
+        rule = n === 1 ? `${prefix} last workday of the year` : `${prefix} ${n} years on the last workday`;
+      } else if (this.yearOnMode === "nth") {
+        const monthName = FULL_MONTHS[this.yearMonthIdx];
+        rule = n === 1
+          ? `${prefix} year on the ${this.nthOrdinal} ${this.nthDaySpec} of ${monthName}`
+          : `${prefix} ${n} years on the ${this.nthOrdinal} ${this.nthDaySpec} of ${monthName}`;
+      }
     }
+
     if (this.endsMode === "date" && this.endDateISO) {
       rule += ` until ${this.endDateISO}`;
     }
@@ -1279,9 +1332,11 @@ class CustomRepeatModal extends Modal {
 
     addRadio(basedSec, "pt-cr-based", "Scheduled date", this.basedOn === "scheduled", () => {
       this.basedOn = "scheduled";
+      this.render();
     });
     addRadio(basedSec, "pt-cr-based", "Completed date", this.basedOn === "completed", () => {
       this.basedOn = "completed";
+      this.render();
     });
 
     // Every N Unit
@@ -1294,6 +1349,8 @@ class CustomRepeatModal extends Modal {
     });
     numInput.addEventListener("input", () => {
       this.interval = Math.max(1, parseInt(numInput.value, 10) || 1);
+      const prevEl = contentEl.querySelector(".pt-cr-preview");
+      if (prevEl) prevEl.setText(this.buildRule());
     });
 
     const unitSel = everyRow.createEl("select", { cls: "pt-cr-unit" });
@@ -1330,6 +1387,114 @@ class CustomRepeatModal extends Modal {
       }
     }
 
+    if (this.unit === "month") {
+      const onSec = contentEl.createDiv({ cls: "pt-cr-section" });
+      onSec.createDiv({ cls: "pt-cr-heading", text: "On" });
+      const modeSel = onSec.createEl("select", { cls: "pt-cr-unit pt-cr-full-sel" });
+      const monthModes: Array<{ val: MonthOnMode; label: string }> = [
+        { val: "same", label: `Same day (${formatOrdinal(this.refDate.getDate())})` },
+        { val: "first_day", label: "First day of month" },
+        { val: "last_day", label: "Last day of month" },
+        { val: "nth", label: "Specific weekday / workday..." },
+      ];
+      for (const optDef of monthModes) {
+        const opt = modeSel.createEl("option", { text: optDef.label, attr: { value: optDef.val } });
+        if (optDef.val === this.monthOnMode) opt.selected = true;
+      }
+      modeSel.addEventListener("change", () => {
+        this.monthOnMode = modeSel.value as MonthOnMode;
+        this.render();
+      });
+
+      if (this.monthOnMode === "nth") {
+        const nthRow = onSec.createDiv({ cls: "pt-cr-every-row pt-cr-subrow" });
+        const ordSel = nthRow.createEl("select", { cls: "pt-cr-unit" });
+        for (const ord of ["1st", "2nd", "3rd", "4th", "last"] as OrdinalVal[]) {
+          const opt = ordSel.createEl("option", { text: ord === "last" ? "Last" : ord, attr: { value: ord } });
+          if (ord === this.nthOrdinal) opt.selected = true;
+        }
+        ordSel.addEventListener("change", () => {
+          this.nthOrdinal = ordSel.value as OrdinalVal;
+          this.render();
+        });
+
+        const daySel = nthRow.createEl("select", { cls: "pt-cr-unit" });
+        const daySpecs: Array<{ val: string; label: string }> = [
+          { val: "day", label: "Day" },
+          { val: "workday", label: "Workday" },
+          ...FULL_DAYS.map((d) => ({ val: d, label: d })),
+        ];
+        for (const ds of daySpecs) {
+          const opt = daySel.createEl("option", { text: ds.label, attr: { value: ds.val } });
+          if (ds.val.toLowerCase() === this.nthDaySpec.toLowerCase()) opt.selected = true;
+        }
+        daySel.addEventListener("change", () => {
+          this.nthDaySpec = daySel.value;
+          this.render();
+        });
+      }
+    }
+
+    if (this.unit === "year") {
+      const onSec = contentEl.createDiv({ cls: "pt-cr-section" });
+      onSec.createDiv({ cls: "pt-cr-heading", text: "On" });
+      const modeSel = onSec.createEl("select", { cls: "pt-cr-unit pt-cr-full-sel" });
+      const yearModes: Array<{ val: YearOnMode; label: string }> = [
+        { val: "same", label: `Same date (${SHORT_MONTHS[this.refDate.getMonth()]} ${this.refDate.getDate()})` },
+        { val: "first_day", label: "First day of year (Jan 1)" },
+        { val: "last_day", label: "Last day of year (Dec 31)" },
+        { val: "first_workday", label: "First workday of year" },
+        { val: "last_workday", label: "Last workday of year" },
+        { val: "nth", label: "Specific weekday / workday of month..." },
+      ];
+      for (const optDef of yearModes) {
+        const opt = modeSel.createEl("option", { text: optDef.label, attr: { value: optDef.val } });
+        if (optDef.val === this.yearOnMode) opt.selected = true;
+      }
+      modeSel.addEventListener("change", () => {
+        this.yearOnMode = modeSel.value as YearOnMode;
+        this.render();
+      });
+
+      if (this.yearOnMode === "nth") {
+        const nthRow = onSec.createDiv({ cls: "pt-cr-every-row pt-cr-subrow" });
+        const ordSel = nthRow.createEl("select", { cls: "pt-cr-unit" });
+        for (const ord of ["1st", "2nd", "3rd", "4th", "last"] as OrdinalVal[]) {
+          const opt = ordSel.createEl("option", { text: ord === "last" ? "Last" : ord, attr: { value: ord } });
+          if (ord === this.nthOrdinal) opt.selected = true;
+        }
+        ordSel.addEventListener("change", () => {
+          this.nthOrdinal = ordSel.value as OrdinalVal;
+          this.render();
+        });
+
+        const daySel = nthRow.createEl("select", { cls: "pt-cr-unit" });
+        const daySpecs: Array<{ val: string; label: string }> = [
+          { val: "day", label: "Day" },
+          { val: "workday", label: "Workday" },
+          ...FULL_DAYS.map((d) => ({ val: d, label: d })),
+        ];
+        for (const ds of daySpecs) {
+          const opt = daySel.createEl("option", { text: ds.label, attr: { value: ds.val } });
+          if (ds.val.toLowerCase() === this.nthDaySpec.toLowerCase()) opt.selected = true;
+        }
+        daySel.addEventListener("change", () => {
+          this.nthDaySpec = daySel.value;
+          this.render();
+        });
+
+        const monthSel = onSec.createEl("select", { cls: "pt-cr-unit pt-cr-full-sel pt-cr-subrow" });
+        FULL_MONTHS.forEach((mName, idx) => {
+          const opt = monthSel.createEl("option", { text: `of ${mName}`, attr: { value: String(idx) } });
+          if (idx === this.yearMonthIdx) opt.selected = true;
+        });
+        monthSel.addEventListener("change", () => {
+          this.yearMonthIdx = parseInt(monthSel.value, 10) || 0;
+          this.render();
+        });
+      }
+    }
+
     // Ends
     const endsSec = contentEl.createDiv({ cls: "pt-cr-section" });
     endsSec.createDiv({ cls: "pt-cr-heading", text: "Ends" });
@@ -1348,8 +1513,12 @@ class CustomRepeatModal extends Modal {
       });
       dateInp.addEventListener("change", () => {
         this.endDateISO = dateInp.value;
+        const prevEl = contentEl.querySelector(".pt-cr-preview");
+        if (prevEl) prevEl.setText(this.buildRule());
       });
     }
+
+    contentEl.createDiv({ cls: "pt-cr-preview", text: this.buildRule() });
 
     // Footer
     const footer = contentEl.createDiv({ cls: "pt-modal-footer pt-cr-footer" });

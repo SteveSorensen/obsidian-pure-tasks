@@ -66,6 +66,46 @@ function firstWorkdayOfMonth(year: number, month: number): Date {
   return d;
 }
 
+function lastWorkdayOfMonth(year: number, month: number): Date {
+  let d = lastDayOfMonth(year, month);
+  while (d.getDay() === 0 || d.getDay() === 6) {
+    d = addDays(d, -1);
+  }
+  return d;
+}
+
+function nthWorkdayOfMonth(year: number, month: number, nth: number): Date {
+  if (nth === -1) return lastWorkdayOfMonth(year, month);
+  let d = new Date(year, month, 1, 12, 0, 0, 0);
+  let count = 0;
+  const maxDay = lastDayOfMonth(year, month).getDate();
+  for (let day = 1; day <= maxDay; day++) {
+    d = new Date(year, month, day, 12, 0, 0, 0);
+    if (d.getDay() !== 0 && d.getDay() !== 6) {
+      count++;
+      if (count === nth) return d;
+    }
+  }
+  return lastWorkdayOfMonth(year, month);
+}
+
+function nthDaySpecInMonth(year: number, month: number, nth: number, spec: string): Date | null {
+  const s = spec.trim().toLowerCase();
+  if (s === "day") {
+    if (nth === -1) return lastDayOfMonth(year, month);
+    const maxDay = lastDayOfMonth(year, month).getDate();
+    return new Date(year, month, Math.min(nth, maxDay), 12, 0, 0, 0);
+  }
+  if (s === "workday" || s === "weekday") {
+    return nthWorkdayOfMonth(year, month, nth);
+  }
+  const wd = DAY_MAP[s];
+  if (wd !== undefined) {
+    return nthWeekdayOfMonth(year, month, wd, nth);
+  }
+  return null;
+}
+
 function nthWeekdayOfMonth(year: number, month: number, weekday: number, nth: number): Date {
   if (nth === -1) {
     let d = lastDayOfMonth(year, month);
@@ -166,14 +206,73 @@ export function computeNextOccurrence(currentDueISO: string | null, ruleRaw: str
     }
   }
 
-  // "every month on the 19th"
-  const monthOnMatch = rule.match(/^every\s+(?:(\d+)\s+)?months?\s+on\s+the\s+(\d{1,2})(?:st|nd|rd|th)?$/);
+  // "every N months on the (first|1st|2nd|3rd|4th|last) (day|workday|weekday|mon..sun)"
+  const monthOnSpecMatch = rule.match(
+    /^every\s+(?:(\d+)\s+)?months?\s+on\s+(?:the\s+)?(1st|first|2nd|second|3rd|third|4th|fourth|last)\s+([a-z]+)$/
+  );
+  if (monthOnSpecMatch) {
+    const ordMap: Record<string, number> = {
+      "1st": 1, first: 1, "2nd": 2, second: 2, "3rd": 3, third: 3, "4th": 4, fourth: 4, last: -1,
+    };
+    const nMonths = monthOnSpecMatch[1] ? parseInt(monthOnSpecMatch[1], 10) : 1;
+    const nth = ordMap[monthOnSpecMatch[2]];
+    const target = addMonthsClamped(new Date(base.getFullYear(), base.getMonth(), 1, 12, 0, 0, 0), nMonths);
+    const d = nthDaySpecInMonth(target.getFullYear(), target.getMonth(), nth, monthOnSpecMatch[3]);
+    if (d) return finalize(d);
+  }
+
+  // "every month on the 19th" / "every 15th of the month"
+  const monthOnMatch = rule.match(
+    /^every\s+(?:(?:(\d+)\s+)?months?\s+on\s+the\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})(?:st|nd|rd|th)\s+(?:day\s+)?of\s+(?:the\s+)?month)$/
+  );
   if (monthOnMatch) {
     const nMonths = monthOnMatch[1] ? parseInt(monthOnMatch[1], 10) : 1;
-    const dayNum = parseInt(monthOnMatch[2], 10);
-    const target = addMonthsClamped(base, nMonths);
+    const dayNum = parseInt(monthOnMatch[2] || monthOnMatch[3], 10);
+    const curMax = lastDayOfMonth(base.getFullYear(), base.getMonth()).getDate();
+    const thisMonthCand = new Date(base.getFullYear(), base.getMonth(), Math.min(dayNum, curMax), 12, 0, 0, 0);
+    if (!monthOnMatch[1] && thisMonthCand.getTime() > base.getTime()) {
+      return finalize(thisMonthCand);
+    }
+    const target = addMonthsClamped(new Date(base.getFullYear(), base.getMonth(), 1, 12, 0, 0, 0), nMonths);
     const maxDay = lastDayOfMonth(target.getFullYear(), target.getMonth()).getDate();
     return finalize(new Date(target.getFullYear(), target.getMonth(), Math.min(dayNum, maxDay), 12, 0, 0, 0));
+  }
+
+  // "every N years on the first/last day" or "every first/last day of the year"
+  const yearBoundaryMatch = rule.match(
+    /^every\s+(?:(?:(\d+)\s+)?years?\s+on\s+(?:the\s+)?(first|1st|last)\s+(day|workday|weekday)|(first|1st|last)\s+(day|workday|weekday)\s+of\s+(?:the\s+)?year)$/
+  );
+  if (yearBoundaryMatch) {
+    const nYears = yearBoundaryMatch[1] ? parseInt(yearBoundaryMatch[1], 10) : 1;
+    const which = yearBoundaryMatch[2] || yearBoundaryMatch[4];
+    const kind = yearBoundaryMatch[3] || yearBoundaryMatch[5];
+    const isLast = which === "last";
+    const buildForYear = (y: number): Date => {
+      if (isLast) {
+        return kind === "day" ? new Date(y, 11, 31, 12, 0, 0, 0) : lastWorkdayOfMonth(y, 11);
+      }
+      return kind === "day" ? new Date(y, 0, 1, 12, 0, 0, 0) : firstWorkdayOfMonth(y, 0);
+    };
+    const sameYearCand = buildForYear(base.getFullYear());
+    if (!yearBoundaryMatch[1] && sameYearCand.getTime() > base.getTime()) {
+      return finalize(sameYearCand);
+    }
+    return finalize(buildForYear(base.getFullYear() + nYears));
+  }
+
+  // "every N years on the (1st..4th|last) (day|workday|weekday|mon..sun) of <month>"
+  const yearNthMatch = rule.match(
+    /^every\s+(?:(\d+)\s+)?years?\s+on\s+(?:the\s+)?(1st|first|2nd|second|3rd|third|4th|fourth|last)\s+([a-z]+)\s+of\s+([a-z]+)$/
+  );
+  if (yearNthMatch && MONTH_MAP[yearNthMatch[4]] !== undefined) {
+    const ordMap: Record<string, number> = {
+      "1st": 1, first: 1, "2nd": 2, second: 2, "3rd": 3, third: 3, "4th": 4, fourth: 4, last: -1,
+    };
+    const nYears = yearNthMatch[1] ? parseInt(yearNthMatch[1], 10) : 1;
+    const nth = ordMap[yearNthMatch[2]];
+    const monthIdx = MONTH_MAP[yearNthMatch[4]];
+    const d = nthDaySpecInMonth(base.getFullYear() + nYears, monthIdx, nth, yearNthMatch[3]);
+    if (d) return finalize(d);
   }
 
   // "every year on december 19th"
@@ -202,13 +301,43 @@ export function computeNextOccurrence(currentDueISO: string | null, ruleRaw: str
   if (rule === "every month" || rule === "monthly") return finalize(addMonthsClamped(base, 1));
   if (rule === "every year" || rule === "yearly") return finalize(addMonthsClamped(base, 12));
 
-  if (rule === "every last day") {
+  if (rule === "every last day" || rule === "every last day of the month" || rule === "every last day of month") {
+    const thisLast = lastDayOfMonth(base.getFullYear(), base.getMonth());
+    if (thisLast.getTime() > base.getTime()) return finalize(thisLast);
     const nextMonth = new Date(base.getFullYear(), base.getMonth() + 1, 1, 12, 0, 0, 0);
     return finalize(lastDayOfMonth(nextMonth.getFullYear(), nextMonth.getMonth()));
   }
-  if (rule === "every 1st workday" || rule === "every first workday") {
+  if (rule === "every first day of the month" || rule === "every 1st day of the month" || rule === "every first day of month" || rule === "every 1st day of month") {
+    const nextMonth = new Date(base.getFullYear(), base.getMonth() + 1, 1, 12, 0, 0, 0);
+    return finalize(nextMonth);
+  }
+  if (rule === "every 1st workday" || rule === "every first workday" || rule === "every 1st workday of the month" || rule === "every first workday of the month") {
+    const thisFirst = firstWorkdayOfMonth(base.getFullYear(), base.getMonth());
+    if (thisFirst.getTime() > base.getTime()) return finalize(thisFirst);
     const nextMonth = new Date(base.getFullYear(), base.getMonth() + 1, 1, 12, 0, 0, 0);
     return finalize(firstWorkdayOfMonth(nextMonth.getFullYear(), nextMonth.getMonth()));
+  }
+  if (rule === "every last workday" || rule === "every last workday of the month" || rule === "every last weekday of the month") {
+    const thisLast = lastWorkdayOfMonth(base.getFullYear(), base.getMonth());
+    if (thisLast.getTime() > base.getTime()) return finalize(thisLast);
+    const nextMonth = new Date(base.getFullYear(), base.getMonth() + 1, 1, 12, 0, 0, 0);
+    return finalize(lastWorkdayOfMonth(nextMonth.getFullYear(), nextMonth.getMonth()));
+  }
+
+  // "every (1st|2nd|3rd|4th|last) (day|workday|weekday|mon..sun) of the month"
+  const nthOfMonthMatch = rule.match(
+    /^every\s+(1st|first|2nd|second|3rd|third|4th|fourth|last)\s+([a-z]+)\s+of\s+(?:the\s+)?month$/
+  );
+  if (nthOfMonthMatch) {
+    const ordMap: Record<string, number> = {
+      "1st": 1, first: 1, "2nd": 2, second: 2, "3rd": 3, third: 3, "4th": 4, fourth: 4, last: -1,
+    };
+    const nth = ordMap[nthOfMonthMatch[1]];
+    const thisCand = nthDaySpecInMonth(base.getFullYear(), base.getMonth(), nth, nthOfMonthMatch[2]);
+    if (thisCand && thisCand.getTime() > base.getTime()) return finalize(thisCand);
+    const nextMonth = new Date(base.getFullYear(), base.getMonth() + 1, 1, 12, 0, 0, 0);
+    const nextCand = nthDaySpecInMonth(nextMonth.getFullYear(), nextMonth.getMonth(), nth, nthOfMonthMatch[2]);
+    if (nextCand) return finalize(nextCand);
   }
 
   const workMonthMatch = rule.match(/^every\s+(?:1st|first)\s+(?:workday|weekday)\s+of\s+(.+)$/);
@@ -355,7 +484,9 @@ export function parseQuickAdd(raw: string): QuickAddParsed {
   }
 
   // 4. Recurrence ("every ..." or standalone daily/weekly/monthly/yearly/weekends/weekdays)
-  const everyMatch = text.match(/\b(every\s+(?:\d+\s+(?:days?|weeks?|months?|years?)|(?:1st|first|2nd|second|3rd|third|4th|fourth|last)\s+[a-z]+(?:\s+of\s+[a-z,\s]+)?|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s*(?:,|and)\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday))*|day|week|month|year|weekend|workday|weekday|last\s+day|[a-z]+\s+\d{1,2}(?:\s*,\s*[a-z]+\s+\d{1,2})*))\b/i);
+  const everyMatch = text.match(
+    /\b(every!?\s+(?:(?:1st|first|2nd|second|3rd|third|4th|fourth|last)\s+(?:day|workday|weekday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+of\s+(?:the\s+(?:month|year)|[a-z,\s]+))?|\d{1,2}(?:st|nd|rd|th)\s+(?:day\s+)?of\s+(?:the\s+)?month|\d+\s+(?:days?|weekdays?|workdays?|weeks?|months?|years?)(?:\s+on\s+(?:the\s+)?(?:(?:1st|first|2nd|second|3rd|third|4th|fourth|last)\s+[a-z]+(?:\s+of\s+[a-z]+)?|\d{1,2}(?:st|nd|rd|th)?|[a-z]+\s+\d{1,2}(?:st|nd|rd|th)?|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s*(?:,|and)\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday))*))?|(?:week|month|year)\s+on\s+(?:the\s+)?(?:(?:1st|first|2nd|second|3rd|third|4th|fourth|last)\s+[a-z]+(?:\s+of\s+[a-z]+)?|\d{1,2}(?:st|nd|rd|th)?|[a-z]+\s+\d{1,2}(?:st|nd|rd|th)?|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s*(?:,|and)\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday))*)|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s*(?:,|and)\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday))*|day|week|month|year|weekend|workday|weekday|last\s+day|last\s+workday|[a-z]+\s+\d{1,2}(?:\s*,\s*[a-z]+\s+\d{1,2})*))\b/i
+  );
   if (everyMatch) {
     recurrence = everyMatch[1].trim();
     text = text.replace(everyMatch[0], " ").trim();

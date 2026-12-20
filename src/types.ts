@@ -62,9 +62,21 @@ export interface PureTask {
   tags: string[];
   notes: string[];
   subtasks: PureSubtask[];
+  completedDate?: string | null; // YYYY-MM-DD
+  mtime?: number;
   rawFrontmatter?: Record<string, unknown>;
   isActiveChecklist?: boolean;
   isYamlNote?: boolean;
+}
+
+export interface CompletionLogEntry {
+  date: string; // YYYY-MM-DD
+  title: string;
+  project: string;
+  section?: string;
+  priority?: PriorityLevel;
+  filePath?: string;
+  recurring?: boolean;
 }
 
 export interface ProjectStyle {
@@ -119,6 +131,7 @@ export const ACCENT_PRESETS: Array<{ name: string; hex: string }> = [
 
 export type SmartViewType = "today" | "scheduled" | "all" | "inbox";
 export type LayoutMode = "list" | "board" | "calendar" | "table";
+export type CalendarSubView = "month" | "week" | "agenda" | "year";
 export type SortMode = "default" | "priority" | "dueDate" | "title";
 export type GroupMode = "default" | "none" | "project" | "priority" | "dueDate" | "tag" | "status";
 export type SwimlaneMode = "none" | "section" | "project" | "priority" | "tag";
@@ -284,6 +297,8 @@ export interface PureTasksSettings {
   remindersSyncScript: string;
   remindersListName: string;
   showCompleted: boolean;
+  showUnassignedColumn: boolean;
+  autoTitleCase: boolean;
   theme: PureThemeId;
   accentColor: string;
   monochromeSidebar: boolean;
@@ -308,6 +323,8 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   remindersSyncScript: "/Users/Steve/GitHub/PureTasks/sync/sync_today_to_reminders.py",
   remindersListName: "Pure Tasks",
   showCompleted: false,
+  showUnassignedColumn: true,
+  autoTitleCase: true,
   theme: "moonstone",
   accentColor: "#3f4a5a",
   monochromeSidebar: true,
@@ -331,4 +348,5 @@ export type ViewFilter =
   | { kind: "savedFilter"; filterId: string }
   | { kind: "tag"; tag: string }
   | { kind: "templates" }
+  | { kind: "dashboard" }
   | { kind: "active"; filePath: string; name: string };

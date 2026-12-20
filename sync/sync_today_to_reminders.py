@@ -2,26 +2,32 @@
 """
 Pure Tasks <-> Apple Reminders (Today) Two-Way Sync for macOS & Apple Watch.
 
-1. Pulls completed items from the dedicated Apple Reminders list ("Pure Tasks")
-   back into Obsidian Pure Tasks Markdown files (marking Done or advancing recurring dates).
-2. Imports new open reminders added to the "Pure Tasks" list in Apple Reminders
-   into Obsidian's Pure Tasks/Inbox/ folder (keeping Today/Overdue items in Reminders
-   for Apple Watch Today view, and clearing undated/future items once captured in Obsidian).
-3. Pushes all open Obsidian tasks due Today or Overdue -> Apple Reminders ("Pure Tasks"),
-   and cleans up stale synced reminders that were completed or rescheduled in Obsidian.
-4. Leaves your Apple Reminders "Shopping" list and all other lists completely untouched.
+1. Pulls remote Obsidian vault changes via git pull (--rebase --autostash) when in a git repo.
+2. Pulls completed items from the dedicated Apple Reminders list ("Pure Tasks")
+   back into Obsidian Pure Tasks Markdown files (marking Done or advancing recurring dates),
+   writing completed_date and appending to .puretasks-history.json.
+3. Imports new open reminders added to the "Pure Tasks" list in Apple Reminders
+   into Obsidian's Pure Tasks/Inbox/ folder, and pulls due-date reschedules back to Obsidian.
+4. Pushes all open Obsidian tasks due Today or Overdue -> Apple Reminders ("Pure Tasks")
+   with NO notes/body clutter, clearing legacy "Pure Tasks · ..." notes on existing reminders,
+   and cleans up stale synced reminders.
+5. Commits and pushes any changes inside the Pure Tasks folder back to git so other devices
+   stay in sync.
 """
 
 import argparse
 import calendar
 import datetime as dt
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-SYNC_MARKER = "Pure Tasks ·"
+LEGACY_SYNC_MARKER = "Pure Tasks ·"
+STATE_FILE = Path.home() / ".puretasks_reminders_state.json"
+HISTORY_FILENAME = ".puretasks-history.json"
 
 DAY_MAP = {
     "mon": 0, "monday": 0, "tue": 1, "tues": 1, "tuesday": 1,
@@ -34,6 +40,10 @@ MONTH_MAP = {
     "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
     "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
 }
+ORD_MAP = {
+    "1st": 1, "first": 1, "2nd": 2, "second": 2, "3rd": 3, "third": 3,
+    "4th": 4, "fourth": 4, "last": -1,
+}
 
 
 def add_months(d: dt.date, months: int) -> dt.date:
@@ -44,11 +54,41 @@ def add_months(d: dt.date, months: int) -> dt.date:
     return dt.date(y, m, min(d.day, max_d))
 
 
+def add_weekdays(d: dt.date, n: int) -> dt.date:
+    cur = d
+    rem = max(1, n)
+    while rem > 0:
+        cur += dt.timedelta(days=1)
+        if cur.weekday() < 5:
+            rem -= 1
+    return cur
+
+
 def first_workday(y: int, m: int) -> dt.date:
     d = dt.date(y, m, 1)
     while d.weekday() >= 5:
         d += dt.timedelta(days=1)
     return d
+
+
+def last_workday(y: int, m: int) -> dt.date:
+    d = dt.date(y, m, calendar.monthrange(y, m)[1])
+    while d.weekday() >= 5:
+        d -= dt.timedelta(days=1)
+    return d
+
+
+def nth_workday(y: int, m: int, nth: int) -> dt.date:
+    if nth == -1:
+        return last_workday(y, m)
+    count = 0
+    for day in range(1, calendar.monthrange(y, m)[1] + 1):
+        d = dt.date(y, m, day)
+        if d.weekday() < 5:
+            count += 1
+            if count == nth:
+                return d
+    return last_workday(y, m)
 
 
 def nth_weekday(y: int, m: int, wd: int, nth: int) -> dt.date:
@@ -62,65 +102,194 @@ def nth_weekday(y: int, m: int, wd: int, nth: int) -> dt.date:
     return d + dt.timedelta(days=diff + (nth - 1) * 7)
 
 
+def nth_day_spec(y: int, m: int, nth: int, spec: str):
+    s = spec.strip().lower()
+    max_d = calendar.monthrange(y, m)[1]
+    if s == "day":
+        return dt.date(y, m, max_d if nth == -1 else min(nth, max_d))
+    if s in ("workday", "weekday"):
+        return nth_workday(y, m, nth)
+    wd = DAY_MAP.get(s)
+    if wd is not None:
+        return nth_weekday(y, m, wd, nth)
+    return None
+
+
 def compute_next_date(due_iso: str, rule_raw: str) -> str:
-    base = dt.date.fromisoformat(due_iso)
-    rule = re.sub(r"\s+at\s+\d{1,2}(:\d{2})?\s*(am|pm)?$", "", rule_raw.strip().lower()).strip()
+    rule = rule_raw.strip().lower()
+    until_iso = None
+    um = re.search(r"\s+until\s+(\d{4}-\d{2}-\d{2})$", rule)
+    if um:
+        until_iso = um.group(1)
+        rule = rule[:um.start()].strip()
+    rule = re.sub(r"\s+at\s+\d{1,2}(:\d{2})?\s*(am|pm)?$", "", rule).strip()
+
+    from_completed = False
+    if rule.startswith("every!"):
+        from_completed = True
+        rule = "every" + rule[6:]
+
+    base = dt.date.today() if from_completed else dt.date.fromisoformat(due_iso)
+
+    def finish(d: dt.date) -> str:
+        iso = d.isoformat()
+        if until_iso and iso > until_iso:
+            return ""
+        return iso
 
     if rule in ("every day", "daily"):
-        return (base + dt.timedelta(days=1)).isoformat()
+        return finish(base + dt.timedelta(days=1))
     if rule in ("every weekend", "weekends"):
         d = base + dt.timedelta(days=1)
         while d.weekday() < 5:
             d += dt.timedelta(days=1)
-        return d.isoformat()
-    if rule in ("every workday", "every weekday"):
-        d = base + dt.timedelta(days=1)
-        while d.weekday() >= 5:
-            d += dt.timedelta(days=1)
-        return d.isoformat()
+        return finish(d)
+    if rule in ("every workday", "every weekday", "weekdays"):
+        return finish(add_weekdays(base, 1))
 
-    m = re.match(r"^every\s+(\d+)\s+(day|days|week|weeks|month|months|year|years)$", rule)
+    # "every N weeks on mon, wed, fri"
+    m = re.match(r"^every\s+(?:(\d+)\s+)?weeks?\s+on\s+(.+)$", rule)
+    if m:
+        n_weeks = int(m.group(1)) if m.group(1) else 1
+        days = [DAY_MAP[p.strip()] for p in re.split(r",\s*|\s+and\s+", m.group(2)) if p.strip() in DAY_MAP]
+        if days:
+            # Convert Python Monday=0..Sunday=6 to Sunday=0..Saturday=6 for week-boundary parity
+            py_to_sun0 = lambda wd: (wd + 1) % 7
+            cur_s0 = py_to_sun0(base.weekday())
+            days_s0 = sorted({py_to_sun0(d) for d in days})
+            later = [d for d in days_s0 if d > cur_s0]
+            if later:
+                return finish(base + dt.timedelta(days=later[0] - cur_s0))
+            return finish(base + dt.timedelta(days=n_weeks * 7 - cur_s0 + days_s0[0]))
+
+    # "every N months on the (1st..4th|last) (day|workday|weekday|mon..sun)"
+    m = re.match(r"^every\s+(?:(\d+)\s+)?months?\s+on\s+(?:the\s+)?(1st|first|2nd|second|3rd|third|4th|fourth|last)\s+([a-z]+)$", rule)
+    if m:
+        n_months = int(m.group(1)) if m.group(1) else 1
+        nth = ORD_MAP[m.group(2)]
+        target = add_months(dt.date(base.year, base.month, 1), n_months)
+        cand = nth_day_spec(target.year, target.month, nth, m.group(3))
+        if cand:
+            return finish(cand)
+
+    # "every N months on the 19th" / "every 15th of the month"
+    m = re.match(r"^every\s+(?:(?:(\d+)\s+)?months?\s+on\s+the\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})(?:st|nd|rd|th)\s+(?:day\s+)?of\s+(?:the\s+)?month)$", rule)
+    if m:
+        n_months = int(m.group(1)) if m.group(1) else 1
+        day_num = int(m.group(2) or m.group(3))
+        cur_max = calendar.monthrange(base.year, base.month)[1]
+        this_cand = dt.date(base.year, base.month, min(day_num, cur_max))
+        if not m.group(1) and this_cand > base:
+            return finish(this_cand)
+        target = add_months(dt.date(base.year, base.month, 1), n_months)
+        max_d = calendar.monthrange(target.year, target.month)[1]
+        return finish(dt.date(target.year, target.month, min(day_num, max_d)))
+
+    # "every N years on the first/last day/workday" or "every first/last day of the year"
+    m = re.match(r"^every\s+(?:(?:(\d+)\s+)?years?\s+on\s+(?:the\s+)?(first|1st|last)\s+(day|workday|weekday)|(first|1st|last)\s+(day|workday|weekday)\s+of\s+(?:the\s+)?year)$", rule)
+    if m:
+        n_years = int(m.group(1)) if m.group(1) else 1
+        which = m.group(2) or m.group(4)
+        kind = m.group(3) or m.group(5)
+        is_last = which == "last"
+
+        def for_year(y: int) -> dt.date:
+            if is_last:
+                return dt.date(y, 12, 31) if kind == "day" else last_workday(y, 12)
+            return dt.date(y, 1, 1) if kind == "day" else first_workday(y, 1)
+
+        same_y = for_year(base.year)
+        if not m.group(1) and same_y > base:
+            return finish(same_y)
+        return finish(for_year(base.year + n_years))
+
+    # "every N years on the (1st..4th|last) (day|workday|mon..sun) of <month>"
+    m = re.match(r"^every\s+(?:(\d+)\s+)?years?\s+on\s+(?:the\s+)?(1st|first|2nd|second|3rd|third|4th|fourth|last)\s+([a-z]+)\s+of\s+([a-z]+)$", rule)
+    if m and m.group(4) in MONTH_MAP:
+        n_years = int(m.group(1)) if m.group(1) else 1
+        nth = ORD_MAP[m.group(2)]
+        cand = nth_day_spec(base.year + n_years, MONTH_MAP[m.group(4)], nth, m.group(3))
+        if cand:
+            return finish(cand)
+
+    # "every N years on december 19th"
+    m = re.match(r"^every\s+(?:(\d+)\s+)?years?\s+on\s+([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?$", rule)
+    if m and m.group(2) in MONTH_MAP:
+        n_years = int(m.group(1)) if m.group(1) else 1
+        mo = MONTH_MAP[m.group(2)]
+        day_num = int(m.group(3))
+        ty = base.year + n_years
+        return finish(dt.date(ty, mo, min(day_num, calendar.monthrange(ty, mo)[1])))
+
+    m = re.match(r"^every\s+(\d+)\s+(day|days|weekday|weekdays|workday|workdays|week|weeks|month|months|year|years)$", rule)
     if m:
         n, unit = int(m.group(1)), m.group(2)
+        if unit.startswith(("weekday", "workday")):
+            return finish(add_weekdays(base, n))
         if unit.startswith("day"):
-            return (base + dt.timedelta(days=n)).isoformat()
+            return finish(base + dt.timedelta(days=n))
         if unit.startswith("week"):
-            return (base + dt.timedelta(weeks=n)).isoformat()
+            return finish(base + dt.timedelta(weeks=n))
         if unit.startswith("month"):
-            return add_months(base, n).isoformat()
+            return finish(add_months(base, n))
         if unit.startswith("year"):
-            return add_months(base, n * 12).isoformat()
+            return finish(add_months(base, n * 12))
 
     if rule in ("every week", "weekly"):
-        return (base + dt.timedelta(weeks=1)).isoformat()
+        return finish(base + dt.timedelta(weeks=1))
     if rule in ("every month", "monthly"):
-        return add_months(base, 1).isoformat()
+        return finish(add_months(base, 1))
     if rule in ("every year", "yearly"):
-        return add_months(base, 12).isoformat()
-    if rule == "every last day":
+        return finish(add_months(base, 12))
+
+    if rule in ("every last day", "every last day of the month", "every last day of month"):
+        this_last = dt.date(base.year, base.month, calendar.monthrange(base.year, base.month)[1])
+        if this_last > base:
+            return finish(this_last)
         nm = add_months(dt.date(base.year, base.month, 1), 1)
-        return dt.date(nm.year, nm.month, calendar.monthrange(nm.year, nm.month)[1]).isoformat()
-    if rule in ("every 1st workday", "every first workday"):
+        return finish(dt.date(nm.year, nm.month, calendar.monthrange(nm.year, nm.month)[1]))
+    if rule in ("every first day of the month", "every 1st day of the month", "every first day of month", "every 1st day of month"):
+        return finish(add_months(dt.date(base.year, base.month, 1), 1))
+    if rule in ("every 1st workday", "every first workday", "every 1st workday of the month", "every first workday of the month"):
+        this_first = first_workday(base.year, base.month)
+        if this_first > base:
+            return finish(this_first)
         nm = add_months(dt.date(base.year, base.month, 1), 1)
-        return first_workday(nm.year, nm.month).isoformat()
+        return finish(first_workday(nm.year, nm.month))
+    if rule in ("every last workday", "every last workday of the month", "every last weekday of the month"):
+        this_last = last_workday(base.year, base.month)
+        if this_last > base:
+            return finish(this_last)
+        nm = add_months(dt.date(base.year, base.month, 1), 1)
+        return finish(last_workday(nm.year, nm.month))
+
+    m = re.match(r"^every\s+(1st|first|2nd|second|3rd|third|4th|fourth|last)\s+([a-z]+)\s+of\s+(?:the\s+)?month$", rule)
+    if m:
+        nth = ORD_MAP[m.group(1)]
+        this_cand = nth_day_spec(base.year, base.month, nth, m.group(2))
+        if this_cand and this_cand > base:
+            return finish(this_cand)
+        nm = add_months(dt.date(base.year, base.month, 1), 1)
+        next_cand = nth_day_spec(nm.year, nm.month, nth, m.group(2))
+        if next_cand:
+            return finish(next_cand)
 
     m = re.match(r"^every\s+(?:1st|first)\s+(?:workday|weekday)\s+of\s+(.+)$", rule)
     if m:
         months = [MONTH_MAP[p.strip()] for p in re.split(r",\s*|\s+and\s+", m.group(1)) if p.strip() in MONTH_MAP]
         cands = [first_workday(y, mo) for y in (base.year, base.year + 1) for mo in months if first_workday(y, mo) > base]
         if cands:
-            return min(cands).isoformat()
+            return finish(min(cands))
 
     m = re.match(r"^every\s+(1st|first|2nd|second|3rd|third|4th|fourth|last)\s+([a-z]+)\s+of\s+(.+)$", rule)
     if m:
-        ords = {"1st": 1, "first": 1, "2nd": 2, "second": 2, "3rd": 3, "third": 3, "4th": 4, "fourth": 4, "last": -1}
-        nth = ords[m.group(1)]
+        nth = ORD_MAP[m.group(1)]
         wd = DAY_MAP.get(m.group(2))
         months = [MONTH_MAP[p.strip()] for p in re.split(r",\s*|\s+and\s+", m.group(3)) if p.strip() in MONTH_MAP]
         if wd is not None and months:
             cands = [nth_weekday(y, mo, wd, nth) for y in (base.year, base.year + 1) for mo in months if nth_weekday(y, mo, wd, nth) > base]
             if cands:
-                return min(cands).isoformat()
+                return finish(min(cands))
 
     if rule.startswith("every "):
         parts = re.split(r",\s*|\s+and\s+", rule[6:].strip())
@@ -137,15 +306,15 @@ def compute_next_date(due_iso: str, rule_raw: str) -> str:
                     if c > base:
                         cands.append(c)
             if cands:
-                return min(cands).isoformat()
+                return finish(min(cands))
         wds = [DAY_MAP[p.strip()] for p in parts if p.strip() in DAY_MAP]
         if wds and len(wds) == len(parts):
             for offset in range(1, 8):
                 c = base + dt.timedelta(days=offset)
                 if c.weekday() in wds:
-                    return c.isoformat()
+                    return finish(c)
 
-    return (base + dt.timedelta(days=1)).isoformat()
+    return finish(base + dt.timedelta(days=1))
 
 
 def sanitize_filename(name: str) -> str:
@@ -154,8 +323,37 @@ def sanitize_filename(name: str) -> str:
     return cleaned or "Untitled Task"
 
 
-def is_synced_reminder(body: str) -> bool:
-    return (body or "").lstrip().startswith(SYNC_MARKER)
+def has_legacy_marker(body: str) -> bool:
+    return (body or "").lstrip().startswith(LEGACY_SYNC_MARKER)
+
+
+def load_sync_state() -> dict:
+    try:
+        if STATE_FILE.exists():
+            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {"synced_ids": {}}
+
+
+def save_sync_state(state: dict) -> None:
+    try:
+        STATE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    except Exception as exc:
+        print(f"Warning: could not save sync state: {exc}", file=sys.stderr)
+
+
+def parse_priority_num(val: str) -> int:
+    s = (val or "").strip().lower()
+    if "critical" in s or s.startswith("4"):
+        return 4
+    if "high" in s or s.startswith("3"):
+        return 3
+    if "medium" in s or s.startswith("2"):
+        return 2
+    if "low" in s or s.startswith("1"):
+        return 1
+    return 0
 
 
 def map_apple_priority(prio: int):
@@ -166,6 +364,118 @@ def map_apple_priority(prio: int):
     if prio == 5:
         return "2 - Medium"
     return "1 - Low"
+
+
+def append_completion_history(tasks_dir: Path, item: dict, date_iso: str) -> None:
+    hist_file = tasks_dir / HISTORY_FILENAME
+    entries = []
+    try:
+        if hist_file.exists():
+            data = json.loads(hist_file.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                entries = data
+    except Exception:
+        entries = []
+    entries.append({
+        "date": date_iso,
+        "title": item["title"],
+        "project": item["project"],
+        "section": item.get("section") or "",
+        "priority": item.get("priority", 0),
+    })
+    hist_file.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+
+
+def _git_env() -> dict:
+    env = os.environ.copy()
+    env["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{env.get('PATH', '')}"
+    return env
+
+
+def git_pull_vault(vault_dir: Path) -> None:
+    if not (vault_dir / ".git").exists():
+        return
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(vault_dir), "pull", "--rebase", "--autostash"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=_git_env(),
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout).strip()
+            print(f"Warning: git pull failed (continuing locally): {err}", file=sys.stderr)
+    except Exception as exc:
+        print(f"Warning: git pull error (continuing locally): {exc}", file=sys.stderr)
+
+
+def git_commit_and_push(vault_dir: Path, folder: str, commit_msg: str) -> bool:
+    if not (vault_dir / ".git").exists():
+        return False
+    env = _git_env()
+    try:
+        st = subprocess.run(
+            ["git", "-C", str(vault_dir), "status", "--porcelain", "--", folder],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=env,
+        )
+        if st.returncode != 0 or not st.stdout.strip():
+            return False
+
+        subprocess.run(
+            ["git", "-C", str(vault_dir), "add", "-A", "--", folder],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=env,
+        )
+        commit_proc = subprocess.run(
+            ["git", "-C", str(vault_dir), "commit", "-m", commit_msg, "--", folder],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=env,
+        )
+        if commit_proc.returncode != 0:
+            out = (commit_proc.stderr or commit_proc.stdout).strip()
+            if "nothing to commit" not in out.lower():
+                print(f"Warning: git commit failed: {out}", file=sys.stderr)
+            return False
+
+        push_proc = subprocess.run(
+            ["git", "-C", str(vault_dir), "push"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=env,
+        )
+        if push_proc.returncode != 0:
+            # Retry once after pull --rebase --autostash
+            subprocess.run(
+                ["git", "-C", str(vault_dir), "pull", "--rebase", "--autostash"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=env,
+            )
+            push_retry = subprocess.run(
+                ["git", "-C", str(vault_dir), "push"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=env,
+            )
+            if push_retry.returncode != 0:
+                print(f"Warning: git push failed: {(push_retry.stderr or push_retry.stdout).strip()}", file=sys.stderr)
+                return False
+        return True
+    except Exception as exc:
+        print(f"Warning: git commit/push error: {exc}", file=sys.stderr)
+        return False
 
 
 BRIDGE_BIN = Path(__file__).resolve().parent / "reminders_bridge"
@@ -326,7 +636,7 @@ def parse_vault_tasks(tasks_dir: Path):
             status = fm.get("status", "Todo").lower()
             if status == "archived":
                 continue
-            completed = status in ("done", "completed")
+            completed = status in ("done", "completed", "canceled", "cancelled")
             due = fm.get("due")
             if due:
                 m = re.match(r"^(\d{4}-\d{2}-\d{2})", due)
@@ -334,6 +644,8 @@ def parse_vault_tasks(tasks_dir: Path):
             items.append({
                 "file": md,
                 "project": sub.name,
+                "section": fm.get("section") or fm.get("type") or "",
+                "priority": parse_priority_num(fm.get("priority", "")),
                 "completed": completed,
                 "title": fm.get("title") or md.stem,
                 "dueDate": due,
@@ -369,14 +681,14 @@ def create_inbox_task(tasks_dir: Path, rem: dict) -> Path:
     fm_lines.extend(["---", ""])
 
     body_text = (rem.get("body") or "").strip()
-    if body_text:
+    if body_text and not has_legacy_marker(body_text):
         fm_lines.extend([body_text, ""])
 
     target.write_text("\n".join(fm_lines), encoding="utf-8")
     return target
 
 
-def complete_in_obsidian(item: dict):
+def complete_in_obsidian(item: dict, tasks_dir: Path):
     text = item["file"].read_text(encoding="utf-8")
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -389,16 +701,29 @@ def complete_in_obsidian(item: dict):
     if end_idx == -1:
         return
 
+    today = dt.date.today().isoformat()
     if item["recurrence"] and item["dueDate"]:
         next_due = compute_next_date(item["dueDate"], item["recurrence"])
-        replaced = False
-        for i in range(1, end_idx):
-            if re.match(r"^due\s*:", lines[i], re.I):
-                lines[i] = f"due: {next_due}"
-                replaced = True
-                break
-        if not replaced:
-            lines.insert(end_idx, f"due: {next_due}")
+        if next_due:
+            replaced = False
+            for i in range(1, end_idx):
+                if re.match(r"^due\s*:", lines[i], re.I):
+                    lines[i] = f"due: {next_due}"
+                    replaced = True
+                    break
+            if not replaced:
+                lines.insert(end_idx, f"due: {next_due}")
+        else:
+            replaced = False
+            for i in range(1, end_idx):
+                if re.match(r"^status\s*:", lines[i], re.I):
+                    lines[i] = "status: Done"
+                    replaced = True
+                    break
+            if not replaced:
+                lines.insert(end_idx, "status: Done")
+                end_idx += 1
+            lines.insert(end_idx, f"completed_date: {today}")
     else:
         replaced = False
         for i in range(1, end_idx):
@@ -408,8 +733,18 @@ def complete_in_obsidian(item: dict):
                 break
         if not replaced:
             lines.insert(end_idx, "status: Done")
+            end_idx += 1
+        replaced_cd = False
+        for i in range(1, end_idx):
+            if re.match(r"^completed_date\s*:", lines[i], re.I):
+                lines[i] = f"completed_date: {today}"
+                replaced_cd = True
+                break
+        if not replaced_cd:
+            lines.insert(end_idx, f"completed_date: {today}")
 
     item["file"].write_text("\n".join(lines) + "\n", encoding="utf-8")
+    append_completion_history(tasks_dir, item, today)
 
 
 def reschedule_in_obsidian(item: dict, new_due: str, new_time: str = None):
@@ -453,14 +788,23 @@ def main():
     parser.add_argument("--vault", default="/Users/Steve/GitHub/Sandbox")
     parser.add_argument("--folder", default="Pure Tasks")
     parser.add_argument("--list", default="Pure Tasks")
+    parser.add_argument("--no-git", action="store_true")
     args = parser.parse_args()
 
-    tasks_dir = Path(args.vault) / args.folder
+    vault_dir = Path(args.vault)
+    tasks_dir = vault_dir / args.folder
     if not tasks_dir.exists():
         print(f"Tasks folder not found: {tasks_dir}", file=sys.stderr)
         sys.exit(1)
 
+    # 0. Pull latest Obsidian vault changes from other devices
+    if not args.no_git:
+        git_pull_vault(vault_dir)
+
     today = dt.date.today().isoformat()
+    sync_state = load_sync_state()
+    synced_ids: dict = sync_state.get("synced_ids", {})
+
     state = run_bridge("read", {"listName": args.list})
 
     # 1. Pull Apple Watch / Reminders completions back into Obsidian
@@ -471,8 +815,10 @@ def main():
         all_tasks = parse_vault_tasks(tasks_dir)
         for item in all_tasks:
             if not item["completed"] and item["title"] in completed_names:
-                complete_in_obsidian(item)
+                complete_in_obsidian(item, tasks_dir)
                 pulled += 1
+    for cid in completed_ids:
+        synced_ids.pop(cid, None)
 
     # 2. Import NEW open reminders added directly in Apple Reminders ("Pure Tasks" list)
     #    and pull due-date reschedules made in Reminders back into Obsidian
@@ -486,29 +832,35 @@ def main():
     remove_ids = list(completed_ids)
     kept_open_titles = set()
     rescheduled_ids = set()
+    synced_open: dict = {}
 
     for r in state.get("open", []):
+        rid = r["id"]
         name = r.get("name", "").strip()
         if not name:
             continue
         rem_due = r.get("dueDate")
-        if not is_synced_reminder(r.get("body", "")):
-            # User created this reminder directly in Apple Reminders
-            if name not in open_obsidian_titles:
-                create_inbox_task(tasks_dir, r)
-                open_obsidian_titles.add(name)
-                imported += 1
+        rem_body = r.get("body", "")
+        is_known = (rid in synced_ids) or has_legacy_marker(rem_body) or (name in open_obsidian_titles)
 
-            # Keep in Reminders if due Today/Overdue (tag it as synced);
+        if not is_known:
+            # User created this reminder directly in Apple Reminders
+            create_inbox_task(tasks_dir, r)
+            open_obsidian_titles.add(name)
+            imported += 1
+
+            # Keep in Reminders if due Today/Overdue (track by ID without modifying notes);
             # otherwise remove now that it's safely captured in Obsidian Inbox
             if rem_due and rem_due <= today:
-                existing_body = (r.get("body") or "").strip()
-                new_body = f"{SYNC_MARKER} Inbox\n\n{existing_body}" if existing_body else f"{SYNC_MARKER} Inbox"
-                to_update.append({"id": r["id"], "body": new_body})
+                synced_ids[rid] = name
                 kept_open_titles.add(name)
             else:
-                remove_ids.append(r["id"])
+                remove_ids.append(rid)
         else:
+            # Clear legacy "Pure Tasks · ..." notes if still present
+            if has_legacy_marker(rem_body):
+                to_update.append({"id": rid, "body": ""})
+
             # Already-synced reminder: check if user rescheduled it to a future date in Reminders
             obs_item = open_tasks_by_title.get(name)
             if (
@@ -520,8 +872,12 @@ def main():
             ):
                 reschedule_in_obsidian(obs_item, rem_due, r.get("dueTime"))
                 rescheduled += 1
-                remove_ids.append(r["id"])
-                rescheduled_ids.add(r["id"])
+                remove_ids.append(rid)
+                rescheduled_ids.add(rid)
+                synced_ids.pop(rid, None)
+            else:
+                synced_ids[rid] = name
+                synced_open[name] = rid
 
     # 3. Re-read Obsidian tasks due Today or Overdue and reconcile with Reminders
     all_tasks = parse_vault_tasks(tasks_dir)
@@ -531,23 +887,19 @@ def main():
     ]
     due_titles = {t["title"] for t in due_today}
 
-    synced_open = {
-        r["name"]: r["id"]
-        for r in state.get("open", [])
-        if is_synced_reminder(r.get("body", "")) and r["id"] not in rescheduled_ids
-    }
-
+    # Push today/overdue tasks with NO notes/body
     to_add = [
         {
             "title": t["title"],
             "dueDate": t["dueDate"],
             "dueTime": t["dueTime"],
-            "body": f"{SYNC_MARKER} {t['project']}",
         }
         for t in due_today
         if t["title"] not in synced_open and t["title"] not in kept_open_titles
     ]
     stale_open_ids = [rid for name, rid in synced_open.items() if name not in due_titles]
+    for rid in stale_open_ids:
+        synced_ids.pop(rid, None)
     remove_ids.extend(stale_open_ids)
 
     res = run_bridge(
@@ -559,10 +911,24 @@ def main():
             "removeIds": remove_ids,
         },
     )
-    print(
-        f"Pure Tasks Sync: imported {imported} new, pulled {pulled} completed, "
-        f"rescheduled {rescheduled}, pushed {res.get('added', 0)} today, cleaned {res.get('removed', 0)} stale."
+
+    # Prune synced_ids to only items still relevant
+    active_ids = {r["id"] for r in state.get("open", [])} - set(remove_ids)
+    sync_state["synced_ids"] = {k: v for k, v in synced_ids.items() if k in active_ids}
+    save_sync_state(sync_state)
+
+    summary = (
+        f"imported {imported} new, pulled {pulled} completed, "
+        f"rescheduled {rescheduled}, pushed {res.get('added', 0)} today, "
+        f"cleaned {res.get('removed', 0)} stale, cleared {res.get('updated', 0)} notes"
     )
+
+    # 4. Commit and push any changes in the Pure Tasks folder back to git
+    pushed_git = False
+    if not args.no_git:
+        pushed_git = git_commit_and_push(vault_dir, args.folder, f"Pure Tasks sync: {summary}")
+
+    print(f"Pure Tasks Sync: {summary}." + (" (git pushed)" if pushed_git else ""))
 
 
 if __name__ == "__main__":

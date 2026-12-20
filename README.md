@@ -74,8 +74,15 @@ Add your own API key in **Settings → Pure Tasks → AI Power Features** (suppo
 | Project & Section | `#Home / Cleaning` | Files task under `Home` project, `Cleaning` section |
 | Priority | `p4`, `p3`, `p2`, `p1`, `p0` | Sets `4 - Critical` down to `0 - Someday` |
 | Date & Time | `today`, `tomorrow`, `next fri`, `8:30am`, `at 2pm` | Sets `due` and `due_time` YAML fields |
-| Recurrence (scheduled) | `every day`, `every weekday`, `every 2 weeks on mon, thu` | Reschedules from scheduled due date on completion |
+| Recurrence (scheduled) | `every day`, `every weekday`, `every 2 weeks on mon, thu`, `every last day of the month`, `every first workday of the month` | Reschedules from scheduled due date on completion |
 | Recurrence (completed) | `every! 3 months`, `every! 2 weeks until 2027-06-01` | Reschedules from completion date, with optional end date |
+
+### Additional 1.0.0 Features
+- **Dashboard:** Track daily/weekly/monthly/yearly completions, streaks, a 52-week activity heatmap, and project/priority breakdowns.
+- **Calendar Sub-Views:** Switch between **Month**, **Week**, **Agenda**, and **Year** views with drag-and-drop rescheduling and clean title truncation.
+- **Convert to Template:** Convert any Project or Board column into a reusable checklist template in one click.
+- **Quick-Pick Pills, Auto Title Case & Duplicate Merge:** Pick Date, Priority, Tags, and Project/Section directly inside Add Task; optionally auto-format titles to smart Title Case and merge duplicate task names within the same project.
+- **Clean Search & Filtering:** Done and Canceled tasks stay hidden by default with a quick **Done & Canceled** toggle during search and an `×` clear button.
 
 ## 5. Feedback, Support & Contributing
 

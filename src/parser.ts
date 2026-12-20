@@ -1,5 +1,6 @@
 import { App, TFile, TFolder } from "obsidian";
 import {
+  CompletionLogEntry,
   PRIORITY_LABELS,
   PriorityLevel,
   PureActiveChecklist,
@@ -10,7 +11,7 @@ import {
   PureTemplate,
   TaskStatus,
 } from "./types";
-import { computeNextOccurrence } from "./recurrence";
+import { computeNextOccurrence, todayISO } from "./recurrence";
 
 const PROJECT_COLORS = [
   "#007AFF", // Apple Blue
@@ -52,6 +53,72 @@ export function sanitizeFilename(name: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 120) || "Untitled Task";
+}
+
+const MINOR_TITLE_WORDS = new Set([
+  "a", "an", "the", "and", "but", "or", "nor", "for", "yet", "so",
+  "in", "of", "on", "at", "to", "by", "with", "from", "as", "into", "per", "via",
+]);
+
+export function toSmartTitleCase(raw: string): string {
+  const trimmed = raw.trim().replace(/\s+/g, " ");
+  if (!trimmed) return "";
+  const words = trimmed.split(" ");
+  return words
+    .map((word, idx) => {
+      const isFirst = idx === 0;
+      const isLast = idx === words.length - 1;
+      const prevEndsBoundary = idx > 0 && /[:—–\-]$/.test(words[idx - 1]);
+      const core = word.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
+      if (core.length >= 2 && core === core.toUpperCase() && /[A-Z]/.test(core)) {
+        return word;
+      }
+      if (/[a-z][A-Z]/.test(core)) {
+        return word;
+      }
+      const lower = word.toLowerCase();
+      const coreLower = core.toLowerCase();
+      if (!isFirst && !isLast && !prevEndsBoundary && MINOR_TITLE_WORDS.has(coreLower)) {
+        return lower;
+      }
+      return lower.replace(/[a-z]/, (c) => c.toUpperCase());
+    })
+    .join(" ");
+}
+
+const HISTORY_FILENAME = ".puretasks-history.json";
+
+export async function readCompletionHistory(
+  app: App,
+  tasksFolder: string
+): Promise<CompletionLogEntry[]> {
+  const histPath = `${tasksFolder.replace(/\/+$/, "")}/${HISTORY_FILENAME}`;
+  try {
+    if (await app.vault.adapter.exists(histPath)) {
+      const raw = await app.vault.adapter.read(histPath);
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as CompletionLogEntry[];
+    }
+  } catch {
+    // ignore malformed history
+  }
+  return [];
+}
+
+export async function recordCompletionHistory(
+  app: App,
+  tasksFolder: string,
+  entry: CompletionLogEntry
+): Promise<void> {
+  const cleanRoot = tasksFolder.replace(/\/+$/, "");
+  const histPath = `${cleanRoot}/${HISTORY_FILENAME}`;
+  try {
+    const entries = await readCompletionHistory(app, cleanRoot);
+    entries.push(entry);
+    await app.vault.adapter.write(histPath, JSON.stringify(entries, null, 2) + "\n");
+  } catch {
+    // ignore write failures
+  }
 }
 
 /**
@@ -343,6 +410,8 @@ export async function loadVaultData(
         tags,
         notes,
         subtasks,
+        completedDate: normalizeDateField(fm.completed_date),
+        mtime: file.stat?.mtime,
         rawFrontmatter: { ...fm },
         isActiveChecklist: false,
         isYamlNote: true,
@@ -389,6 +458,8 @@ export async function loadVaultData(
         tags: normalizeTagsField(fm.tags),
         notes: [],
         subtasks,
+        completedDate: normalizeDateField(fm.completed_date),
+        mtime: file.stat?.mtime,
         rawFrontmatter: { ...fm },
         isActiveChecklist: false,
         isYamlNote: true,
@@ -406,24 +477,47 @@ export async function loadVaultData(
   return { tasks, projects, templates, activeChecklists };
 }
 
-export async function toggleTaskComplete(app: App, task: PureTask): Promise<void> {
+export async function toggleTaskComplete(
+  app: App,
+  task: PureTask,
+  tasksFolder = "Pure Tasks"
+): Promise<void> {
   const file = app.vault.getAbstractFileByPath(task.filePath);
   if (!(file instanceof TFile)) return;
 
   if (task.isYamlNote) {
+    const today = todayISO();
+    const completingNow = !task.completed;
     await app.fileManager.processFrontMatter(file, (fm) => {
-      if (!task.completed && task.recurrence) {
+      if (completingNow && task.recurrence) {
         const nextDue = computeNextOccurrence(task.dueDate, task.recurrence);
         if (nextDue) {
           fm.due = nextDue;
           fm.status = "Todo";
+          fm.completed_date = today;
         } else {
           fm.status = "Done";
+          fm.completed_date = today;
         }
+      } else if (completingNow) {
+        fm.status = "Done";
+        fm.completed_date = today;
       } else {
-        fm.status = task.completed ? "Todo" : "Done";
+        fm.status = "Todo";
+        delete fm.completed_date;
       }
     });
+    if (completingNow) {
+      await recordCompletionHistory(app, tasksFolder, {
+        date: today,
+        title: task.title,
+        project: task.projectName,
+        section: task.section,
+        priority: task.priority,
+        filePath: task.filePath,
+        recurring: Boolean(task.recurrence),
+      });
+    }
     return;
   }
 
@@ -637,19 +731,78 @@ export async function deleteTask(app: App, task: PureTask): Promise<void> {
   await app.vault.modify(file, lines.join("\n"));
 }
 
-export async function createTaskNote(
+export async function createOrMergeTaskNote(
   app: App,
   folderPath: string,
   section: string,
   task: Pick<PureTask, "title" | "dueDate" | "dueTime" | "recurrence" | "priority"> & { tags?: string[]; status?: TaskStatus },
-  bodyNotes: string[] = []
-): Promise<string> {
+  bodyNotes: string[] = [],
+  options: { autoTitleCase?: boolean; mergeDuplicates?: boolean } = {}
+): Promise<{ path: string; merged: boolean; title: string }> {
+  const autoTitleCase = options.autoTitleCase !== false;
+  const mergeDuplicates = options.mergeDuplicates !== false;
+  const finalTitle = autoTitleCase ? toSmartTitleCase(task.title) : task.title.trim();
+
   const cleanFolder = folderPath.replace(/\/+$/, "");
   if (!(app.vault.getAbstractFileByPath(cleanFolder) instanceof TFolder)) {
     await app.vault.createFolder(cleanFolder);
   }
 
-  const baseName = sanitizeFilename(task.title);
+  const cleanTags = Array.from(
+    new Set((task.tags ?? []).map((t) => t.trim().replace(/^#/, "")).filter(Boolean))
+  );
+
+  // Check for an existing active task with the same title in the same project folder
+  if (mergeDuplicates) {
+    const normTarget = finalTitle.toLowerCase();
+    const existing = app.vault.getMarkdownFiles().find((file) => {
+      if (!file.path.startsWith(`${cleanFolder}/`)) return false;
+      const cache = app.metadataCache.getFileCache(file);
+      const fm = cache?.frontmatter ?? {};
+      const statusRaw = String(fm.status ?? "Todo").trim().toLowerCase();
+      if (
+        statusRaw === "done" ||
+        statusRaw === "completed" ||
+        statusRaw === "canceled" ||
+        statusRaw === "cancelled" ||
+        statusRaw === "archived"
+      ) {
+        return false;
+      }
+      const fileTitle = String(fm.title ?? file.basename).trim().toLowerCase();
+      return fileTitle === normTarget;
+    });
+
+    if (existing) {
+      await app.fileManager.processFrontMatter(existing, (fm) => {
+        if (section) {
+          const useSection = fm.section !== undefined && fm.type === undefined;
+          if (useSection) fm.section = section;
+          else fm.type = section;
+        }
+        if (task.dueDate) fm.due = task.dueDate;
+        if (task.dueTime) fm.due_time = task.dueTime;
+        if (task.recurrence) fm.recurrence = task.recurrence;
+        if (task.priority > 0) fm.priority = formatPriorityValue(task.priority);
+        if (cleanTags.length > 0) {
+          const prev = normalizeTagsField(fm.tags);
+          fm.tags = Array.from(new Set([...prev, ...cleanTags]));
+        }
+      });
+      if (bodyNotes.length > 0) {
+        const existingContent = await app.vault.read(existing);
+        const addition = bodyNotes.join("\n").trim();
+        if (addition && !existingContent.includes(addition)) {
+          await app.vault.modify(existing, `${existingContent.replace(/\s+$/, "")}\n\n${addition}\n`);
+        }
+      }
+      const cache = app.metadataCache.getFileCache(existing);
+      const existingTitle = String(cache?.frontmatter?.title ?? existing.basename).trim();
+      return { path: existing.path, merged: true, title: existingTitle };
+    }
+  }
+
+  const baseName = sanitizeFilename(finalTitle);
   let targetPath = `${cleanFolder}/${baseName}.md`;
   let counter = 2;
   while (app.vault.getAbstractFileByPath(targetPath)) {
@@ -657,14 +810,14 @@ export async function createTaskNote(
   }
 
   const fmLines: string[] = ["---", `status: ${task.status || "Todo"}`];
+  if (baseName !== finalTitle) {
+    fmLines.push(`title: "${finalTitle.replace(/"/g, '\\"')}"`);
+  }
   if (section) fmLines.push(`section: ${section}`);
   if (task.dueDate) fmLines.push(`due: ${task.dueDate}`);
   if (task.dueTime) fmLines.push(`due_time: "${task.dueTime}"`);
   if (task.recurrence) fmLines.push(`recurrence: ${task.recurrence}`);
   if (task.priority > 0) fmLines.push(`priority: ${formatPriorityValue(task.priority)}`);
-  const cleanTags = Array.from(
-    new Set((task.tags ?? []).map((t) => t.trim().replace(/^#/, "")).filter(Boolean))
-  );
   if (cleanTags.length > 0) {
     fmLines.push("tags:");
     for (const tag of cleanTags) {
@@ -678,7 +831,18 @@ export async function createTaskNote(
   }
 
   await app.vault.create(targetPath, fmLines.join("\n"));
-  return targetPath;
+  return { path: targetPath, merged: false, title: finalTitle };
+}
+
+export async function createTaskNote(
+  app: App,
+  folderPath: string,
+  section: string,
+  task: Pick<PureTask, "title" | "dueDate" | "dueTime" | "recurrence" | "priority"> & { tags?: string[]; status?: TaskStatus },
+  bodyNotes: string[] = []
+): Promise<string> {
+  const res = await createOrMergeTaskNote(app, folderPath, section, task, bodyNotes);
+  return res.path;
 }
 
 export async function addChecklistItem(app: App, filePath: string, title: string): Promise<void> {
@@ -907,6 +1071,133 @@ export async function createTemplateFile(
   const content = `# ${name.trim()}\n\n## Section 1\n\n- [ ] First item\n`;
   await app.vault.create(targetPath, content);
   return targetPath;
+}
+
+export async function convertSectionToTemplate(
+  app: App,
+  templatesFolder: string,
+  sourceProjectFolder: string,
+  sectionName: string
+): Promise<{ templatePath: string; itemCount: number }> {
+  const cleanTemplates = templatesFolder.replace(/\/+$/, "");
+  const cleanSource = sourceProjectFolder.replace(/\/+$/, "");
+  const targetLower = sectionName.trim().toLowerCase();
+  if (!(app.vault.getAbstractFileByPath(cleanTemplates) instanceof TFolder)) {
+    await app.vault.createFolder(cleanTemplates);
+  }
+
+  const matchingFiles = app.vault.getMarkdownFiles().filter((file) => {
+    if (!file.path.startsWith(`${cleanSource}/`)) return false;
+    const cache = app.metadataCache.getFileCache(file);
+    const fm = cache?.frontmatter ?? {};
+    const statusRaw = String(fm.status ?? "Todo").trim().toLowerCase();
+    if (statusRaw === "archived") return false;
+    const rel = file.path.slice(cleanSource.length + 1);
+    const segments = rel.split("/");
+    const subSec = segments.length > 1 ? segments[0] : "";
+    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim().toLowerCase();
+    return sec === targetLower;
+  });
+
+  const lines: string[] = [`# ${sectionName.trim()}`, ""];
+  for (const file of matchingFiles) {
+    const cache = app.metadataCache.getFileCache(file);
+    const fm = cache?.frontmatter ?? {};
+    const title = String(fm.title ?? file.basename).trim();
+    lines.push(`- [ ] ${title}`);
+    const content = await app.vault.cachedRead(file);
+    const subtasks = parseBodySubtasks(content);
+    for (const sub of subtasks) {
+      lines.push(`  - [ ] ${sub.title}`);
+    }
+  }
+  lines.push("");
+
+  const safe = sanitizeFilename(sectionName);
+  let targetPath = `${cleanTemplates}/${safe}.md`;
+  let counter = 2;
+  while (app.vault.getAbstractFileByPath(targetPath)) {
+    targetPath = `${cleanTemplates}/${safe} ${counter++}.md`;
+  }
+  await app.vault.create(targetPath, lines.join("\n"));
+
+  // True convert: trash original task notes so there are no duplicates
+  for (const file of matchingFiles) {
+    await app.vault.trash(file, true);
+  }
+  return { templatePath: targetPath, itemCount: matchingFiles.length };
+}
+
+export async function convertProjectToTemplate(
+  app: App,
+  templatesFolder: string,
+  sourceProjectFolder: string,
+  projectName: string
+): Promise<{ templatePath: string; itemCount: number }> {
+  const cleanTemplates = templatesFolder.replace(/\/+$/, "");
+  const cleanSource = sourceProjectFolder.replace(/\/+$/, "");
+  if (!(app.vault.getAbstractFileByPath(cleanTemplates) instanceof TFolder)) {
+    await app.vault.createFolder(cleanTemplates);
+  }
+
+  const files = app.vault
+    .getMarkdownFiles()
+    .filter((file) => file.path.startsWith(`${cleanSource}/`))
+    .sort((a, b) => a.basename.localeCompare(b.basename));
+
+  const grouped = new Map<string, Array<{ title: string; subtasks: PureSubtask[] }>>();
+  for (const file of files) {
+    const cache = app.metadataCache.getFileCache(file);
+    const fm = cache?.frontmatter ?? {};
+    const statusRaw = String(fm.status ?? "Todo").trim().toLowerCase();
+    if (statusRaw === "archived") continue;
+    const rel = file.path.slice(cleanSource.length + 1);
+    const segments = rel.split("/");
+    const subSec = segments.length > 1 ? segments[0] : "";
+    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim();
+    const title = String(fm.title ?? file.basename).trim();
+    const content = await app.vault.cachedRead(file);
+    const subtasks = parseBodySubtasks(content);
+    if (!grouped.has(sec)) grouped.set(sec, []);
+    grouped.get(sec)!.push({ title, subtasks });
+  }
+
+  const lines: string[] = [`# ${projectName.trim()}`, ""];
+  const sectionKeys = Array.from(grouped.keys()).sort((a, b) => {
+    if (!a) return -1;
+    if (!b) return 1;
+    return a.localeCompare(b);
+  });
+  let itemCount = 0;
+  for (const sec of sectionKeys) {
+    if (sec) lines.push(`## ${sec}`, "");
+    for (const item of grouped.get(sec) || []) {
+      lines.push(`- [ ] ${item.title}`);
+      itemCount++;
+      for (const sub of item.subtasks) {
+        lines.push(`  - [ ] ${sub.title}`);
+      }
+    }
+    lines.push("");
+  }
+
+  const safe = sanitizeFilename(projectName);
+  let targetPath = `${cleanTemplates}/${safe}.md`;
+  let counter = 2;
+  while (app.vault.getAbstractFileByPath(targetPath)) {
+    targetPath = `${cleanTemplates}/${safe} ${counter++}.md`;
+  }
+  await app.vault.create(targetPath, lines.join("\n"));
+
+  // True convert: trash original task notes and empty project folder
+  for (const file of files) {
+    await app.vault.trash(file, true);
+  }
+  const srcFolder = app.vault.getAbstractFileByPath(cleanSource);
+  if (srcFolder instanceof TFolder && srcFolder.children.length === 0) {
+    await app.vault.trash(srcFolder, true);
+  }
+  return { templatePath: targetPath, itemCount };
 }
 
 export async function discardActiveChecklist(app: App, filePath: string): Promise<void> {

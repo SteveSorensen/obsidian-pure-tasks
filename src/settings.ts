@@ -67,6 +67,18 @@ export class PureTasksSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("Auto Title Case new tasks")
+      .setDesc("Automatically convert newly created task titles to Title Case while preserving acronyms.")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.autoTitleCase ?? true)
+          .onChange(async (value) => {
+            this.plugin.settings.autoTitleCase = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
       .setName("Apple Reminders sync script (macOS)")
       .setDesc("Local Python script run by the 'Sync Today → Reminders' button on macOS.")
       .addText((text) =>
