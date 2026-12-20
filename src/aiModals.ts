@@ -171,6 +171,7 @@ export class BrainDumpModal extends Modal {
                 projectFolder: folder,
                 section: item.type,
                 title: item.title.trim(),
+                status: "Todo",
                 completed: false,
                 dueDate: item.dueDate,
                 dueTime: item.dueTime,

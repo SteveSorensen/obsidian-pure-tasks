@@ -12,6 +12,8 @@ import {
   PureTask,
   SavedFilter,
   SortMode,
+  SwimlaneMode,
+  TASK_STATUSES,
 } from "./types";
 import { evaluateFilter, FIELD_OPERATORS, FILTER_FIELD_LABELS } from "./filters";
 
@@ -29,6 +31,7 @@ export class FilterEditorModal extends Modal {
   private rules: FilterRule[];
   private defaultLayout: LayoutMode | "";
   private defaultGroupMode: GroupMode | "";
+  private defaultSwimlaneMode: SwimlaneMode | "";
   private defaultSortMode: SortMode | "";
 
   constructor(
@@ -57,6 +60,7 @@ export class FilterEditorModal extends Modal {
         : [{ field: "dueDate", operator: "no_date" }];
     this.defaultLayout = existing?.defaultLayout ?? "";
     this.defaultGroupMode = existing?.defaultGroupMode ?? "";
+    this.defaultSwimlaneMode = existing?.defaultSwimlaneMode ?? "";
     this.defaultSortMode = existing?.defaultSortMode ?? "";
   }
 
@@ -74,13 +78,20 @@ export class FilterEditorModal extends Modal {
       favorite: this.favorite,
       defaultLayout: this.defaultLayout || undefined,
       defaultGroupMode: this.defaultGroupMode || undefined,
+      defaultSwimlaneMode: this.defaultSwimlaneMode || undefined,
       defaultSortMode: this.defaultSortMode || undefined,
     };
   }
 
   private getMatchCount(): number {
     const draft = this.buildDraft();
-    return this.allTasks.filter((t) => !t.completed && !t.isActiveChecklist && evaluateFilter(t, draft)).length;
+    const includesStatusRule = this.rules.some((r) => r.field === "status");
+    return this.allTasks.filter(
+      (t) =>
+        !t.isActiveChecklist &&
+        (includesStatusRule || !t.completed) &&
+        evaluateFilter(t, draft)
+    ).length;
   }
 
   private collectAllTypes(): string[] {
@@ -100,7 +111,7 @@ export class FilterEditorModal extends Modal {
   }
 
   private collectAllYamlKeys(): string[] {
-    const skip = new Set(["position", "status", "title"]);
+    const skip = new Set(["position", "title"]);
     const set = new Set<string>();
     for (const t of this.allTasks) {
       if (!t.rawFrontmatter) continue;
@@ -133,7 +144,9 @@ export class FilterEditorModal extends Modal {
     const previewBadge = head.createSpan({ cls: "pt-fm-preview" });
     const updatePreview = () => {
       const count = this.getMatchCount();
-      previewBadge.setText(`Matches ${count} open ${count === 1 ? "task" : "tasks"}`);
+      const includesStatusRule = this.rules.some((r) => r.field === "status");
+      const noun = includesStatusRule ? (count === 1 ? "task" : "tasks") : count === 1 ? "open task" : "open tasks";
+      previewBadge.setText(`Matches ${count} ${noun}`);
     };
     updatePreview();
 
@@ -183,6 +196,7 @@ export class FilterEditorModal extends Modal {
     makeDatalist("pt-dl-types", allTypes);
     makeDatalist("pt-dl-tags", allTags);
     makeDatalist("pt-dl-yaml-keys", allYamlKeys);
+    makeDatalist("pt-dl-projects", this.projects.map((p) => p.name));
 
     this.rules.forEach((rule, idx) => {
       const row = rulesList.createDiv({ cls: "pt-rule-row" });
@@ -202,7 +216,14 @@ export class FilterEditorModal extends Modal {
         this.rules[idx] = {
           field: nextField,
           operator: firstOp,
-          value: nextField === "priority" ? "3" : nextField === "project" ? this.projects[0]?.name ?? "" : "",
+          value:
+            nextField === "priority"
+              ? "3"
+              : nextField === "status"
+              ? "Todo"
+              : nextField === "project"
+              ? this.projects[0]?.name ?? ""
+              : "",
           yamlKey: nextField === "yaml" ? allYamlKeys[0] ?? "" : undefined,
         };
         this.renderModal();
@@ -237,7 +258,8 @@ export class FilterEditorModal extends Modal {
 
       // Value control (if needed)
       if (currentSpec.needsValue) {
-        if (rule.field === "priority") {
+        const kind = currentSpec.valueKind || "text";
+        if (kind === "priority") {
           const valSel = row.createEl("select", { cls: "pt-fm-select pt-rule-val" });
           for (const lvl of [4, 3, 2, 1, 0] as PriorityLevel[]) {
             const opt = valSel.createEl("option", {
@@ -251,7 +273,18 @@ export class FilterEditorModal extends Modal {
             this.rules[idx].value = valSel.value;
             updatePreview();
           });
-        } else if (rule.field === "project") {
+        } else if (kind === "status") {
+          const valSel = row.createEl("select", { cls: "pt-fm-select pt-rule-val" });
+          for (const st of TASK_STATUSES) {
+            const opt = valSel.createEl("option", { text: st, attr: { value: st } });
+            if (st.toLowerCase() === (rule.value ?? "todo").toLowerCase()) opt.selected = true;
+          }
+          if (!rule.value) this.rules[idx].value = "Todo";
+          valSel.addEventListener("change", () => {
+            this.rules[idx].value = valSel.value;
+            updatePreview();
+          });
+        } else if (kind === "project") {
           const valSel = row.createEl("select", { cls: "pt-fm-select pt-rule-val" });
           for (const p of this.projects) {
             const opt = valSel.createEl("option", { text: p.name, attr: { value: p.name } });
@@ -262,14 +295,45 @@ export class FilterEditorModal extends Modal {
             this.rules[idx].value = valSel.value;
             updatePreview();
           });
+        } else if (kind === "date") {
+          const dateInput = row.createEl("input", {
+            cls: "pt-fm-input pt-rule-val",
+            attr: { type: "date" },
+          });
+          dateInput.value = rule.value ?? "";
+          dateInput.addEventListener("change", () => {
+            this.rules[idx].value = dateInput.value;
+            updatePreview();
+          });
+        } else if (kind === "number") {
+          const numInput = row.createEl("input", {
+            cls: "pt-fm-input pt-rule-val",
+            attr: { type: "number", min: "0", placeholder: "Days (e.g. 14)" },
+          });
+          numInput.value = rule.value ?? "7";
+          if (!rule.value) this.rules[idx].value = "7";
+          numInput.addEventListener("input", () => {
+            this.rules[idx].value = numInput.value;
+            updatePreview();
+          });
         } else {
           const listId =
-            rule.field === "type" ? "pt-dl-types" : rule.field === "tags" ? "pt-dl-tags" : undefined;
+            rule.field === "type"
+              ? "pt-dl-types"
+              : rule.field === "tags"
+              ? "pt-dl-tags"
+              : rule.field === "project"
+              ? "pt-dl-projects"
+              : undefined;
           const placeholder =
             rule.field === "type"
               ? "e.g. Coding"
               : rule.field === "tags"
-              ? "e.g. Later"
+              ? rule.operator === "contains_any" || rule.operator === "contains_all"
+                ? "e.g. Tools, House"
+                : "e.g. Later"
+              : rule.field === "title"
+              ? "Text to match..."
               : rule.field === "recurrence"
               ? "e.g. week"
               : "Value";
@@ -347,12 +411,27 @@ export class FilterEditorModal extends Modal {
         { val: "", text: "Keep current" },
         { val: "default", text: "Section" },
         { val: "none", text: "None" },
+        { val: "status", text: "Status" },
         { val: "project", text: "Project" },
         { val: "priority", text: "Priority" },
         { val: "dueDate", text: "Due Date" },
         { val: "tag", text: "Tag" },
       ],
       (v) => (this.defaultGroupMode = v as GroupMode | "")
+    );
+
+    addViewSelect(
+      "Swimlanes (Board)",
+      this.defaultSwimlaneMode,
+      [
+        { val: "", text: "Keep current" },
+        { val: "none", text: "None" },
+        { val: "section", text: "Type / Section" },
+        { val: "project", text: "Project" },
+        { val: "priority", text: "Priority" },
+        { val: "tag", text: "Tag" },
+      ],
+      (v) => (this.defaultSwimlaneMode = v as SwimlaneMode | "")
     );
 
     addViewSelect(

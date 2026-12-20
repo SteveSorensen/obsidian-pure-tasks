@@ -8,6 +8,7 @@ import {
   PureTask,
   PureTasksSettings,
   PureTemplate,
+  TaskStatus,
 } from "./types";
 import { computeNextOccurrence } from "./recurrence";
 
@@ -21,6 +22,14 @@ const PROJECT_COLORS = [
 ];
 
 const CHECKBOX_RE = /^(\s*)-\s+\[([ xX])\]\s+(.*)$/;
+
+export function normalizeStatusValue(val: unknown): TaskStatus {
+  const s = String(val ?? "Todo").trim().toLowerCase();
+  if (s === "in progress" || s === "in-progress" || s === "doing") return "In Progress";
+  if (s === "done" || s === "completed") return "Done";
+  if (s === "canceled" || s === "cancelled") return "Canceled";
+  return "Todo";
+}
 
 export function parsePriorityValue(val: unknown): PriorityLevel {
   if (val === null || val === undefined) return 0;
@@ -134,6 +143,7 @@ export function parseChecklistFile(
     const m = line.match(CHECKBOX_RE);
     if (!m) continue;
 
+    const isChecked = m[2].toLowerCase() === "x";
     tasks.push({
       id: `${filePath}::${i}`,
       filePath,
@@ -142,7 +152,8 @@ export function parseChecklistFile(
       projectFolder,
       section: currentSection,
       title: m[3].trim(),
-      completed: m[2].toLowerCase() === "x",
+      status: isChecked ? "Done" : "Todo",
+      completed: isChecked,
       dueDate: null,
       dueTime: null,
       recurrence: null,
@@ -276,7 +287,8 @@ export async function loadVaultData(
       const statusRaw = String(fm.status ?? "Todo").trim().toLowerCase();
       if (statusRaw === "archived") continue;
 
-      const completed = statusRaw === "done" || statusRaw === "completed";
+      const status = normalizeStatusValue(fm.status);
+      const completed = status === "Done" || status === "Canceled";
       const subfolderSection = segments.length > 2 ? segments[1] : "";
       const section = String(fm.section ?? fm.type ?? subfolderSection ?? "").trim();
       if (section && !proj.sections.includes(section)) proj.sections.push(section);
@@ -300,6 +312,7 @@ export async function loadVaultData(
         projectFolder,
         section,
         title,
+        status,
         completed,
         dueDate,
         dueTime,
@@ -329,7 +342,8 @@ export async function loadVaultData(
       const projectName = folderParts.length >= 2 ? `${folderParts[folderParts.length - 2]} Todo` : "Todo";
       const proj = ensureProject(projectName, parentPath, false);
 
-      const completed = statusRaw === "done" || statusRaw === "completed";
+      const status = normalizeStatusValue(fm.status);
+      const completed = status === "Done" || status === "Canceled";
       const section = String(fm.section ?? fm.type ?? fm.task_type ?? "General").trim();
       if (section && !proj.sections.includes(section)) proj.sections.push(section);
 
@@ -344,6 +358,7 @@ export async function loadVaultData(
         projectFolder: parentPath,
         section,
         title: fm.title ? String(fm.title).trim() : file.basename,
+        status,
         completed,
         dueDate: normalizeDateField(fm.due),
         dueTime: fm.due_time ? String(fm.due_time).trim() : null,
@@ -421,6 +436,15 @@ export async function updateTaskDue(app: App, task: PureTask, newDueDate: string
     } else {
       delete fm.due;
     }
+  });
+}
+
+export async function updateTaskStatus(app: App, task: PureTask, status: TaskStatus): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile) || !task.isYamlNote) return;
+
+  await app.fileManager.processFrontMatter(file, (fm) => {
+    fm.status = status;
   });
 }
 
@@ -585,7 +609,7 @@ export async function createTaskNote(
   app: App,
   folderPath: string,
   section: string,
-  task: Pick<PureTask, "title" | "dueDate" | "dueTime" | "recurrence" | "priority"> & { tags?: string[] },
+  task: Pick<PureTask, "title" | "dueDate" | "dueTime" | "recurrence" | "priority"> & { tags?: string[]; status?: TaskStatus },
   bodyNotes: string[] = []
 ): Promise<string> {
   const cleanFolder = folderPath.replace(/\/+$/, "");
@@ -600,7 +624,7 @@ export async function createTaskNote(
     targetPath = `${cleanFolder}/${baseName} ${counter++}.md`;
   }
 
-  const fmLines: string[] = ["---", "status: Todo"];
+  const fmLines: string[] = ["---", `status: ${task.status || "Todo"}`];
   if (section) fmLines.push(`section: ${section}`);
   if (task.dueDate) fmLines.push(`due: ${task.dueDate}`);
   if (task.dueTime) fmLines.push(`due_time: "${task.dueTime}"`);

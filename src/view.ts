@@ -2,6 +2,7 @@ import { ItemView, Menu, Notice, Platform, WorkspaceLeaf, setIcon } from "obsidi
 import type PureTasksPlugin from "./main";
 import {
   ACCENT_PRESETS,
+  BUILTIN_VISIBLE_PROPERTIES,
   DEFAULT_DATE_COLORS,
   DEFAULT_PRIORITY_COLORS,
   DateFilterMode,
@@ -14,8 +15,12 @@ import {
   PureProject,
   PureTask,
   PureTemplate,
+  STATUS_COLORS,
   SavedFilter,
   SortMode,
+  SwimlaneMode,
+  TASK_STATUSES,
+  TaskStatus,
   ViewFilter,
 } from "./types";
 import {
@@ -30,7 +35,9 @@ import {
   toggleTaskComplete,
   updateTaskDue,
   updateTaskPriority,
+  updateTaskStatus,
   updateTaskTags,
+  updateTaskType,
 } from "./parser";
 import { addDays, formatDateISO, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
 import { isAiEnabled } from "./ai";
@@ -70,13 +77,16 @@ export class PureTasksView extends ItemView {
   private filter: ViewFilter = { kind: "smart", smart: "today" };
   private layout: LayoutMode = "list";
   private sortMode: SortMode = "default";
+  private secondarySortMode: SortMode = "default";
   private groupMode: GroupMode = "default";
+  private swimlaneMode: SwimlaneMode = "none";
   private dateFilter: DateFilterMode = "all";
   private priorityFilter: PriorityFilterMode = "all";
   private viewMenuOpen = false;
   private viewMenuTab: "view" | "colors" = "view";
   private searchQuery = "";
   private sidebarOpenMobile = false;
+  private resultCountEl: HTMLElement | null = null;
 
   // Subtask expand/collapse state keyed by task.id
   private expandedSubtasks = new Set<string>();
@@ -142,11 +152,29 @@ export class PureTasksView extends ItemView {
     return this.tasks.filter((t) => !t.completed && t.projectName.toLowerCase() === "inbox").length;
   }
 
+  private compareTasksBySort(a: PureTask, b: PureTask, mode: SortMode): number {
+    if (mode === "priority") return b.priority - a.priority;
+    if (mode === "dueDate") return (a.dueDate || "9999-99-99").localeCompare(b.dueDate || "9999-99-99");
+    if (mode === "title") return a.title.localeCompare(b.title);
+    if (a.priority !== b.priority) return b.priority - a.priority;
+    if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+    if (a.dueDate && !b.dueDate) return -1;
+    if (!a.dueDate && b.dueDate) return 1;
+    return a.title.localeCompare(b.title);
+  }
+
   private getFilteredTasks(): PureTask[] {
     const today = todayISO();
     const weekEnd = formatDateISO(addDays(parseDateISO(today), 7));
     const q = this.searchQuery.trim().toLowerCase();
-    const showComp = this.plugin.settings.showCompleted;
+    const activeSavedFilter =
+      this.filter.kind === "savedFilter"
+        ? (this.plugin.settings.savedFilters || []).find(
+            (f) => f.id === (this.filter as { filterId: string }).filterId
+          ) ?? null
+        : null;
+    const filterHasStatusRule = Boolean(activeSavedFilter?.rules.some((r) => r.field === "status"));
+    const showComp = this.plugin.settings.showCompleted || this.groupMode === "status" || filterHasStatusRule;
 
     const list = this.tasks.filter((t) => {
       if (!showComp && t.completed && this.filter.kind !== "active") return false;
@@ -155,6 +183,8 @@ export class PureTasksView extends ItemView {
         !t.title.toLowerCase().includes(q) &&
         !t.section.toLowerCase().includes(q) &&
         !t.projectName.toLowerCase().includes(q) &&
+        !t.status.toLowerCase().includes(q) &&
+        !t.tags.some((tg) => tg.toLowerCase().includes(q)) &&
         !t.subtasks.some((s) => s.title.toLowerCase().includes(q))
       ) {
         return false;
@@ -169,10 +199,7 @@ export class PureTasksView extends ItemView {
       } else if (this.filter.kind === "project") {
         if (t.projectFolder !== this.filter.folderPath) return false;
       } else if (this.filter.kind === "savedFilter") {
-        const sf = (this.plugin.settings.savedFilters || []).find(
-          (f) => f.id === (this.filter as { filterId: string }).filterId
-        );
-        if (!sf || !evaluateFilter(t, sf)) return false;
+        if (!activeSavedFilter || !evaluateFilter(t, activeSavedFilter)) return false;
       } else if (this.filter.kind === "tag") {
         if (t.isActiveChecklist) return false;
         const targetTag = this.filter.tag.toLowerCase();
@@ -200,29 +227,16 @@ export class PureTasksView extends ItemView {
     });
 
     list.sort((a, b) => {
-      if (a.completed !== b.completed) return a.completed ? 1 : -1;
+      if (this.groupMode !== "status" && a.completed !== b.completed) return a.completed ? 1 : -1;
       if (this.filter.kind === "active") return a.lineNumber - b.lineNumber;
 
-      if (this.sortMode === "priority") {
-        if (a.priority !== b.priority) return b.priority - a.priority;
-        return (a.dueDate || "9999-99-99").localeCompare(b.dueDate || "9999-99-99") || a.title.localeCompare(b.title);
+      const primary = this.compareTasksBySort(a, b, this.sortMode);
+      if (primary !== 0) return primary;
+      if (this.secondarySortMode !== "default") {
+        const sec = this.compareTasksBySort(a, b, this.secondarySortMode);
+        if (sec !== 0) return sec;
       }
-      if (this.sortMode === "dueDate") {
-        const cmp = (a.dueDate || "9999-99-99").localeCompare(b.dueDate || "9999-99-99");
-        if (cmp !== 0) return cmp;
-        if (a.priority !== b.priority) return b.priority - a.priority;
-        return a.title.localeCompare(b.title);
-      }
-      if (this.sortMode === "title") {
-        return a.title.localeCompare(b.title);
-      }
-
-      // Default: priority (4 -> 0) then dueDate then title
-      if (a.priority !== b.priority) return b.priority - a.priority;
-      if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
-      if (a.dueDate && !b.dueDate) return -1;
-      if (!a.dueDate && b.dueDate) return 1;
-      return a.title.localeCompare(b.title);
+      return this.compareTasksBySort(a, b, "default");
     });
 
     return list;
@@ -534,9 +548,10 @@ export class PureTasksView extends ItemView {
         : this.filter.name;
 
     left.createEl("h1", { cls: "pt-title", text: titleText });
+    const isTaskView = this.filter.kind !== "templates" && this.filter.kind !== "filtersHome";
+    this.resultCountEl = isTaskView ? left.createSpan({ cls: "pt-result-count" }) : null;
 
     const actions = header.createDiv({ cls: "pt-header-actions" });
-    const isTaskView = this.filter.kind !== "templates" && this.filter.kind !== "filtersHome";
 
     if (activeSavedFilter) {
       const editFltBtn = actions.createEl("button", {
@@ -559,13 +574,16 @@ export class PureTasksView extends ItemView {
         this.renderTaskArea(bodyEl);
       });
 
-      // Todoist-style "View" button with Layout / Sort / Filter popover
+      // Todoist-style "View" button with Layout / Sort / Filter / Properties popover
       const viewWrap = actions.createDiv({ cls: "pt-view-wrap" });
       const hasActiveFilters =
         this.sortMode !== "default" ||
+        this.secondarySortMode !== "default" ||
         this.groupMode !== "default" ||
+        this.swimlaneMode !== "none" ||
         this.dateFilter !== "all" ||
-        this.priorityFilter !== "all";
+        this.priorityFilter !== "all" ||
+        (this.plugin.settings.visibleProperties?.length ?? 0) > 0;
       const viewBtn = viewWrap.createEl("button", {
         cls: `pt-icon-btn pt-header-icon-btn pt-view-btn ${this.viewMenuOpen ? "is-open" : ""} ${hasActiveFilters ? "has-active" : ""}`,
         attr: { title: "View & Layout", "aria-label": "View and layout options" },
@@ -864,6 +882,7 @@ export class PureTasksView extends ItemView {
       [
         { val: "default", text: "Section" },
         { val: "none", text: "None" },
+        { val: "status", text: "Status" },
         { val: "project", text: "Project" },
         { val: "priority", text: "Priority" },
         { val: "dueDate", text: "Due Date" },
@@ -871,6 +890,21 @@ export class PureTasksView extends ItemView {
       ],
       (v) => (this.groupMode = v as GroupMode)
     );
+
+    if (this.layout === "board") {
+      addSelectRow(
+        "Swimlanes",
+        this.swimlaneMode,
+        [
+          { val: "none", text: "None" },
+          { val: "section", text: "Type / Section" },
+          { val: "project", text: "Project" },
+          { val: "priority", text: "Priority" },
+          { val: "tag", text: "Tag" },
+        ],
+        (v) => (this.swimlaneMode = v as SwimlaneMode)
+      );
+    }
 
     addSelectRow(
       "Sorting",
@@ -883,6 +917,37 @@ export class PureTasksView extends ItemView {
       ],
       (v) => (this.sortMode = v as SortMode)
     );
+
+    addSelectRow(
+      "Then by",
+      this.secondarySortMode,
+      [
+        { val: "default", text: "None" },
+        { val: "priority", text: "Priority" },
+        { val: "dueDate", text: "Due Date" },
+        { val: "title", text: "Name (A–Z)" },
+      ],
+      (v) => (this.secondarySortMode = v as SortMode)
+    );
+
+    // Visible Properties section (Bases-style card/row properties)
+    pop.createDiv({ cls: "pt-pop-heading pt-pop-divider", text: "Properties" });
+    const propsWrap = pop.createDiv({ cls: "pt-pop-props" });
+    const activeProps = new Set(this.plugin.settings.visibleProperties || []);
+    for (const prop of BUILTIN_VISIBLE_PROPERTIES) {
+      const isOn = activeProps.has(prop.key);
+      const chip = propsWrap.createEl("button", {
+        cls: `pt-prop-chip ${isOn ? "is-active" : ""}`,
+        text: prop.label,
+      });
+      chip.addEventListener("click", async () => {
+        const next = new Set(this.plugin.settings.visibleProperties || []);
+        if (next.has(prop.key)) next.delete(prop.key);
+        else next.add(prop.key);
+        this.plugin.settings.visibleProperties = Array.from(next);
+        await this.plugin.saveSettings();
+      });
+    }
 
     // Filter section
     pop.createDiv({ cls: "pt-pop-heading pt-pop-divider", text: "Filter" });
@@ -916,7 +981,9 @@ export class PureTasksView extends ItemView {
 
     if (
       this.sortMode !== "default" ||
+      this.secondarySortMode !== "default" ||
       this.groupMode !== "default" ||
+      this.swimlaneMode !== "none" ||
       this.dateFilter !== "all" ||
       this.priorityFilter !== "all"
     ) {
@@ -924,7 +991,9 @@ export class PureTasksView extends ItemView {
       const resetBtn = resetWrap.createEl("button", { cls: "pt-btn pt-pop-reset", text: "Reset all" });
       resetBtn.addEventListener("click", () => {
         this.sortMode = "default";
+        this.secondarySortMode = "default";
         this.groupMode = "default";
+        this.swimlaneMode = "none";
         this.dateFilter = "all";
         this.priorityFilter = "all";
         this.render();
@@ -1078,7 +1147,9 @@ export class PureTasksView extends ItemView {
     this.filter = { kind: "savedFilter", filterId: sf.id };
     if (sf.defaultLayout) this.layout = sf.defaultLayout;
     if (sf.defaultGroupMode) this.groupMode = sf.defaultGroupMode;
+    if (sf.defaultSwimlaneMode) this.swimlaneMode = sf.defaultSwimlaneMode;
     if (sf.defaultSortMode) this.sortMode = sf.defaultSortMode;
+    if (sf.defaultSecondarySortMode) this.secondarySortMode = sf.defaultSecondarySortMode;
     this.sidebarOpenMobile = false;
     this.render();
   }
@@ -1281,6 +1352,10 @@ export class PureTasksView extends ItemView {
     bodyEl.empty();
     const list = this.getFilteredTasks();
 
+    if (this.resultCountEl) {
+      this.resultCountEl.setText(`${list.length} ${list.length === 1 ? "result" : "results"}`);
+    }
+
     if (this.layout === "calendar") {
       this.renderCalendarView(bodyEl, list);
       return;
@@ -1291,7 +1366,7 @@ export class PureTasksView extends ItemView {
       return;
     }
 
-    if (list.length === 0) {
+    if (list.length === 0 && !(this.layout === "board" && this.groupMode === "status")) {
       bodyEl.createDiv({ cls: "pt-empty", text: "All clear here." });
       this.renderInlineAddTask(bodyEl, this.getDefaultAddContext());
       return;
@@ -1304,11 +1379,31 @@ export class PureTasksView extends ItemView {
       targetDueDate?: string | null;
       targetPriority?: PriorityLevel;
       targetTag?: string | null;
+      targetStatus?: TaskStatus;
       items: PureTask[];
     }
     const groups = new Map<string, GroupBucket>();
 
+    if (this.groupMode === "status") {
+      const defCtx = this.getDefaultAddContext();
+      for (const st of TASK_STATUSES) {
+        groups.set(st, {
+          label: st,
+          targetProjectFolder: defCtx.projectFolder,
+          targetSection: "",
+          targetStatus: st,
+          items: [],
+        });
+      }
+    }
+
     for (const t of list) {
+      if (this.groupMode === "status") {
+        const stKey = groups.has(t.status) ? t.status : "Todo";
+        groups.get(stKey)!.items.push(t);
+        continue;
+      }
+
       if (this.groupMode === "tag") {
         if (t.tags.length === 0) {
           const key = "__untagged__";
@@ -1402,6 +1497,15 @@ export class PureTasksView extends ItemView {
         const dragged = this.tasks.find((x) => x.id === taskId);
         if (!dragged || !dragged.isYamlNote) return;
 
+        if (this.groupMode === "status") {
+          if (bucket.targetStatus && dragged.status !== bucket.targetStatus) {
+            await updateTaskStatus(this.app, dragged, bucket.targetStatus);
+            new Notice(`Set "${dragged.title}" to ${bucket.targetStatus}`);
+            await this.refresh();
+          }
+          return;
+        }
+
         if (this.groupMode === "tag") {
           if (bucket.targetTag === null) {
             if (dragged.tags.length > 0) {
@@ -1464,11 +1568,20 @@ export class PureTasksView extends ItemView {
     };
 
     if (this.layout === "board") {
+      if (this.swimlaneMode !== "none") {
+        this.renderSwimlaneBoard(bodyEl, orderedBuckets);
+        return;
+      }
       const board = bodyEl.createDiv({ cls: "pt-board" });
       for (const bucket of orderedBuckets) {
         const col = board.createDiv({ cls: "pt-board-col" });
         const colHead = col.createDiv({ cls: "pt-board-head" });
-        colHead.createSpan({ text: bucket.label });
+        const headLeft = colHead.createSpan({ cls: "pt-board-head-left" });
+        if (bucket.targetStatus) {
+          const dot = headLeft.createSpan({ cls: "pt-status-dot" });
+          dot.style.backgroundColor = STATUS_COLORS[bucket.targetStatus];
+        }
+        headLeft.createSpan({ text: bucket.label });
         colHead.createSpan({ cls: "pt-badge", text: String(bucket.items.length) });
 
         attachDropTarget(col, bucket);
@@ -1486,8 +1599,18 @@ export class PureTasksView extends ItemView {
     for (const bucket of orderedBuckets) {
       const sec = bodyEl.createDiv({ cls: "pt-section" });
       attachDropTarget(sec, bucket);
-      if (this.groupMode !== "none" && (orderedBuckets.length > 1 || this.filter.kind === "project" || this.groupMode === "tag")) {
+      if (
+        this.groupMode !== "none" &&
+        (orderedBuckets.length > 1 ||
+          this.filter.kind === "project" ||
+          this.groupMode === "tag" ||
+          this.groupMode === "status")
+      ) {
         const secHead = sec.createDiv({ cls: "pt-section-head" });
+        if (bucket.targetStatus) {
+          const dot = secHead.createSpan({ cls: "pt-status-dot" });
+          dot.style.backgroundColor = STATUS_COLORS[bucket.targetStatus];
+        }
         secHead.createSpan({ text: bucket.label });
         secHead.createSpan({ cls: "pt-section-count", text: String(bucket.items.length) });
       }
@@ -1499,12 +1622,223 @@ export class PureTasksView extends ItemView {
     }
   }
 
+  private renderSwimlaneBoard(
+    bodyEl: HTMLElement,
+    orderedBuckets: Array<{
+      label: string;
+      targetProjectFolder: string;
+      targetSection: string;
+      targetDueDate?: string | null;
+      targetPriority?: PriorityLevel;
+      targetTag?: string | null;
+      targetStatus?: TaskStatus;
+      items: PureTask[];
+    }>
+  ): void {
+    const board = bodyEl.createDiv({ cls: "pt-swim-board" });
+    const colTemplate = `repeat(${orderedBuckets.length}, minmax(240px, 1fr))`;
+
+    // Sticky column header pills
+    const headerRow = board.createDiv({ cls: "pt-swim-col-headers" });
+    headerRow.style.gridTemplateColumns = colTemplate;
+    for (const bucket of orderedBuckets) {
+      const pill = headerRow.createDiv({ cls: "pt-swim-col-pill" });
+      if (bucket.targetStatus) {
+        const dot = pill.createSpan({ cls: "pt-status-dot" });
+        dot.style.backgroundColor = STATUS_COLORS[bucket.targetStatus];
+      }
+      pill.createSpan({ text: bucket.label });
+      pill.createSpan({ cls: "pt-swim-col-count", text: String(bucket.items.length) });
+    }
+
+    // Collect horizontal swimlanes across all buckets
+    interface SwimlaneDef {
+      key: string;
+      label: string;
+      targetSection?: string;
+      targetProjectFolder?: string;
+      targetPriority?: PriorityLevel;
+      targetTag?: string | null;
+    }
+    const laneMap = new Map<string, SwimlaneDef>();
+    const allTasks = orderedBuckets.flatMap((b) => b.items);
+
+    for (const t of allTasks) {
+      if (this.swimlaneMode === "section") {
+        const secName = t.section || "General";
+        const k = secName.toLowerCase();
+        if (!laneMap.has(k)) {
+          laneMap.set(k, { key: k, label: secName, targetSection: t.section || "" });
+        }
+      } else if (this.swimlaneMode === "project") {
+        const k = t.projectFolder;
+        if (!laneMap.has(k)) {
+          laneMap.set(k, { key: k, label: t.projectName, targetProjectFolder: t.projectFolder });
+        }
+      } else if (this.swimlaneMode === "priority") {
+        const k = String(t.priority);
+        if (!laneMap.has(k)) {
+          laneMap.set(k, { key: k, label: PRIORITY_LABELS[t.priority], targetPriority: t.priority });
+        }
+      } else if (this.swimlaneMode === "tag") {
+        if (t.tags.length === 0) {
+          if (!laneMap.has("__untagged__")) {
+            laneMap.set("__untagged__", { key: "__untagged__", label: "Untagged", targetTag: null });
+          }
+        } else {
+          for (const tag of t.tags) {
+            const k = tag.toLowerCase();
+            if (!laneMap.has(k)) {
+              laneMap.set(k, { key: k, label: `#${tag}`, targetTag: tag });
+            }
+          }
+        }
+      }
+    }
+
+    const lanes = Array.from(laneMap.values()).sort((a, b) => {
+      if (this.swimlaneMode === "priority") {
+        return (b.targetPriority ?? 0) - (a.targetPriority ?? 0);
+      }
+      if (this.swimlaneMode === "tag") {
+        if (a.targetTag === null) return 1;
+        if (b.targetTag === null) return -1;
+      }
+      if (this.swimlaneMode === "section") {
+        if (a.label === "General") return 1;
+        if (b.label === "General") return -1;
+      }
+      return a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
+    });
+
+    const matchesLane = (t: PureTask, lane: SwimlaneDef): boolean => {
+      if (this.swimlaneMode === "section") return (t.section || "General").toLowerCase() === lane.key;
+      if (this.swimlaneMode === "project") return t.projectFolder === lane.key;
+      if (this.swimlaneMode === "priority") return t.priority === lane.targetPriority;
+      if (this.swimlaneMode === "tag") {
+        if (lane.targetTag === null) return t.tags.length === 0;
+        return t.tags.some((x) => x.toLowerCase() === lane.key);
+      }
+      return true;
+    };
+
+    for (const lane of lanes) {
+      const laneWrap = board.createDiv({ cls: "pt-swim-lane" });
+      const laneTotal = orderedBuckets.reduce(
+        (acc, b) => acc + b.items.filter((t) => matchesLane(t, lane)).length,
+        0
+      );
+      const laneHead = laneWrap.createDiv({ cls: "pt-swim-lane-head" });
+      laneHead.createSpan({ text: lane.label });
+      laneHead.createSpan({ cls: "pt-section-count", text: String(laneTotal) });
+
+      const grid = laneWrap.createDiv({ cls: "pt-swim-lane-grid" });
+      grid.style.gridTemplateColumns = colTemplate;
+
+      for (const bucket of orderedBuckets) {
+        const cell = grid.createDiv({ cls: "pt-swim-cell" });
+        const cellTasks = bucket.items.filter((t) => matchesLane(t, lane));
+
+        cell.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+          cell.addClass("is-drag-over");
+        });
+        cell.addEventListener("dragleave", (e) => {
+          if (!cell.contains(e.relatedTarget as Node | null)) {
+            cell.removeClass("is-drag-over");
+          }
+        });
+        cell.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          cell.removeClass("is-drag-over");
+          const taskId = e.dataTransfer?.getData("text/plain");
+          if (!taskId) return;
+          const dragged = this.tasks.find((x) => x.id === taskId);
+          if (!dragged || !dragged.isYamlNote) return;
+
+          let changed = false;
+          if (this.groupMode === "status" && bucket.targetStatus && dragged.status !== bucket.targetStatus) {
+            await updateTaskStatus(this.app, dragged, bucket.targetStatus);
+            changed = true;
+          } else if (this.groupMode === "priority" && bucket.targetPriority !== undefined && dragged.priority !== bucket.targetPriority) {
+            await updateTaskPriority(this.app, dragged, bucket.targetPriority);
+            changed = true;
+          } else if (this.groupMode === "dueDate" && dragged.dueDate !== (bucket.targetDueDate ?? null)) {
+            await updateTaskDue(this.app, dragged, bucket.targetDueDate ?? null);
+            changed = true;
+          } else if (this.groupMode === "tag") {
+            if (bucket.targetTag === null && dragged.tags.length > 0) {
+              await updateTaskTags(this.app, dragged, []);
+              changed = true;
+            } else if (bucket.targetTag && !dragged.tags.some((x) => x.toLowerCase() === bucket.targetTag!.toLowerCase())) {
+              const nextTags = dragged.tags.length <= 1 ? [bucket.targetTag] : [...dragged.tags, bucket.targetTag];
+              await updateTaskTags(this.app, dragged, nextTags);
+              changed = true;
+            }
+          } else if (this.groupMode === "project" && dragged.projectFolder !== bucket.targetProjectFolder) {
+            await moveTask(this.app, dragged, bucket.targetProjectFolder, dragged.section);
+            changed = true;
+          } else if (this.groupMode === "default" && (dragged.projectFolder !== bucket.targetProjectFolder || dragged.section !== bucket.targetSection)) {
+            await moveTask(this.app, dragged, bucket.targetProjectFolder, bucket.targetSection);
+            changed = true;
+          }
+
+          if (this.swimlaneMode === "section" && lane.targetSection !== undefined && dragged.section !== lane.targetSection) {
+            await updateTaskType(this.app, dragged, lane.targetSection);
+            changed = true;
+          } else if (this.swimlaneMode === "project" && lane.targetProjectFolder && dragged.projectFolder !== lane.targetProjectFolder) {
+            await moveTask(this.app, dragged, lane.targetProjectFolder, dragged.section);
+            changed = true;
+          } else if (this.swimlaneMode === "priority" && lane.targetPriority !== undefined && dragged.priority !== lane.targetPriority) {
+            await updateTaskPriority(this.app, dragged, lane.targetPriority);
+            changed = true;
+          } else if (this.swimlaneMode === "tag") {
+            if (lane.targetTag === null && dragged.tags.length > 0) {
+              await updateTaskTags(this.app, dragged, []);
+              changed = true;
+            } else if (lane.targetTag && !dragged.tags.some((x) => x.toLowerCase() === lane.targetTag!.toLowerCase())) {
+              const nextTags = dragged.tags.length <= 1 ? [lane.targetTag] : [...dragged.tags, lane.targetTag];
+              await updateTaskTags(this.app, dragged, nextTags);
+              changed = true;
+            }
+          }
+
+          if (changed) {
+            await this.refresh();
+          }
+        });
+
+        for (const t of cellTasks) {
+          this.renderTaskRow(cell, t, true, bodyEl);
+        }
+
+        const colCtx = this.getBucketAddContext(bucket);
+        const mergedCtx = {
+          projectFolder: lane.targetProjectFolder || colCtx.projectFolder,
+          section: lane.targetSection !== undefined ? lane.targetSection : colCtx.section,
+          dueDate: colCtx.dueDate,
+          priority: lane.targetPriority !== undefined ? lane.targetPriority : colCtx.priority,
+          tags:
+            lane.targetTag !== undefined
+              ? lane.targetTag
+                ? Array.from(new Set([...(colCtx.tags || []), lane.targetTag]))
+                : colCtx.tags
+              : colCtx.tags,
+          status: colCtx.status,
+        };
+        this.renderInlineAddTask(cell, mergedCtx, true);
+      }
+    }
+  }
+
   private getDefaultAddContext(): {
     projectFolder: string;
     section: string;
     dueDate: string | null;
     priority: PriorityLevel;
     tags: string[];
+    status?: TaskStatus;
   } {
     let projectFolder = `${this.plugin.settings.tasksFolder}/Inbox`;
     let dueDate: string | null = null;
@@ -1525,19 +1859,22 @@ export class PureTasksView extends ItemView {
     targetDueDate?: string | null;
     targetPriority?: PriorityLevel;
     targetTag?: string | null;
+    targetStatus?: TaskStatus;
   }): {
     projectFolder: string;
     section: string;
     dueDate: string | null;
     priority: PriorityLevel;
     tags: string[];
+    status?: TaskStatus;
   } {
     const base = this.getDefaultAddContext();
     const projectFolder =
       this.groupMode === "none" ||
       this.groupMode === "priority" ||
       this.groupMode === "dueDate" ||
-      this.groupMode === "tag"
+      this.groupMode === "tag" ||
+      this.groupMode === "status"
         ? base.projectFolder
         : bucket.targetProjectFolder || base.projectFolder;
     const section =
@@ -1552,7 +1889,7 @@ export class PureTasksView extends ItemView {
           ? [bucket.targetTag]
           : []
         : base.tags;
-    return { projectFolder, section, dueDate, priority, tags };
+    return { projectFolder, section, dueDate, priority, tags, status: bucket.targetStatus };
   }
 
   private renderInlineAddTask(
@@ -1563,6 +1900,7 @@ export class PureTasksView extends ItemView {
       dueDate: string | null;
       priority: PriorityLevel;
       tags?: string[];
+      status?: TaskStatus;
     },
     compact = false
   ): void {
@@ -1669,6 +2007,7 @@ export class PureTasksView extends ItemView {
           recurrence: parsed.recurrence,
           priority: parsed.priority > 0 ? parsed.priority : ctx.priority,
           tags: ctx.tags,
+          status: ctx.status,
         });
         await this.refresh();
       };
@@ -2131,6 +2470,38 @@ export class PureTasksView extends ItemView {
         const recIco = recSpan.createSpan({ cls: "pt-pill-ico" });
         setIcon(recIco, "repeat-2");
         recSpan.createSpan({ text: task.recurrence });
+      }
+    }
+
+    // Bases-style visible properties (configurable in View -> Properties)
+    const visibleProps = this.plugin.settings.visibleProperties || [];
+    if (visibleProps.length > 0) {
+      const propRows: Array<{ key: string; val: string; dotColor?: string }> = [];
+      for (const propKey of visibleProps) {
+        if (propKey === "priority") {
+          propRows.push({ key: "priority", val: PRIORITY_LABELS[task.priority] });
+        } else if (propKey === "status") {
+          propRows.push({ key: "status", val: task.status, dotColor: STATUS_COLORS[task.status] });
+        } else if (propKey === "section" && task.section) {
+          propRows.push({ key: "type", val: task.section });
+        } else if (propKey === "project") {
+          propRows.push({ key: "project", val: task.projectName });
+        } else if (propKey === "tags" && task.tags.length > 0) {
+          propRows.push({ key: "tags", val: task.tags.map((tg) => `#${tg}`).join(" ") });
+        }
+      }
+      if (propRows.length > 0) {
+        const propsEl = content.createDiv({ cls: "pt-row-props" });
+        for (const pr of propRows) {
+          const pLine = propsEl.createDiv({ cls: "pt-card-prop" });
+          pLine.createSpan({ cls: "pt-card-prop-key", text: pr.key });
+          const valWrap = pLine.createSpan({ cls: "pt-card-prop-val" });
+          if (pr.dotColor) {
+            const dot = valWrap.createSpan({ cls: "pt-status-dot" });
+            dot.style.backgroundColor = pr.dotColor;
+          }
+          valWrap.createSpan({ text: pr.val });
+        }
       }
     }
 

@@ -7,6 +7,8 @@ import {
   PriorityLevel,
   PureProject,
   PureTask,
+  STATUS_COLORS,
+  TASK_STATUSES,
 } from "./types";
 import {
   addSubtask,
@@ -19,6 +21,7 @@ import {
   toggleTaskComplete,
   updateTaskPriority,
   updateTaskSchedule,
+  updateTaskStatus,
   updateTaskTags,
   updateTaskType,
   writeTaskNoteBody,
@@ -751,6 +754,30 @@ export class TaskDetailModal extends Modal {
     if (this.datePickerOpen) {
       this.renderDatePicker(dateField);
     }
+
+    // 3b. Status (Todo / In Progress / Done / Canceled)
+    const statusField = rightPane.createDiv({ cls: "pt-detail-field" });
+    statusField.createDiv({ cls: "pt-detail-label", text: "Status" });
+    const statusBtn = statusField.createEl("button", { cls: "pt-detail-row-btn" });
+    const statusDot = statusBtn.createSpan({ cls: "pt-status-dot" });
+    statusDot.style.backgroundColor = STATUS_COLORS[task.status] || STATUS_COLORS.Todo;
+    statusBtn.createSpan({ text: task.status || "Todo" });
+    statusBtn.addEventListener("click", (e) => {
+      const menu = new Menu();
+      for (const st of TASK_STATUSES) {
+        menu.addItem((item) =>
+          item
+            .setTitle(st)
+            .setIcon("circle")
+            .setChecked(task.status === st)
+            .onClick(async () => {
+              await updateTaskStatus(this.app, task, st);
+              await this.reloadTask();
+            })
+        );
+      }
+      menu.showAtMouseEvent(e);
+    });
 
     // 4. Priority (0 - 4 with colored circle)
     const prioField = rightPane.createDiv({ cls: "pt-detail-field" });

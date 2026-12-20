@@ -16,6 +16,17 @@ export const DEFAULT_PRIORITY_COLORS: Record<PriorityLevel, string> = {
   0: "#b5b5b5",
 };
 
+export type TaskStatus = "Todo" | "In Progress" | "Done" | "Canceled";
+
+export const TASK_STATUSES: TaskStatus[] = ["Todo", "In Progress", "Done", "Canceled"];
+
+export const STATUS_COLORS: Record<TaskStatus, string> = {
+  "Todo": "#eb8909",
+  "In Progress": "#299438",
+  "Done": "#808080",
+  "Canceled": "#7b8494",
+};
+
 export interface DateColors {
   overdue: string;
   today: string;
@@ -42,6 +53,7 @@ export interface PureTask {
   projectFolder: string;
   section: string;
   title: string;
+  status: TaskStatus;
   completed: boolean;
   dueDate: string | null; // YYYY-MM-DD
   dueTime: string | null; // HH:MM
@@ -107,11 +119,22 @@ export const ACCENT_PRESETS: Array<{ name: string; hex: string }> = [
 export type SmartViewType = "today" | "scheduled" | "all" | "inbox";
 export type LayoutMode = "list" | "board" | "calendar" | "table";
 export type SortMode = "default" | "priority" | "dueDate" | "title";
-export type GroupMode = "default" | "none" | "project" | "priority" | "dueDate" | "tag";
+export type GroupMode = "default" | "none" | "project" | "priority" | "dueDate" | "tag" | "status";
+export type SwimlaneMode = "none" | "section" | "project" | "priority" | "tag";
 export type DateFilterMode = "all" | "overdue" | "today" | "week" | "nodate";
 export type PriorityFilterMode = "all" | "4" | "3" | "2" | "1" | "0";
 
+export const BUILTIN_VISIBLE_PROPERTIES: Array<{ key: string; label: string }> = [
+  { key: "priority", label: "Priority" },
+  { key: "status", label: "Status" },
+  { key: "section", label: "Type" },
+  { key: "project", label: "Project" },
+  { key: "tags", label: "Tags" },
+];
+
 export type FilterField =
+  | "title"
+  | "status"
   | "project"
   | "type"
   | "priority"
@@ -125,8 +148,13 @@ export type FilterOperator =
   | "is"
   | "is_not"
   | "contains"
+  | "not_contains"
+  | "starts_with"
+  | "ends_with"
   | "gte"
   | "lte"
+  | "gt"
+  | "lt"
   | "has_priority"
   | "no_priority"
   | "overdue"
@@ -134,10 +162,17 @@ export type FilterOperator =
   | "next_7_days"
   | "has_date"
   | "no_date"
+  | "before"
+  | "after"
+  | "on_or_before"
+  | "on_or_after"
+  | "within_days"
   | "is_recurring"
   | "not_recurring"
   | "includes"
   | "excludes"
+  | "contains_any"
+  | "contains_all"
   | "has_any"
   | "has_none"
   | "has_open"
@@ -159,7 +194,9 @@ export interface SavedFilter {
   favorite?: boolean;
   defaultLayout?: LayoutMode;
   defaultGroupMode?: GroupMode;
+  defaultSwimlaneMode?: SwimlaneMode;
   defaultSortMode?: SortMode;
+  defaultSecondarySortMode?: SortMode;
 }
 
 export const DEFAULT_SAVED_FILTERS: SavedFilter[] = [
@@ -253,6 +290,7 @@ export interface PureTasksSettings {
   projectStyles: Record<string, ProjectStyle>;
   priorityColors: Record<PriorityLevel, string>;
   dateColors: DateColors;
+  visibleProperties: string[];
   savedFilters: SavedFilter[];
   favoriteTags: string[];
   favoriteProjects: string[];
@@ -276,6 +314,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   projectStyles: {},
   priorityColors: { ...DEFAULT_PRIORITY_COLORS },
   dateColors: { ...DEFAULT_DATE_COLORS },
+  visibleProperties: [],
   savedFilters: DEFAULT_SAVED_FILTERS.map((f) => ({ ...f, rules: f.rules.map((r) => ({ ...r })) })),
   favoriteTags: [],
   favoriteProjects: [],
