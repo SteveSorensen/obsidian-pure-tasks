@@ -267,7 +267,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   activeFolder: "Pure Tasks/Active",
   includeProjectTodoFolders: true,
   remindersSyncScript: "/Users/Steve/GitHub/PureTasks/sync/sync_today_to_reminders.py",
-  remindersListName: "Today",
+  remindersListName: "Pure Tasks",
   showCompleted: false,
   theme: "moonstone",
   accentColor: "#3f4a5a",

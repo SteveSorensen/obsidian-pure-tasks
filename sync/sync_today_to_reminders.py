@@ -1,28 +1,27 @@
 #!/usr/bin/env python3
 """
-Pure Tasks <-> Apple Reminders (Today) Sync for macOS & Apple Watch.
+Pure Tasks <-> Apple Reminders (Today) Two-Way Sync for macOS & Apple Watch.
 
 1. Pulls completed items from the dedicated Apple Reminders list ("Pure Tasks")
-   back into Obsidian Pure Tasks Markdown files (advancing recurring dates in place).
-2. Pushes all tasks due Today or Overdue from Obsidian -> Apple Reminders ("Pure Tasks"),
-   so your Apple Watch and iPhone Lock Screen always show what's on tap today.
-3. Leaves your Apple Reminders "Shopping" list completely untouched.
+   back into Obsidian Pure Tasks Markdown files (marking Done or advancing recurring dates).
+2. Imports new open reminders added to the "Pure Tasks" list in Apple Reminders
+   into Obsidian's Pure Tasks/Inbox/ folder (keeping Today/Overdue items in Reminders
+   for Apple Watch Today view, and clearing undated/future items once captured in Obsidian).
+3. Pushes all open Obsidian tasks due Today or Overdue -> Apple Reminders ("Pure Tasks"),
+   and cleans up stale synced reminders that were completed or rescheduled in Obsidian.
+4. Leaves your Apple Reminders "Shopping" list and all other lists completely untouched.
 """
 
 import argparse
 import calendar
 import datetime as dt
 import json
-import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-TASK_RE = re.compile(r"^(\s*)-\s+\[([ xX])\]\s+(.*)$")
-DUE_RE = re.compile(r"📅\s*(\d{4}-\d{2}-\d{2})")
-TIME_RE = re.compile(r"⏰\s*(\d{2}:\d{2})")
-REC_RE = re.compile(r"🔁\s*([^📅⏰⏫🔼🔽]+?)(?=\s*(?:📅|⏰|⏫|🔼|🔽|$))")
+SYNC_MARKER = "Pure Tasks ·"
 
 DAY_MAP = {
     "mon": 0, "monday": 0, "tue": 1, "tues": 1, "tuesday": 1,
@@ -125,7 +124,6 @@ def compute_next_date(due_iso: str, rule_raw: str) -> str:
 
     if rule.startswith("every "):
         parts = re.split(r",\s*|\s+and\s+", rule[6:].strip())
-        # Month/day pairs
         pairs = []
         for p in parts:
             pm = re.match(r"^([a-z]+)\s+(\d{1,2})$", p.strip())
@@ -140,7 +138,6 @@ def compute_next_date(due_iso: str, rule_raw: str) -> str:
                         cands.append(c)
             if cands:
                 return min(cands).isoformat()
-        # Weekdays
         wds = [DAY_MAP[p.strip()] for p in parts if p.strip() in DAY_MAP]
         if wds and len(wds) == len(parts):
             for offset in range(1, 8):
@@ -151,12 +148,48 @@ def compute_next_date(due_iso: str, rule_raw: str) -> str:
     return (base + dt.timedelta(days=1)).isoformat()
 
 
-def run_jxa(script: str, arg_json: str = "") -> dict:
+def sanitize_filename(name: str) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|]', " ", name)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()[:120]
+    return cleaned or "Untitled Task"
+
+
+def is_synced_reminder(body: str) -> bool:
+    return (body or "").lstrip().startswith(SYNC_MARKER)
+
+
+def map_apple_priority(prio: int):
+    if not prio or prio <= 0:
+        return None
+    if prio <= 4:
+        return "3 - High"
+    if prio == 5:
+        return "2 - Medium"
+    return "1 - Low"
+
+
+BRIDGE_BIN = Path(__file__).resolve().parent / "reminders_bridge"
+
+
+def run_bridge(mode: str, payload: dict) -> dict:
+    arg_json = json.dumps(payload)
+    if BRIDGE_BIN.exists():
+        proc = subprocess.run(
+            [str(BRIDGE_BIN), mode, arg_json],
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or f"reminders_bridge {mode} failed ({proc.returncode})")
+        out = proc.stdout.strip()
+        return json.loads(out) if out else {}
+    script = JXA_READ if mode == "read" else JXA_APPLY
     proc = subprocess.run(
         ["/usr/bin/osascript", "-l", "JavaScript", "-e", script, arg_json],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=25,
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or f"osascript failed ({proc.returncode})")
@@ -165,6 +198,7 @@ def run_jxa(script: str, arg_json: str = "") -> dict:
 
 
 JXA_READ = r"""
+function pad2(n) { return n < 10 ? "0" + n : "" + n; }
 function run(argv) {
   const cfg = JSON.parse(argv[0]);
   const app = Application("Reminders");
@@ -178,10 +212,38 @@ function run(argv) {
   }
   const openItems = [];
   const completedItems = [];
-  const rems = list.reminders();
-  for (let i = 0; i < rems.length; i++) {
-    const r = rems[i];
-    const obj = {id: r.id(), name: r.name(), completed: r.completed()};
+  const remSpec = list.reminders;
+  const ids = remSpec.id();
+  if (!ids || ids.length === 0) {
+    return JSON.stringify({open: [], completed: []});
+  }
+  const names = remSpec.name();
+  const completeds = remSpec.completed();
+  const bodies = remSpec.body();
+  const priorities = remSpec.priority();
+  const dueDates = remSpec.dueDate();
+
+  for (let i = 0; i < ids.length; i++) {
+    let dueDateStr = null;
+    let dueTimeStr = null;
+    const d = dueDates[i];
+    if (d) {
+      dueDateStr = d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+      const hh = pad2(d.getHours());
+      const mm = pad2(d.getMinutes());
+      if (!(hh === "00" && mm === "00")) {
+        dueTimeStr = hh + ":" + mm;
+      }
+    }
+    const obj = {
+      id: ids[i],
+      name: (names[i] || "").trim(),
+      completed: !!completeds[i],
+      body: bodies[i] || "",
+      dueDate: dueDateStr,
+      dueTime: dueTimeStr,
+      priority: priorities[i] || 0,
+    };
     if (obj.completed) completedItems.push(obj);
     else openItems.push(obj);
   }
@@ -194,19 +256,32 @@ function run(argv) {
   const cfg = JSON.parse(argv[0]);
   const app = Application("Reminders");
   const list = app.lists.whose({name: cfg.listName})()[0];
-  let added = 0, removed = 0;
+  let added = 0, removed = 0, updated = 0;
 
-  // Remove stale open reminders & already-synced completed reminders
   const removeSet = new Set(cfg.removeIds || []);
-  const rems = list.reminders();
-  for (let i = rems.length - 1; i >= 0; i--) {
-    if (removeSet.has(rems[i].id())) {
-      app.delete(rems[i]);
-      removed++;
+  const updateMap = {};
+  for (const u of (cfg.toUpdate || [])) {
+    updateMap[u.id] = u;
+  }
+
+  if (removeSet.size > 0 || Object.keys(updateMap).length > 0) {
+    const ids = list.reminders.id();
+    const rems = list.reminders();
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const rid = ids[i];
+      if (removeSet.has(rid)) {
+        app.delete(rems[i]);
+        removed++;
+      } else if (updateMap[rid]) {
+        const u = updateMap[rid];
+        if (u.body !== undefined) {
+          rems[i].body = u.body;
+          updated++;
+        }
+      }
     }
   }
 
-  // Add missing Today/Overdue reminders
   for (const t of (cfg.toAdd || [])) {
     const props = {name: t.title};
     if (t.dueDate) {
@@ -220,7 +295,7 @@ function run(argv) {
     list.reminders.push(rem);
     added++;
   }
-  return JSON.stringify({added, removed});
+  return JSON.stringify({added, removed, updated});
 }
 """
 
@@ -266,6 +341,39 @@ def parse_vault_tasks(tasks_dir: Path):
                 "recurrence": fm.get("recurrence") or None,
             })
     return items
+
+
+def create_inbox_task(tasks_dir: Path, rem: dict) -> Path:
+    inbox_dir = tasks_dir / "Inbox"
+    inbox_dir.mkdir(parents=True, exist_ok=True)
+
+    title = rem["name"].strip()
+    base = sanitize_filename(title)
+    target = inbox_dir / f"{base}.md"
+    counter = 2
+    while target.exists():
+        target = inbox_dir / f"{base} {counter}.md"
+        counter += 1
+
+    fm_lines = ["---", "status: Todo"]
+    if base != title:
+        safe_title = title.replace('"', '\\"')
+        fm_lines.append(f'title: "{safe_title}"')
+    if rem.get("dueDate"):
+        fm_lines.append(f"due: {rem['dueDate']}")
+    if rem.get("dueTime"):
+        fm_lines.append(f'due_time: "{rem["dueTime"]}"')
+    prio_label = map_apple_priority(rem.get("priority", 0))
+    if prio_label:
+        fm_lines.append(f"priority: {prio_label}")
+    fm_lines.extend(["---", ""])
+
+    body_text = (rem.get("body") or "").strip()
+    if body_text:
+        fm_lines.extend([body_text, ""])
+
+    target.write_text("\n".join(fm_lines), encoding="utf-8")
+    return target
 
 
 def complete_in_obsidian(item: dict):
@@ -317,10 +425,10 @@ def main():
         sys.exit(1)
 
     today = dt.date.today().isoformat()
-    state = run_jxa(JXA_READ, json.dumps({"listName": args.list}))
+    state = run_bridge("read", {"listName": args.list})
 
-    # 1. Pull Watch/Reminders completions back into Obsidian
-    completed_names = {r["name"] for r in state.get("completed", [])}
+    # 1. Pull Apple Watch / Reminders completions back into Obsidian
+    completed_names = {r["name"] for r in state.get("completed", []) if r.get("name")}
     completed_ids = [r["id"] for r in state.get("completed", [])]
     pulled = 0
     if completed_names:
@@ -330,33 +438,77 @@ def main():
                 complete_in_obsidian(item)
                 pulled += 1
 
-    # 2. Re-read Obsidian tasks due Today or Overdue
+    # 2. Import NEW open reminders added directly in Apple Reminders ("Pure Tasks" list)
+    all_tasks = parse_vault_tasks(tasks_dir)
+    open_obsidian_titles = {t["title"] for t in all_tasks if not t["completed"]}
+
+    imported = 0
+    to_update = []
+    remove_ids = list(completed_ids)
+    kept_open_titles = set()
+
+    for r in state.get("open", []):
+        name = r.get("name", "").strip()
+        if not name:
+            continue
+        if not is_synced_reminder(r.get("body", "")):
+            # User created this reminder directly in Apple Reminders
+            if name not in open_obsidian_titles:
+                create_inbox_task(tasks_dir, r)
+                open_obsidian_titles.add(name)
+                imported += 1
+
+            # Keep in Reminders if due Today/Overdue (tag it as synced);
+            # otherwise remove now that it's safely captured in Obsidian Inbox
+            rem_due = r.get("dueDate")
+            if rem_due and rem_due <= today:
+                existing_body = (r.get("body") or "").strip()
+                new_body = f"{SYNC_MARKER} Inbox\n\n{existing_body}" if existing_body else f"{SYNC_MARKER} Inbox"
+                to_update.append({"id": r["id"], "body": new_body})
+                kept_open_titles.add(name)
+            else:
+                remove_ids.append(r["id"])
+
+    # 3. Re-read Obsidian tasks due Today or Overdue and reconcile with Reminders
     all_tasks = parse_vault_tasks(tasks_dir)
     due_today = [
         t for t in all_tasks
         if not t["completed"] and t["dueDate"] is not None and t["dueDate"] <= today
     ]
     due_titles = {t["title"] for t in due_today}
-    existing_open = {r["name"]: r["id"] for r in state.get("open", [])}
+
+    synced_open = {
+        r["name"]: r["id"]
+        for r in state.get("open", [])
+        if is_synced_reminder(r.get("body", ""))
+    }
 
     to_add = [
         {
             "title": t["title"],
             "dueDate": t["dueDate"],
             "dueTime": t["dueTime"],
-            "body": f"Pure Tasks · {t['project']}",
+            "body": f"{SYNC_MARKER} {t['project']}",
         }
         for t in due_today
-        if t["title"] not in existing_open
+        if t["title"] not in synced_open and t["title"] not in kept_open_titles
     ]
-    stale_open_ids = [rid for name, rid in existing_open.items() if name not in due_titles]
-    remove_ids = completed_ids + stale_open_ids
+    stale_open_ids = [rid for name, rid in synced_open.items() if name not in due_titles]
+    remove_ids.extend(stale_open_ids)
 
-    res = run_jxa(
-        JXA_APPLY,
-        json.dumps({"listName": args.list, "toAdd": to_add, "removeIds": remove_ids}),
+    res = run_bridge(
+        "apply",
+        {
+            "listName": args.list,
+            "toAdd": to_add,
+            "toUpdate": to_update,
+            "removeIds": remove_ids,
+        },
     )
-    print(f"Pure Tasks Sync: pulled {pulled} completed, pushed {res.get('added', 0)} today, cleaned {res.get('removed', 0)} stale.")
+    print(
+        f"Pure Tasks Sync: imported {imported} new, pulled {pulled} completed, "
+        f"pushed {res.get('added', 0)} today, cleaned {res.get('removed', 0)} stale."
+    )
 
 
 if __name__ == "__main__":
