@@ -1,8 +1,8 @@
 {
   "id": "pure-tasks",
   "name": "Pure Tasks",
-  "version": "1.0.4",
-  "minAppVersion": "1.7.2",
+  "version": "1.0.5",
+  "minAppVersion": "1.13.0",
   "description": "A clean, Apple Reminders & Todoist-inspired YAML task manager with recurring schedules, reusable throwaway templates, board views, and Apple Reminders Today sync.",
   "author": "Steve Sorensen",
   "authorUrl": "https://github.com/SteveSorensen",

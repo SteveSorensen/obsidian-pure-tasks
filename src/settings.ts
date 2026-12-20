@@ -1,4 +1,4 @@
-import { App, DropdownComponent, Notice, PluginSettingTab, Setting } from "obsidian";
+import { App, DropdownComponent, Notice, PluginSettingTab, Setting, SettingDefinitionItem } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { AiProvider, DEFAULT_AI_MODELS } from "./types";
 import { AiModelOption, isDesktopAiAvailable, listAvailableModels, testAiConnection } from "./ai";
@@ -13,73 +13,79 @@ export class PureTasksSettingTab extends PluginSettingTab {
     this.plugin = plugin;
   }
 
-  display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
-    new Setting(containerEl)
-      .setName("Tasks folder")
-      .setDesc("Vault folder containing your project task lists (Inbox, Home, Life, etc.).")
-      .addText((text) =>
-        text
-          .setValue(this.plugin.settings.tasksFolder)
-          .onChange(async (value) => {
-            this.plugin.settings.tasksFolder = value.trim() || "Pure Tasks";
-            await this.plugin.saveSettings();
-          })
-      );
+  async setControlValue(key: string, value: unknown): Promise<void> {
+    if (key === "tasksFolder") {
+      this.plugin.settings.tasksFolder = String(value ?? "").trim() || "Pure Tasks";
+    } else if (key === "templatesFolder") {
+      this.plugin.settings.templatesFolder = String(value ?? "").trim() || "Pure Tasks/Templates";
+    } else if (key === "activeFolder") {
+      this.plugin.settings.activeFolder = String(value ?? "").trim() || "Pure Tasks/Active";
+    } else if (key === "includeProjectTodoFolders") {
+      this.plugin.settings.includeProjectTodoFolders = Boolean(value);
+    } else if (key === "autoTitleCase") {
+      this.plugin.settings.autoTitleCase = Boolean(value);
+    } else if (key === "aiProvider") {
+      const nextProvider = value as AiProvider;
+      this.plugin.settings.aiProvider = nextProvider;
+      this.plugin.settings.aiModel = DEFAULT_AI_MODELS[nextProvider];
+      delete this.cachedModels[nextProvider];
+      await this.plugin.saveSettings();
+      this.update();
+      return;
+    }
+    await this.plugin.saveSettings();
+  }
 
-    new Setting(containerEl)
-      .setName("Templates folder")
-      .setDesc("Vault folder containing reusable checklist templates.")
-      .addText((text) =>
-        text
-          .setValue(this.plugin.settings.templatesFolder)
-          .onChange(async (value) => {
-            this.plugin.settings.templatesFolder = value.trim() || "Pure Tasks/Templates";
-            await this.plugin.saveSettings();
-          })
-      );
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    const items: SettingDefinitionItem[] = [
+      {
+        name: "Tasks folder",
+        desc: "Vault folder containing your project task lists (Inbox, Home, Life, etc.).",
+        control: {
+          type: "text",
+          key: "tasksFolder",
+          defaultValue: "Pure Tasks",
+        },
+      },
+      {
+        name: "Templates folder",
+        desc: "Vault folder containing reusable checklist templates.",
+        control: {
+          type: "text",
+          key: "templatesFolder",
+          defaultValue: "Pure Tasks/Templates",
+        },
+      },
+      {
+        name: "Active checklists folder",
+        desc: "Where newly spawned throwaway checklists live until discarded.",
+        control: {
+          type: "text",
+          key: "activeFolder",
+          defaultValue: "Pure Tasks/Active",
+        },
+      },
+      {
+        name: "Include project Todo folders",
+        desc: "Also surface frontmatter task notes from any */Todo/*.md folder in this vault.",
+        control: {
+          type: "toggle",
+          key: "includeProjectTodoFolders",
+          defaultValue: false,
+        },
+      },
+      {
+        name: "Auto Title Case new tasks",
+        desc: "Automatically convert newly created task titles to Title Case while preserving acronyms.",
+        control: {
+          type: "toggle",
+          key: "autoTitleCase",
+          defaultValue: true,
+        },
+      },
+    ];
 
-    new Setting(containerEl)
-      .setName("Active checklists folder")
-      .setDesc("Where newly spawned throwaway checklists live until discarded.")
-      .addText((text) =>
-        text
-          .setValue(this.plugin.settings.activeFolder)
-          .onChange(async (value) => {
-            this.plugin.settings.activeFolder = value.trim() || "Pure Tasks/Active";
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName("Include project Todo folders")
-      .setDesc("Also surface frontmatter task notes from any */Todo/*.md folder in this vault.")
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.includeProjectTodoFolders)
-          .onChange(async (value) => {
-            this.plugin.settings.includeProjectTodoFolders = value;
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName("Auto Title Case new tasks")
-      .setDesc("Automatically convert newly created task titles to Title Case while preserving acronyms.")
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.autoTitleCase ?? true)
-          .onChange(async (value) => {
-            this.plugin.settings.autoTitleCase = value;
-            await this.plugin.saveSettings();
-          })
-      );
-
-    // Desktop-only AI Power Features
     if (isDesktopAiAvailable()) {
-      new Setting(containerEl).setName("AI Power Features (Desktop Only)").setHeading();
-
       const currentProvider: AiProvider = this.plugin.settings.aiProvider || "gemini";
       let modelDropdown: DropdownComponent | null = null;
       let modelSetting: Setting | null = null;
@@ -89,48 +95,43 @@ export class PureTasksSettingTab extends PluginSettingTab {
         const selectEl = modelDropdown.selectEl;
         selectEl.empty();
 
-        if (loading) {
-          modelDropdown.addOption("", "Loading available models...");
-          modelDropdown.setDisabled(true);
-          modelSetting.setDesc("Querying provider for available models...");
-          return;
-        }
-
-        const apiKey = (this.plugin.settings.aiApiKey || "").trim();
-        if (!apiKey) {
-          modelDropdown.addOption("", "Enter an API key first");
-          modelDropdown.setDisabled(true);
-          modelSetting.setDesc("Paste your API key above to load available models.");
-          return;
-        }
-
-        modelDropdown.setDisabled(false);
-
         const savedModel = (this.plugin.settings.aiModel || "").trim() || DEFAULT_AI_MODELS[currentProvider];
-        const options = [...models];
-        if (options.length === 0) {
-          options.push({ id: savedModel, label: savedModel });
-        } else if (!options.some((m) => m.id === savedModel)) {
-          options.unshift({ id: savedModel, label: `${savedModel} (saved)` });
+
+        if (loading) {
+          modelDropdown.addOption(savedModel, "Loading available models...");
+          modelDropdown.setValue(savedModel);
+          modelSetting.setDesc("Fetching live model list from your provider...");
+          return;
         }
 
-        for (const m of options) {
+        if (errorMsg) {
+          modelDropdown.addOption(savedModel, `${savedModel} (default)`);
+          modelDropdown.setValue(savedModel);
+          modelSetting.setDesc(`Could not load models: ${errorMsg}`);
+          return;
+        }
+
+        if (models.length === 0) {
+          modelDropdown.addOption(savedModel, `${savedModel} (default)`);
+          modelDropdown.setValue(savedModel);
+          modelSetting.setDesc("Enter your API key above to load live available models.");
+          return;
+        }
+
+        const ids = new Set(models.map((m) => m.id));
+        if (!ids.has(savedModel)) {
+          modelDropdown.addOption(savedModel, `${savedModel} (current)`);
+        }
+        for (const m of models) {
           modelDropdown.addOption(m.id, m.label);
         }
         modelDropdown.setValue(savedModel);
-
-        if (errorMsg) {
-          modelSetting.setDesc(`Could not load models: ${errorMsg}`);
-        } else if (models.length > 0) {
-          modelSetting.setDesc(`${models.length} models available from ${currentProvider}.`);
-        } else {
-          modelSetting.setDesc(`Default: ${DEFAULT_AI_MODELS[currentProvider]}.`);
-        }
+        modelSetting.setDesc(`${models.length} models available for ${currentProvider}.`);
       };
 
       const fetchModelsForCurrentKey = async (force = false) => {
-        const apiKey = (this.plugin.settings.aiApiKey || "").trim();
-        if (!apiKey) {
+        const key = (this.plugin.settings.aiApiKey || "").trim();
+        if (!key) {
           populateModelDropdown([]);
           return;
         }
@@ -141,14 +142,10 @@ export class PureTasksSettingTab extends PluginSettingTab {
         }
         populateModelDropdown([], true);
         try {
-          const models = await listAvailableModels(currentProvider, apiKey);
+          const models = await listAvailableModels(currentProvider, key);
           this.cachedModels[currentProvider] = models;
-          // If current saved model isn't in the live list, auto-select the default (if present) or first model
-          const cur = (this.plugin.settings.aiModel || "").trim();
-          if (models.length > 0 && !models.some((m) => m.id === cur)) {
-            const def = DEFAULT_AI_MODELS[currentProvider];
-            const best = models.find((m) => m.id === def)?.id || models[0].id;
-            this.plugin.settings.aiModel = best;
+          if (models.length > 0 && !models.some((m) => m.id === this.plugin.settings.aiModel)) {
+            this.plugin.settings.aiModel = models[0].id;
             await this.plugin.saveSettings();
           }
           populateModelDropdown(models);
@@ -158,110 +155,124 @@ export class PureTasksSettingTab extends PluginSettingTab {
         }
       };
 
-      new Setting(containerEl)
-        .setName("AI Provider")
-        .setDesc("Choose which AI provider powers AI Quick Tasks, Task Assistant, Tag Suggestions, and AI Filters.")
-        .addDropdown((dd) =>
-          dd
-            .addOption("gemini", "Google Gemini")
-            .addOption("openai", "OpenAI")
-            .addOption("anthropic", "Anthropic Claude")
-            .setValue(currentProvider)
-            .onChange(async (value) => {
-              const nextProvider = value as AiProvider;
-              this.plugin.settings.aiProvider = nextProvider;
-              this.plugin.settings.aiModel = DEFAULT_AI_MODELS[nextProvider];
-              delete this.cachedModels[nextProvider];
-              await this.plugin.saveSettings();
-              this.display();
-            })
-        );
+      items.push({
+        type: "group",
+        heading: "AI Power Features (Desktop Only)",
+        items: [
+          {
+            name: "AI Provider",
+            desc: "Choose which AI provider powers AI Quick Tasks, Task Assistant, Tag Suggestions, and AI Filters.",
+            control: {
+              type: "dropdown",
+              key: "aiProvider",
+              defaultValue: "gemini",
+              options: {
+                gemini: "Google Gemini",
+                openai: "OpenAI",
+                anthropic: "Anthropic Claude",
+              },
+            },
+          },
+          {
+            name: "API Key",
+            desc: "Stored locally in this plugin's settings. Paste a key to load available models and unlock AI buttons.",
+            render: (setting) => {
+              setting.addText((text) => {
+                text.inputEl.type = "password";
+                text.inputEl.autocomplete = "off";
+                text
+                  .setPlaceholder("Paste your API key...")
+                  .setValue(this.plugin.settings.aiApiKey || "")
+                  .onChange((value) => {
+                    void (async () => {
+                      this.plugin.settings.aiApiKey = value.trim();
+                      delete this.cachedModels[currentProvider];
+                      await this.plugin.saveSettings();
 
-      new Setting(containerEl)
-        .setName("API Key")
-        .setDesc("Stored locally in this plugin's settings. Paste a key to load available models and unlock AI buttons.")
-        .addText((text) => {
-          text.inputEl.type = "password";
-          text.inputEl.autocomplete = "off";
-          text
-            .setPlaceholder("Paste your API key...")
-            .setValue(this.plugin.settings.aiApiKey || "")
-            .onChange(async (value) => {
-              this.plugin.settings.aiApiKey = value.trim();
-              delete this.cachedModels[currentProvider];
-              await this.plugin.saveSettings();
+                      if (this.modelFetchTimer !== null) {
+                        window.clearTimeout(this.modelFetchTimer);
+                      }
+                      if (!this.plugin.settings.aiApiKey) {
+                        populateModelDropdown([]);
+                      } else {
+                        this.modelFetchTimer = window.setTimeout(() => {
+                          void fetchModelsForCurrentKey(true);
+                        }, 600);
+                      }
+                    })();
+                  });
+              });
+            },
+          },
+          {
+            name: "Model",
+            desc: "Available models will load automatically after entering your API key.",
+            render: (setting) => {
+              modelSetting = setting;
+              setting
+                .addDropdown((dd) => {
+                  modelDropdown = dd;
+                  dd.onChange((value) => {
+                    if (!value) return;
+                    void (async () => {
+                      this.plugin.settings.aiModel = value;
+                      await this.plugin.saveSettings();
+                    })();
+                  });
+                })
+                .addExtraButton((btn) =>
+                  btn
+                    .setIcon("refresh-cw")
+                    .setTooltip("Refresh available models")
+                    .onClick(() => {
+                      void fetchModelsForCurrentKey(true);
+                    })
+                );
 
-              if (this.modelFetchTimer !== null) {
-                window.clearTimeout(this.modelFetchTimer);
-              }
-              if (!this.plugin.settings.aiApiKey) {
-                populateModelDropdown([]);
+              if ((this.plugin.settings.aiApiKey || "").trim()) {
+                void fetchModelsForCurrentKey(false);
               } else {
-                this.modelFetchTimer = window.setTimeout(() => {
-                  void fetchModelsForCurrentKey(true);
-                }, 600);
+                populateModelDropdown([]);
               }
-            });
-        });
-
-      modelSetting = new Setting(containerEl)
-        .setName("Model")
-        .setDesc("Available models will load automatically after entering your API key.")
-        .addDropdown((dd) => {
-          modelDropdown = dd;
-          dd.onChange(async (value) => {
-            if (!value) return;
-            this.plugin.settings.aiModel = value;
-            await this.plugin.saveSettings();
-          });
-        })
-        .addExtraButton((btn) =>
-          btn
-            .setIcon("refresh-cw")
-            .setTooltip("Refresh available models")
-            .onClick(() => {
-              void fetchModelsForCurrentKey(true);
-            })
-        );
-
-      // Initial populate (or live fetch if key already saved)
-      if ((this.plugin.settings.aiApiKey || "").trim()) {
-        void fetchModelsForCurrentKey(false);
-      } else {
-        populateModelDropdown([]);
-      }
-
-      const statusEl = containerEl.createDiv({ cls: "pt-ai-test-status" });
-
-      new Setting(containerEl)
-        .setName("Test connection")
-        .setDesc("Verify your provider, model, and API key.")
-        .addButton((btn) =>
-          btn
-            .setButtonText("Test API Key")
-            .setCta()
-            .onClick(async () => {
-              if (!this.plugin.settings.aiApiKey?.trim()) {
-                statusEl.setText("Enter an API key first.");
-                statusEl.removeClass("pt-ai-status-ok");
-                statusEl.addClass("pt-ai-status-err");
-                return;
-              }
-              btn.setDisabled(true);
-              btn.setButtonText("Testing...");
-              statusEl.setText("Testing connection...");
-              statusEl.removeClass("pt-ai-status-ok");
-              statusEl.removeClass("pt-ai-status-err");
-
-              const res = await testAiConnection(this.plugin.settings);
-              btn.setDisabled(false);
-              btn.setButtonText("Test API Key");
-              statusEl.setText(res.message);
-              statusEl.toggleClass("pt-ai-status-ok", res.ok);
-              statusEl.toggleClass("pt-ai-status-err", !res.ok);
-              new Notice(res.ok ? `Pure Tasks AI: ${res.message}` : `Connection failed: ${res.message}`, 4000);
-            })
-        );
+            },
+          },
+          {
+            name: "Test connection",
+            desc: "Verify your provider, model, and API key.",
+            render: (setting) => {
+              const statusEl = setting.descEl.createDiv({ cls: "pt-ai-test-status" });
+              setting.addButton((btn) =>
+                btn
+                  .setButtonText("Test API Key")
+                  .setCta()
+                  .onClick(() => {
+                    void (async () => {
+                      if (!this.plugin.settings.aiApiKey?.trim()) {
+                        statusEl.setText("Enter an API key first.");
+                        statusEl.removeClass("is-ok");
+                        statusEl.addClass("is-err");
+                        return;
+                      }
+                      btn.setDisabled(true);
+                      btn.setButtonText("Testing...");
+                      statusEl.setText("Contacting provider...");
+                      statusEl.removeClass("is-ok", "is-err");
+                      const res = await testAiConnection(this.plugin.settings);
+                      btn.setDisabled(false);
+                      btn.setButtonText("Test API Key");
+                      statusEl.setText(res.message);
+                      statusEl.toggleClass("is-ok", res.ok);
+                      statusEl.toggleClass("is-err", !res.ok);
+                      new Notice(res.ok ? res.message : `AI test failed: ${res.message}`, 4000);
+                    })();
+                  })
+              );
+            },
+          },
+        ],
+      });
     }
+
+    return items;
   }
 }
