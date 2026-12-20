@@ -77,11 +77,15 @@ export async function callAiJson<T>(
       }),
       throw: false,
     });
+    const json = res.json as {
+      error?: { message?: string };
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    } | null;
     if (res.status >= 400) {
-      const msg = res.json?.error?.message || `HTTP ${res.status}`;
+      const msg = json?.error?.message || `HTTP ${res.status}`;
       throw new Error(`Gemini error: ${msg}`);
     }
-    text = res.json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    text = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
   } else if (provider === "openai") {
     const res = await requestUrl({
       url: "https://api.openai.com/v1/chat/completions",
@@ -101,11 +105,15 @@ export async function callAiJson<T>(
       }),
       throw: false,
     });
+    const json = res.json as {
+      error?: { message?: string };
+      choices?: Array<{ message?: { content?: string } }>;
+    } | null;
     if (res.status >= 400) {
-      const msg = res.json?.error?.message || `HTTP ${res.status}`;
+      const msg = json?.error?.message || `HTTP ${res.status}`;
       throw new Error(`OpenAI error: ${msg}`);
     }
-    text = res.json?.choices?.[0]?.message?.content || "";
+    text = json?.choices?.[0]?.message?.content || "";
   } else {
     const res = await requestUrl({
       url: "https://api.anthropic.com/v1/messages",
@@ -124,11 +132,15 @@ export async function callAiJson<T>(
       }),
       throw: false,
     });
+    const json = res.json as {
+      error?: { message?: string };
+      content?: Array<{ text?: string }>;
+    } | null;
     if (res.status >= 400) {
-      const msg = res.json?.error?.message || `HTTP ${res.status}`;
+      const msg = json?.error?.message || `HTTP ${res.status}`;
       throw new Error(`Anthropic error: ${msg}`);
     }
-    text = res.json?.content?.[0]?.text || "";
+    text = json?.content?.[0]?.text || "";
   }
 
   if (!text) throw new Error("Empty response from AI provider.");
@@ -152,15 +164,19 @@ export async function listAvailableModels(
       key
     )}&pageSize=100`;
     const res = await requestUrl({ url, method: "GET", throw: false });
+    const json = res.json as {
+      error?: { message?: string };
+      models?: Array<{
+        name?: string;
+        displayName?: string;
+        supportedGenerationMethods?: string[];
+      }>;
+    } | null;
     if (res.status >= 400) {
-      const msg = res.json?.error?.message || `HTTP ${res.status}`;
+      const msg = json?.error?.message || `HTTP ${res.status}`;
       throw new Error(`Gemini error: ${msg}`);
     }
-    const raw: Array<{
-      name?: string;
-      displayName?: string;
-      supportedGenerationMethods?: string[];
-    }> = Array.isArray(res.json?.models) ? res.json.models : [];
+    const raw = Array.isArray(json?.models) ? json.models : [];
 
     return raw
       .filter((m) => {
@@ -186,13 +202,15 @@ export async function listAvailableModels(
       headers: { Authorization: `Bearer ${key}` },
       throw: false,
     });
+    const json = res.json as {
+      error?: { message?: string };
+      data?: Array<{ id?: string; created?: number }>;
+    } | null;
     if (res.status >= 400) {
-      const msg = res.json?.error?.message || `HTTP ${res.status}`;
+      const msg = json?.error?.message || `HTTP ${res.status}`;
       throw new Error(`OpenAI error: ${msg}`);
     }
-    const raw: Array<{ id?: string; created?: number }> = Array.isArray(res.json?.data)
-      ? res.json.data
-      : [];
+    const raw = Array.isArray(json?.data) ? json.data : [];
 
     return raw
       .filter((m) => {
@@ -217,13 +235,15 @@ export async function listAvailableModels(
     },
     throw: false,
   });
+  const json = res.json as {
+    error?: { message?: string };
+    data?: Array<{ id?: string; display_name?: string }>;
+  } | null;
   if (res.status >= 400) {
-    const msg = res.json?.error?.message || `HTTP ${res.status}`;
+    const msg = json?.error?.message || `HTTP ${res.status}`;
     throw new Error(`Anthropic error: ${msg}`);
   }
-  const raw: Array<{ id?: string; display_name?: string }> = Array.isArray(res.json?.data)
-    ? res.json.data
-    : [];
+  const raw = Array.isArray(json?.data) ? json.data : [];
 
   return raw
     .filter((m) => Boolean(m.id))

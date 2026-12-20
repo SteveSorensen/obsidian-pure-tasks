@@ -293,7 +293,7 @@ export class PureTasksView extends ItemView {
         await this.refresh();
       }, openDatePicker).open();
     } else {
-      this.app.workspace.openLinkText(task.filePath, "", false);
+      void this.app.workspace.openLinkText(task.filePath, "", false);
     }
   }
 
@@ -308,10 +308,10 @@ export class PureTasksView extends ItemView {
           .setTitle(PRIORITY_LABELS[p])
           .setIcon("circle-dot")
           .setChecked(task.priority === p)
-          .onClick(async () => {
+          .onClick(() => { void (async () => {
             await updateTaskPriority(this.app, task, p);
             await this.refresh();
-          });
+          })(); });
       });
     }
     menu.showAtMouseEvent(e);
@@ -352,11 +352,11 @@ export class PureTasksView extends ItemView {
     };
 
     cancelBtn.addEventListener("click", () => modal.close());
-    createBtn.addEventListener("click", submit);
+    createBtn.addEventListener("click", () => { void submit(); });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        submit();
+        void submit();
       }
     });
 
@@ -379,9 +379,9 @@ export class PureTasksView extends ItemView {
       item
         .setTitle(isFav ? "Remove from Favorites" : "Add to Favorites")
         .setIcon("star")
-        .onClick(async () => {
+        .onClick(() => { void (async () => {
           await this.toggleProjectFavorite(proj.folderPath);
-        });
+        })(); });
     });
 
     if (!proj.isInbox) {
@@ -389,7 +389,7 @@ export class PureTasksView extends ItemView {
         item
           .setTitle(`Convert "${proj.name}" to Template`)
           .setIcon("copy-plus")
-          .onClick(async () => {
+          .onClick(() => { void (async () => {
             const res = await convertProjectToTemplate(
               this.app,
               this.plugin.settings.templatesFolder,
@@ -399,7 +399,7 @@ export class PureTasksView extends ItemView {
             new Notice(`Converted "${proj.name}" to Template (${res.itemCount} items).`);
             this.filter = { kind: "templates" };
             await this.refresh();
-          });
+          })(); });
       });
     }
 
@@ -413,7 +413,7 @@ export class PureTasksView extends ItemView {
           item
             .setTitle(`Move into "${target.name}" as column`)
             .setIcon("columns-3")
-            .onClick(async () => {
+            .onClick(() => { void (async () => {
               const moved = await moveProjectToColumn(
                 this.app,
                 proj.folderPath,
@@ -423,7 +423,7 @@ export class PureTasksView extends ItemView {
               new Notice(`Moved "${proj.name}" into "${target.name}" as a column (${moved} tasks).`);
               this.filter = { kind: "project", folderPath: target.folderPath, name: target.name };
               await this.refresh();
-            });
+            })(); });
         });
       }
     }
@@ -437,7 +437,7 @@ export class PureTasksView extends ItemView {
       item
         .setTitle(`Convert "${sectionName}" to Project`)
         .setIcon("folder-plus")
-        .onClick(async () => {
+        .onClick(() => { void (async () => {
           const res = await convertSectionToProject(
             this.app,
             this.plugin.settings.tasksFolder,
@@ -447,14 +447,14 @@ export class PureTasksView extends ItemView {
           new Notice(`Converted "${sectionName}" to project "${res.projectName}" (${res.movedCount} tasks).`);
           this.filter = { kind: "project", folderPath: res.targetFolder, name: res.projectName };
           await this.refresh();
-        });
+        })(); });
     });
 
     menu.addItem((item) => {
       item
         .setTitle(`Convert "${sectionName}" to Template`)
         .setIcon("copy-plus")
-        .onClick(async () => {
+        .onClick(() => { void (async () => {
           const res = await convertSectionToTemplate(
             this.app,
             this.plugin.settings.templatesFolder,
@@ -464,7 +464,7 @@ export class PureTasksView extends ItemView {
           new Notice(`Converted "${sectionName}" to Template (${res.itemCount} items).`);
           this.filter = { kind: "templates" };
           await this.refresh();
-        });
+        })(); });
     });
 
     const otherProjects = this.projects.filter(
@@ -477,7 +477,7 @@ export class PureTasksView extends ItemView {
           item
             .setTitle(`Move column to "${target.name}"`)
             .setIcon("folder-input")
-            .onClick(async () => {
+            .onClick(() => { void (async () => {
               const moved = await moveSectionToProject(
                 this.app,
                 sourceProjectFolder,
@@ -486,7 +486,7 @@ export class PureTasksView extends ItemView {
               );
               new Notice(`Moved "${sectionName}" to "${target.name}" (${moved} tasks).`);
               await this.refresh();
-            });
+            })(); });
         });
       }
     }
@@ -667,10 +667,10 @@ export class PureTasksView extends ItemView {
         attr: { title: isFav ? "Remove from Favorites" : "Add to Favorites", "aria-label": `Favorite ${p.name}` },
       });
       setIcon(starBtn, "star");
-      starBtn.addEventListener("click", async (e) => {
+      starBtn.addEventListener("click", (e) => { void (async () => {
         e.stopPropagation();
         await this.toggleProjectFavorite(p.folderPath);
-      });
+      })(); });
 
       const styleBtn = row.createEl("button", {
         cls: "pt-proj-edit-btn",
@@ -746,7 +746,7 @@ export class PureTasksView extends ItemView {
       },
     });
     setIcon(menuBtn, "panel-left");
-    menuBtn.addEventListener("click", async () => {
+    menuBtn.addEventListener("click", () => { void (async () => {
       if (window.innerWidth <= 720) {
         this.sidebarOpenMobile = !this.sidebarOpenMobile;
         this.render();
@@ -754,7 +754,7 @@ export class PureTasksView extends ItemView {
         this.plugin.settings.sidebarCollapsed = !this.plugin.settings.sidebarCollapsed;
         await this.plugin.saveSettings();
       }
-    });
+    })(); });
 
     if (this.filter.kind === "project") {
       const currentProj = this.projects.find((p) => p.folderPath === (this.filter as { folderPath: string }).folderPath);
@@ -929,12 +929,12 @@ export class PureTasksView extends ItemView {
     if (this.filter.kind === "active") {
       const filePath = this.filter.filePath;
       const discardBtn = actions.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Finish & Discard" });
-      discardBtn.addEventListener("click", async () => {
+      discardBtn.addEventListener("click", () => { void (async () => {
         await discardActiveChecklist(this.app, filePath);
         new Notice("Checklist discarded.");
         this.filter = { kind: "smart", smart: "today" };
         await this.refresh();
-      });
+      })(); });
     }
 
     // AI Brain Dump icon button (desktop-only, unlocked when API key is set)
@@ -948,18 +948,6 @@ export class PureTasksView extends ItemView {
         new BrainDumpModal(this.app, this.plugin, this.projects, this.tasks, async () => {
           await this.refresh();
         }).open();
-      });
-    }
-
-    // Sync Today -> Apple Reminders icon button (macOS desktop)
-    if (Platform.isDesktopApp && this.plugin.settings.remindersSyncScript) {
-      const syncBtn = actions.createEl("button", {
-        cls: "pt-icon-btn pt-header-icon-btn",
-        attr: { title: "Sync Today with Apple Reminders", "aria-label": "Sync Today with Apple Reminders" },
-      });
-      setIcon(syncBtn, "refresh-cw");
-      syncBtn.addEventListener("click", () => {
-        this.plugin.runRemindersSync();
       });
     }
 
@@ -1025,10 +1013,10 @@ export class PureTasksView extends ItemView {
           attr: { title: preset.name, "aria-label": preset.name },
         });
         btn.style.backgroundColor = preset.hex;
-        btn.addEventListener("click", async () => {
+        btn.addEventListener("click", () => { void (async () => {
           this.plugin.settings.accentColor = preset.hex;
           await this.plugin.saveSettings();
-        });
+        })(); });
       }
 
       const customBtn = swatchRow.createEl("button", {
@@ -1051,27 +1039,27 @@ export class PureTasksView extends ItemView {
         this.contentEl.style.setProperty("--pt-accent", customPicker.value);
         this.contentEl.style.setProperty("--pt-accent-soft", `color-mix(in srgb, ${customPicker.value} 12%, transparent)`);
       });
-      customPicker.addEventListener("change", async () => {
+      customPicker.addEventListener("change", () => { void (async () => {
         this.plugin.settings.accentColor = customPicker.value;
         await this.plugin.saveSettings();
-      });
+      })(); });
 
       const monoRow = pop.createDiv({ cls: "pt-pop-row" });
       monoRow.createSpan({ cls: "pt-pop-label", text: "Monochrome sidebar" });
       const monoToggle = monoRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
       monoToggle.checked = Boolean(this.plugin.settings.monochromeSidebar);
-      monoToggle.addEventListener("change", async () => {
+      monoToggle.addEventListener("change", () => { void (async () => {
         this.plugin.settings.monochromeSidebar = monoToggle.checked;
         await this.plugin.saveSettings();
-      });
+      })(); });
 
       const prioHead = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
       prioHead.createSpan({ cls: "pt-pop-heading", text: "Priority Colors" });
       const resetColorsBtn = prioHead.createEl("button", { cls: "pt-link-btn", text: "Reset" });
-      resetColorsBtn.addEventListener("click", async () => {
+      resetColorsBtn.addEventListener("click", () => { void (async () => {
         this.plugin.settings.priorityColors = { ...DEFAULT_PRIORITY_COLORS };
         await this.plugin.saveSettings();
-      });
+      })(); });
 
       const prioList = pop.createDiv({ cls: "pt-pop-prio-list" });
       const pColors = this.plugin.settings.priorityColors || DEFAULT_PRIORITY_COLORS;
@@ -1093,23 +1081,23 @@ export class PureTasksView extends ItemView {
           swatch.style.backgroundColor = picker.value;
           this.contentEl.style.setProperty(`--pt-prio-${lvl}`, picker.value);
         });
-        picker.addEventListener("change", async () => {
+        picker.addEventListener("change", () => { void (async () => {
           this.plugin.settings.priorityColors = {
             ...DEFAULT_PRIORITY_COLORS,
             ...this.plugin.settings.priorityColors,
             [lvl]: picker.value,
           };
           await this.plugin.saveSettings();
-        });
+        })(); });
       }
 
       const dateHead = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
       dateHead.createSpan({ cls: "pt-pop-heading", text: "Date Colors" });
       const resetDatesBtn = dateHead.createEl("button", { cls: "pt-link-btn", text: "Reset" });
-      resetDatesBtn.addEventListener("click", async () => {
+      resetDatesBtn.addEventListener("click", () => { void (async () => {
         this.plugin.settings.dateColors = { ...DEFAULT_DATE_COLORS };
         await this.plugin.saveSettings();
-      });
+      })(); });
 
       const dateList = pop.createDiv({ cls: "pt-pop-prio-list" });
       const dColors = this.plugin.settings.dateColors || DEFAULT_DATE_COLORS;
@@ -1136,14 +1124,14 @@ export class PureTasksView extends ItemView {
           swatch.style.backgroundColor = picker.value;
           this.contentEl.style.setProperty(`--pt-date-${item.key}`, picker.value);
         });
-        picker.addEventListener("change", async () => {
+        picker.addEventListener("change", () => { void (async () => {
           this.plugin.settings.dateColors = {
             ...DEFAULT_DATE_COLORS,
             ...this.plugin.settings.dateColors,
             [item.key]: picker.value,
           };
           await this.plugin.saveSettings();
-        });
+        })(); });
       }
       return;
     }
@@ -1175,10 +1163,10 @@ export class PureTasksView extends ItemView {
     compRow.createSpan({ cls: "pt-pop-label", text: "Completed tasks" });
     const toggle = compRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
     toggle.checked = this.plugin.settings.showCompleted;
-    toggle.addEventListener("change", async () => {
+    toggle.addEventListener("change", () => { void (async () => {
       this.plugin.settings.showCompleted = toggle.checked;
       await this.plugin.saveSettings();
-    });
+    })(); });
 
     // Sort section
     pop.createDiv({ cls: "pt-pop-heading pt-pop-divider", text: "Sort" });
@@ -1235,10 +1223,10 @@ export class PureTasksView extends ItemView {
       unassRow.createSpan({ cls: "pt-pop-label", text: "Show unassigned column" });
       const unassToggle = unassRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
       unassToggle.checked = this.plugin.settings.showUnassignedColumn !== false;
-      unassToggle.addEventListener("change", async () => {
+      unassToggle.addEventListener("change", () => { void (async () => {
         this.plugin.settings.showUnassignedColumn = unassToggle.checked;
         await this.plugin.saveSettings();
-      });
+      })(); });
     }
 
     const addSortRow = (
@@ -1321,13 +1309,13 @@ export class PureTasksView extends ItemView {
         cls: `pt-prop-chip ${isOn ? "is-active" : ""}`,
         text: prop.label,
       });
-      chip.addEventListener("click", async () => {
+      chip.addEventListener("click", () => { void (async () => {
         const next = new Set(this.plugin.settings.visibleProperties || []);
         if (next.has(prop.key)) next.delete(prop.key);
         else next.add(prop.key);
         this.plugin.settings.visibleProperties = Array.from(next);
         await this.plugin.saveSettings();
-      });
+      })(); });
     }
 
     // Filter section
@@ -1495,9 +1483,9 @@ export class PureTasksView extends ItemView {
     };
 
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") submit();
+      if (e.key === "Enter") void submit();
     });
-    addBtn.addEventListener("click", submit);
+    addBtn.addEventListener("click", () => { void submit(); });
   }
 
   private renderTemplatesView(bodyEl: HTMLElement): void {
@@ -1518,15 +1506,15 @@ export class PureTasksView extends ItemView {
         const newPath = await createTemplateFile(this.app, this.plugin.settings.templatesFolder, name);
         this.creatingTemplate = false;
         await this.refresh();
-        this.app.workspace.openLinkText(newPath, "", false);
+        void this.app.workspace.openLinkText(newPath, "", false);
       };
-      createBtn.addEventListener("click", submit);
+      createBtn.addEventListener("click", () => { void submit(); });
       cancelBtn.addEventListener("click", () => {
         this.creatingTemplate = false;
         this.render();
       });
       input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") submit();
+        if (e.key === "Enter") void submit();
         else if (e.key === "Escape") {
           this.creatingTemplate = false;
           this.render();
@@ -1560,7 +1548,7 @@ export class PureTasksView extends ItemView {
       setIcon(editBtn, "pencil");
       editBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.app.workspace.openLinkText(tpl.filePath, "", false);
+        void this.app.workspace.openLinkText(tpl.filePath, "", false);
       });
 
       const foot = card.createDiv({ cls: "pt-template-foot" });
@@ -1578,7 +1566,7 @@ export class PureTasksView extends ItemView {
       const playIco = runBtn.createSpan({ cls: "pt-template-run-ico" });
       setIcon(playIco, "play");
       runBtn.createSpan({ text: "Run" });
-      runBtn.addEventListener("click", async (e) => {
+      runBtn.addEventListener("click", (e) => { void (async () => {
         e.stopPropagation();
         const newPath = await runTemplate(this.app, tpl, this.plugin.settings.activeFolder);
         new Notice(`Started "${tpl.name}" checklist.`);
@@ -1588,7 +1576,7 @@ export class PureTasksView extends ItemView {
           this.filter = { kind: "active", filePath: spawned.filePath, name: spawned.name };
           this.render();
         }
-      });
+      })(); });
     }
   }
 
@@ -1719,10 +1707,10 @@ export class PureTasksView extends ItemView {
           attr: { title: sf.favorite ? "Remove from Favorites" : "Add to Favorites" },
         });
         setIcon(starBtn, "star");
-        starBtn.addEventListener("click", async (e) => {
+        starBtn.addEventListener("click", (e) => { void (async () => {
           e.stopPropagation();
           await this.toggleFilterFavorite(sf);
-        });
+        })(); });
 
         const editBtn = acts.createEl("button", {
           cls: "pt-mini-btn",
@@ -1739,13 +1727,13 @@ export class PureTasksView extends ItemView {
           attr: { title: "Delete filter" },
         });
         setIcon(delBtn, "trash-2");
-        delBtn.addEventListener("click", async (e) => {
+        delBtn.addEventListener("click", (e) => { void (async () => {
           e.stopPropagation();
           this.plugin.settings.savedFilters = (this.plugin.settings.savedFilters || []).filter(
             (x) => x.id !== sf.id
           );
           await this.plugin.saveSettings();
-        });
+        })(); });
 
         row.createSpan({ cls: "pt-fl-count", text: count > 0 ? String(count) : "" });
         row.addEventListener("click", () => this.openSavedFilter(sf));
@@ -1782,10 +1770,10 @@ export class PureTasksView extends ItemView {
           attr: { title: isFav ? "Remove from Favorites" : "Add to Favorites" },
         });
         setIcon(starBtn, "star");
-        starBtn.addEventListener("click", async (e) => {
+        starBtn.addEventListener("click", (e) => { void (async () => {
           e.stopPropagation();
           await this.toggleTagFavorite(item.tag);
-        });
+        })(); });
 
         row.createSpan({ cls: "pt-fl-count", text: item.count > 0 ? String(item.count) : "" });
         row.addEventListener("click", () => {
@@ -2066,7 +2054,7 @@ export class PureTasksView extends ItemView {
     cancelBtn.addEventListener("click", () => modal.close());
 
     const applyBtn = footer.createEl("button", { cls: "mod-cta", text: "Apply" });
-    applyBtn.addEventListener("click", async () => {
+    applyBtn.addEventListener("click", () => { void (async () => {
       const val = input.value || null;
       modal.close();
       for (const t of selected) {
@@ -2074,7 +2062,7 @@ export class PureTasksView extends ItemView {
       }
       new Notice(`Updated due date for ${selected.length} ${selected.length === 1 ? "task" : "tasks"}`);
       await this.refresh();
-    });
+    })(); });
 
     modal.open();
     input.focus();
@@ -2092,7 +2080,7 @@ export class PureTasksView extends ItemView {
     cancelBtn.addEventListener("click", () => modal.close());
 
     const delBtn = footer.createEl("button", { cls: "mod-warning", text: "Delete" });
-    delBtn.addEventListener("click", async () => {
+    delBtn.addEventListener("click", () => { void (async () => {
       modal.close();
       for (const t of selected) {
         await deleteTask(this.app, t);
@@ -2102,7 +2090,7 @@ export class PureTasksView extends ItemView {
       this.selectMode = false;
       new Notice(`Deleted ${selected.length} ${selected.length === 1 ? "task" : "tasks"}`);
       await this.refresh();
-    });
+    })(); });
     modal.open();
   }
 
@@ -2158,12 +2146,12 @@ export class PureTasksView extends ItemView {
         new Notice(`Set due date (${label}) for ${count} ${count === 1 ? "task" : "tasks"}`);
         await this.refresh();
       };
-      menu.addItem((item) => item.setTitle("Today").setIcon("calendar-check").onClick(() => applyDate(today, "Today")));
-      menu.addItem((item) => item.setTitle("Tomorrow").setIcon("sun").onClick(() => applyDate(tomorrow, "Tomorrow")));
-      menu.addItem((item) => item.setTitle("Next week").setIcon("calendar-plus").onClick(() => applyDate(nextWeek, "Next week")));
+      menu.addItem((item) => item.setTitle("Today").setIcon("calendar-check").onClick(() => { void applyDate(today, "Today"); }));
+      menu.addItem((item) => item.setTitle("Tomorrow").setIcon("sun").onClick(() => { void applyDate(tomorrow, "Tomorrow"); }));
+      menu.addItem((item) => item.setTitle("Next week").setIcon("calendar-plus").onClick(() => { void applyDate(nextWeek, "Next week"); }));
       menu.addItem((item) => item.setTitle("Pick date...").setIcon("calendar").onClick(() => this.openBulkDateModal(selected)));
       menu.addSeparator();
-      menu.addItem((item) => item.setTitle("No date").setIcon("x").onClick(() => applyDate(null, "No date")));
+      menu.addItem((item) => item.setTitle("No date").setIcon("x").onClick(() => { void applyDate(null, "No date"); }));
       menu.showAtMouseEvent(e);
     });
 
@@ -2182,13 +2170,13 @@ export class PureTasksView extends ItemView {
       const levels: PriorityLevel[] = [4, 3, 2, 1, 0];
       for (const lvl of levels) {
         menu.addItem((item) =>
-          item.setTitle(PRIORITY_LABELS[lvl]).setIcon("flag").onClick(async () => {
+          item.setTitle(PRIORITY_LABELS[lvl]).setIcon("flag").onClick(() => { void (async () => {
             for (const t of selected) {
               await updateTaskPriority(this.app, t, lvl);
             }
             new Notice(`Set priority (${PRIORITY_LABELS[lvl]}) for ${count} ${count === 1 ? "task" : "tasks"}`);
             await this.refresh();
-          })
+          })(); })
         );
       }
       menu.showAtMouseEvent(e);
@@ -2208,23 +2196,23 @@ export class PureTasksView extends ItemView {
       const menu = new Menu();
       for (const proj of this.projects) {
         menu.addItem((item) =>
-          item.setTitle(proj.name).setIcon("folder").onClick(async () => {
+          item.setTitle(proj.name).setIcon("folder").onClick(() => { void (async () => {
             for (const t of selected) {
               await moveTask(this.app, t, proj.folderPath, "");
             }
             new Notice(`Moved ${count} ${count === 1 ? "task" : "tasks"} to ${proj.name}`);
             await this.refresh();
-          })
+          })(); })
         );
         for (const sec of proj.sections) {
           menu.addItem((item) =>
-            item.setTitle(`  ↳ ${proj.name} / ${sec}`).setIcon("columns").onClick(async () => {
+            item.setTitle(`  ↳ ${proj.name} / ${sec}`).setIcon("columns").onClick(() => { void (async () => {
               for (const t of selected) {
                 await moveTask(this.app, t, proj.folderPath, sec);
               }
               new Notice(`Moved ${count} ${count === 1 ? "task" : "tasks"} to ${proj.name} / ${sec}`);
               await this.refresh();
-            })
+            })(); })
           );
         }
       }
@@ -2245,13 +2233,13 @@ export class PureTasksView extends ItemView {
       const menu = new Menu();
       for (const st of TASK_STATUSES) {
         menu.addItem((item) =>
-          item.setTitle(st).setIcon("circle-dot").onClick(async () => {
+          item.setTitle(st).setIcon("circle-dot").onClick(() => { void (async () => {
             for (const t of selected) {
               await updateTaskStatus(this.app, t, st);
             }
             new Notice(`Set status (${st}) for ${count} ${count === 1 ? "task" : "tasks"}`);
             await this.refresh();
-          })
+          })(); })
         );
       }
       menu.showAtMouseEvent(e);
@@ -2266,7 +2254,7 @@ export class PureTasksView extends ItemView {
     const compIco = compBtn.createSpan({ cls: "pt-bulk-ico" });
     setIcon(compIco, "check-circle-2");
     compBtn.createSpan({ cls: "pt-bulk-lbl", text: "Complete" });
-    compBtn.addEventListener("click", async () => {
+    compBtn.addEventListener("click", () => { void (async () => {
       if (count === 0) return;
       for (const t of selected) {
         if (!t.completed) {
@@ -2277,7 +2265,7 @@ export class PureTasksView extends ItemView {
       this.lastSelectedTaskId = null;
       new Notice(`Completed ${count} ${count === 1 ? "task" : "tasks"}`);
       await this.refresh();
-    });
+    })(); });
 
     // Delete
     const delBtn = acts.createEl("button", {
@@ -2458,7 +2446,7 @@ export class PureTasksView extends ItemView {
           el.removeClass("is-drag-over");
         }
       });
-      el.addEventListener("drop", async (e) => {
+      el.addEventListener("drop", (e) => { void (async () => {
         e.preventDefault();
         el.removeClass("is-drag-over");
         const taskId = e.dataTransfer?.getData("text/plain");
@@ -2533,7 +2521,7 @@ export class PureTasksView extends ItemView {
         await moveTask(this.app, dragged, bucket.targetProjectFolder, bucket.targetSection);
         new Notice(`Moved "${dragged.title}" to ${bucket.label}`);
         await this.refresh();
-      });
+      })(); });
     };
 
     if (this.layout === "board") {
@@ -2772,7 +2760,7 @@ export class PureTasksView extends ItemView {
             cell.removeClass("is-drag-over");
           }
         });
-        cell.addEventListener("drop", async (e) => {
+        cell.addEventListener("drop", (e) => { void (async () => {
           e.preventDefault();
           cell.removeClass("is-drag-over");
           const taskId = e.dataTransfer?.getData("text/plain");
@@ -2830,7 +2818,7 @@ export class PureTasksView extends ItemView {
           if (changed) {
             await this.refresh();
           }
-        });
+        })(); });
 
         for (const t of cellTasks) {
           this.renderTaskRow(cell, t, true, bodyEl);
@@ -3190,11 +3178,11 @@ export class PureTasksView extends ItemView {
       };
 
       cancelBtn.addEventListener("click", () => renderTrigger());
-      submitBtn.addEventListener("click", submit);
+      submitBtn.addEventListener("click", () => { void submit(); });
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          submit();
+          void submit();
         } else if (e.key === "Escape") {
           e.preventDefault();
           renderTrigger();
@@ -3237,11 +3225,11 @@ export class PureTasksView extends ItemView {
         cls: `pt-subtask-check ${sub.completed ? "is-checked" : ""}`,
         attr: { "aria-label": `Toggle subtask ${sub.title}` },
       });
-      cb.addEventListener("click", async (e) => {
+      cb.addEventListener("click", (e) => { void (async () => {
         e.stopPropagation();
         await toggleSubtask(this.app, task, sub);
         await this.refresh();
-      });
+      })(); });
       item.createSpan({ cls: "pt-subtask-text", text: sub.title });
     }
   }
@@ -3363,7 +3351,7 @@ export class PureTasksView extends ItemView {
           cell.removeClass("is-drag-over");
         }
       });
-      cell.addEventListener("drop", async (e) => {
+      cell.addEventListener("drop", (e) => { void (async () => {
         e.preventDefault();
         cell.removeClass("is-drag-over");
         const taskId = e.dataTransfer?.getData("text/plain");
@@ -3374,7 +3362,7 @@ export class PureTasksView extends ItemView {
         await updateTaskDue(this.app, dragged, cellISO);
         new Notice(`Rescheduled "${dragged.title}" to ${cellISO}`);
         await this.refresh();
-      });
+      })(); });
 
       const cellTop = cell.createDiv({ cls: "pt-cal-cell-top" });
       cellTop.createSpan({ cls: "pt-cal-day-num", text: String(cellDate.getDate()) });
@@ -3416,14 +3404,14 @@ export class PureTasksView extends ItemView {
           cls: `pt-cal-check ${t.completed ? "is-checked" : ""}`,
           attr: { "aria-label": `Complete ${t.title}` },
         });
-        cb.addEventListener("click", async (e) => {
+        cb.addEventListener("click", (e) => { void (async () => {
           e.stopPropagation();
           await toggleTaskComplete(this.app, t, this.plugin.settings.tasksFolder);
           if (!t.completed && t.recurrence) {
             new Notice(`Rescheduled "${t.title}" (${t.recurrence})`);
           }
           await this.refresh();
-        });
+        })(); });
 
         const textSpan = chip.createSpan({ cls: "pt-cal-chip-text", text: t.title });
         textSpan.addEventListener("click", () => {
@@ -3629,13 +3617,13 @@ export class PureTasksView extends ItemView {
         cls: `pt-check pt-check-p${task.priority} ${task.completed ? "is-checked" : ""}`,
         attr: { "aria-label": `Complete ${task.title}` },
       });
-      cb.addEventListener("click", async () => {
+      cb.addEventListener("click", () => { void (async () => {
         await toggleTaskComplete(this.app, task, this.plugin.settings.tasksFolder);
         if (!task.completed && task.recurrence) {
           new Notice(`Rescheduled "${task.title}" (${task.recurrence})`);
         }
         await this.refresh();
-      });
+      })(); });
 
       const tdTitle = tr.createEl("td", { cls: "pt-col-title" });
       const titleLine = tdTitle.createDiv({ cls: "pt-table-title-row" });
@@ -3656,10 +3644,10 @@ export class PureTasksView extends ItemView {
           attr: { type: "date" },
         });
         dateInput.value = task.dueDate || "";
-        dateInput.addEventListener("change", async () => {
+        dateInput.addEventListener("change", () => { void (async () => {
           await updateTaskDue(this.app, task, dateInput.value || null);
           await this.refresh();
-        });
+        })(); });
       } else {
         tdDue.setText(task.dueDate || "—");
       }
@@ -3681,11 +3669,11 @@ export class PureTasksView extends ItemView {
           const opt = sel.createEl("option", { text: PRIORITY_LABELS[lvl], attr: { value: String(lvl) } });
           if (task.priority === lvl) opt.selected = true;
         }
-        sel.addEventListener("change", async () => {
+        sel.addEventListener("change", () => { void (async () => {
           const val = Number(sel.value) as PriorityLevel;
           await updateTaskPriority(this.app, task, val);
           await this.refresh();
-        });
+        })(); });
       } else {
         tdPrio.setText(PRIORITY_LABELS[task.priority]);
       }
@@ -3695,7 +3683,7 @@ export class PureTasksView extends ItemView {
       const openBtn = actWrap.createEl("button", { cls: "pt-mini-btn", attr: { title: "Open note" } });
       setIcon(openBtn, "file-text");
       openBtn.addEventListener("click", () => {
-        this.app.workspace.openLinkText(task.filePath, "", false);
+        void this.app.workspace.openLinkText(task.filePath, "", false);
       });
 
       const delBtn = actWrap.createEl("button", {
@@ -3703,10 +3691,10 @@ export class PureTasksView extends ItemView {
         attr: { title: "Delete task" },
       });
       setIcon(delBtn, "trash-2");
-      delBtn.addEventListener("click", async () => {
+      delBtn.addEventListener("click", () => { void (async () => {
         await deleteTask(this.app, task);
         await this.refresh();
-      });
+      })(); });
     }
     this.renderInlineAddTask(bodyEl, this.getDefaultAddContext());
   }
@@ -3771,12 +3759,12 @@ export class PureTasksView extends ItemView {
       const delCirc = delBtn.createSpan({ cls: "pt-swipe-circ" });
       setIcon(delCirc, "trash-2");
       delBtn.createSpan({ cls: "pt-swipe-lbl", text: "Delete" });
-      delBtn.addEventListener("click", async (e) => {
+      delBtn.addEventListener("click", (e) => { void (async () => {
         e.stopPropagation();
         closeSwipe?.();
         await deleteTask(this.app, task);
         await this.refresh();
-      });
+      })(); });
     }
 
     const row = rowHost.createDiv({
@@ -3945,14 +3933,14 @@ export class PureTasksView extends ItemView {
         title: `${PRIORITY_LABELS[task.priority]} (right-click to change)`,
       },
     });
-    cb.addEventListener("click", async (e) => {
+    cb.addEventListener("click", (e) => { void (async () => {
       e.stopPropagation();
       await toggleTaskComplete(this.app, task, this.plugin.settings.tasksFolder);
       if (!task.completed && task.recurrence) {
         new Notice(`Rescheduled "${task.title}" (${task.recurrence})`);
       }
       await this.refresh();
-    });
+    })(); });
     cb.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       this.showPriorityMenu(e, task);

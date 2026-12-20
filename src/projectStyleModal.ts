@@ -182,13 +182,13 @@ export class ProjectStyleModal extends Modal {
     const cancelBtn = footer.createEl("button", { cls: "pt-btn", text: "Cancel" });
     const saveBtn = footer.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Save" });
 
-    resetBtn.addEventListener("click", async () => {
+    resetBtn.addEventListener("click", () => { void (async () => {
       delete this.plugin.settings.projectStyles[this.project.folderPath];
       await this.plugin.saveSettings();
       this.close();
-    });
+    })(); });
     cancelBtn.addEventListener("click", () => this.close());
-    saveBtn.addEventListener("click", async () => {
+    saveBtn.addEventListener("click", () => { void (async () => {
       if (!this.plugin.settings.projectStyles) this.plugin.settings.projectStyles = {};
       this.plugin.settings.projectStyles[this.project.folderPath] = {
         icon: this.selectedIcon,
@@ -196,6 +196,6 @@ export class ProjectStyleModal extends Modal {
       };
       await this.plugin.saveSettings();
       this.close();
-    });
+    })(); });
   }
 }

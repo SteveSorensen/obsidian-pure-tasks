@@ -269,11 +269,11 @@ export class QuickAddModal extends Modal {
     };
 
     cancelBtn.addEventListener("click", () => this.close());
-    addBtn.addEventListener("click", submit);
+    addBtn.addEventListener("click", () => { void submit(); });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        submit();
+        void submit();
       }
     });
 

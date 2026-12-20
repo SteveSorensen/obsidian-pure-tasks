@@ -451,17 +451,17 @@ export class FilterEditorModal extends Modal {
     const footer = contentEl.createDiv({ cls: "pt-modal-footer" });
     if (isSavedExisting && this.onDelete) {
       const delBtn = footer.createEl("button", { cls: "pt-btn pt-btn-danger", text: "Delete" });
-      delBtn.addEventListener("click", async () => {
+      delBtn.addEventListener("click", () => { void (async () => {
         await this.onDelete!(this.existing!.id);
         this.close();
-      });
+      })(); });
       footer.createDiv({ cls: "pt-flex-1" });
     }
     const cancelBtn = footer.createEl("button", { cls: "pt-btn", text: "Cancel" });
     const saveBtn = footer.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Save Filter" });
 
     cancelBtn.addEventListener("click", () => this.close());
-    saveBtn.addEventListener("click", async () => {
+    saveBtn.addEventListener("click", () => { void (async () => {
       if (!this.name.trim()) {
         new Notice("Please enter a filter name.");
         nameInput.focus();
@@ -469,6 +469,6 @@ export class FilterEditorModal extends Modal {
       }
       await this.onSave(this.buildDraft());
       this.close();
-    });
+    })(); });
   }
 }

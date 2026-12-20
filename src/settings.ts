@@ -16,7 +16,7 @@ export class PureTasksSettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
-    new Setting(containerEl).setName("Pure Tasks").setHeading();
+    new Setting(containerEl).setName("General").setHeading();
 
     new Setting(containerEl)
       .setName("Tasks folder")
@@ -74,18 +74,6 @@ export class PureTasksSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.autoTitleCase ?? true)
           .onChange(async (value) => {
             this.plugin.settings.autoTitleCase = value;
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName("Apple Reminders sync script (macOS)")
-      .setDesc("Local Python script run by the 'Sync Today → Reminders' button on macOS.")
-      .addText((text) =>
-        text
-          .setValue(this.plugin.settings.remindersSyncScript)
-          .onChange(async (value) => {
-            this.plugin.settings.remindersSyncScript = value.trim();
             await this.plugin.saveSettings();
           })
       );
@@ -212,7 +200,7 @@ export class PureTasksSettingTab extends PluginSettingTab {
                 populateModelDropdown([]);
               } else {
                 this.modelFetchTimer = window.setTimeout(() => {
-                  fetchModelsForCurrentKey(true);
+                  void fetchModelsForCurrentKey(true);
                 }, 600);
               }
             });
@@ -234,13 +222,13 @@ export class PureTasksSettingTab extends PluginSettingTab {
             .setIcon("refresh-cw")
             .setTooltip("Refresh available models")
             .onClick(() => {
-              fetchModelsForCurrentKey(true);
+              void fetchModelsForCurrentKey(true);
             })
         );
 
       // Initial populate (or live fetch if key already saved)
       if ((this.plugin.settings.aiApiKey || "").trim()) {
-        fetchModelsForCurrentKey(false);
+        void fetchModelsForCurrentKey(false);
       } else {
         populateModelDropdown([]);
       }

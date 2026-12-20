@@ -238,7 +238,7 @@ export class TaskDetailModal extends Modal {
     setIcon(openNoteBtn, "file-text");
     openNoteBtn.addEventListener("click", () => {
       this.close();
-      this.app.workspace.openLinkText(task.filePath, "", false);
+      void this.app.workspace.openLinkText(task.filePath, "", false);
     });
 
     const delBtn = topActs.createEl("button", {
@@ -246,11 +246,11 @@ export class TaskDetailModal extends Modal {
       attr: { title: "Delete task", "aria-label": "Delete task" },
     });
     setIcon(delBtn, "trash-2");
-    delBtn.addEventListener("click", async () => {
+    delBtn.addEventListener("click", () => { void (async () => {
       await deleteTask(this.app, task);
       this.close();
       await this.onChanged();
-    });
+    })(); });
 
 
 
@@ -265,13 +265,13 @@ export class TaskDetailModal extends Modal {
       cls: `pt-check pt-check-p${task.priority} ${task.completed ? "is-checked" : ""}`,
       attr: { "aria-label": `Complete ${task.title}` },
     });
-    cb.addEventListener("click", async () => {
+    cb.addEventListener("click", () => { void (async () => {
       await toggleTaskComplete(this.app, task);
       if (!task.completed && task.recurrence) {
         new Notice(`Rescheduled "${task.title}" (${task.recurrence})`);
       }
       await this.reloadTask();
-    });
+    })(); });
 
     const titleInput = titleRow.createEl("input", {
       cls: `pt-detail-title-input ${task.completed ? "is-done" : ""}`,
@@ -308,10 +308,10 @@ export class TaskDetailModal extends Modal {
           cls: `pt-subtask-check ${sub.completed ? "is-checked" : ""}`,
           attr: { "aria-label": `Toggle subtask ${sub.title}` },
         });
-        sCb.addEventListener("click", async () => {
+        sCb.addEventListener("click", () => { void (async () => {
           await toggleSubtask(this.app, task, sub);
           await this.reloadTask();
-        });
+        })(); });
         const sText = sRow.createSpan({ cls: "pt-subtask-text" });
         void MarkdownRenderer.render(this.app, sub.title, sText, task.filePath, this.mdComponent);
       }
@@ -338,11 +338,11 @@ export class TaskDetailModal extends Modal {
         this.addingSubtask = false;
         this.render();
       });
-      saveSub.addEventListener("click", submitSub);
+      saveSub.addEventListener("click", () => { void submitSub(); });
       subInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          submitSub();
+          void submitSub();
         } else if (e.key === "Escape") {
           this.addingSubtask = false;
           this.render();
@@ -436,28 +436,28 @@ export class TaskDetailModal extends Modal {
           const noteActs = sugBox.createDiv({ cls: "pt-ai-note-acts" });
           if (this.noteBody.trim()) {
             const appendBtn = noteActs.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Append to Note" });
-            appendBtn.addEventListener("click", async () => {
+            appendBtn.addEventListener("click", () => { void (async () => {
               const combined = `${this.noteBody.trim()}\n\n${res.noteContent!}`;
               await writeTaskNoteBody(this.app, this.task, combined);
               this.aiResult = { ...res, noteContent: undefined };
               if (!this.aiResult.subtasks?.length && !this.aiResult.tags?.length) this.aiResult = null;
               await this.reloadTask();
-            });
+            })(); });
             const replaceBtn = noteActs.createEl("button", { cls: "pt-btn", text: "Replace Note" });
-            replaceBtn.addEventListener("click", async () => {
+            replaceBtn.addEventListener("click", () => { void (async () => {
               await writeTaskNoteBody(this.app, this.task, res.noteContent!);
               this.aiResult = { ...res, noteContent: undefined };
               if (!this.aiResult.subtasks?.length && !this.aiResult.tags?.length) this.aiResult = null;
               await this.reloadTask();
-            });
+            })(); });
           } else {
             const insertBtn = noteActs.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Insert into Note" });
-            insertBtn.addEventListener("click", async () => {
+            insertBtn.addEventListener("click", () => { void (async () => {
               await writeTaskNoteBody(this.app, this.task, res.noteContent!);
               this.aiResult = { ...res, noteContent: undefined };
               if (!this.aiResult.subtasks?.length && !this.aiResult.tags?.length) this.aiResult = null;
               await this.reloadTask();
-            });
+            })(); });
           }
         }
 
@@ -465,18 +465,18 @@ export class TaskDetailModal extends Modal {
           const subHead = sugBox.createDiv({ cls: "pt-ai-sub-section-head" });
           subHead.createSpan({ text: "Suggested Sub-tasks" });
           const addAllSub = subHead.createEl("button", { cls: "pt-link-btn", text: "Add all" });
-          addAllSub.addEventListener("click", async () => {
+          addAllSub.addEventListener("click", () => { void (async () => {
             const toAdd = [...(res.subtasks || [])];
             this.aiResult = { ...res, subtasks: undefined };
             if (!this.aiResult.noteContent && !this.aiResult.tags?.length) this.aiResult = null;
             for (const s of toAdd) await addSubtask(this.app, this.task, s);
             await this.reloadTask();
-          });
+          })(); });
           for (const s of res.subtasks) {
             const itemBtn = sugBox.createEl("button", { cls: "pt-ai-suggest-item" });
             itemBtn.createSpan({ cls: "pt-ai-suggest-plus", text: "+" });
             itemBtn.createSpan({ text: s });
-            itemBtn.addEventListener("click", async () => {
+            itemBtn.addEventListener("click", () => { void (async () => {
               const remaining = (res.subtasks || []).filter((x) => x !== s);
               this.aiResult = { ...res, subtasks: remaining.length ? remaining : undefined };
               if (!this.aiResult.noteContent && !this.aiResult.subtasks?.length && !this.aiResult.tags?.length) {
@@ -484,7 +484,7 @@ export class TaskDetailModal extends Modal {
               }
               await addSubtask(this.app, this.task, s);
               await this.reloadTask();
-            });
+            })(); });
           }
         }
 
@@ -492,17 +492,17 @@ export class TaskDetailModal extends Modal {
           const tagHead = sugBox.createDiv({ cls: "pt-ai-sub-section-head" });
           tagHead.createSpan({ text: "Suggested Tags" });
           const addAllTags = tagHead.createEl("button", { cls: "pt-link-btn", text: "Add all" });
-          addAllTags.addEventListener("click", async () => {
+          addAllTags.addEventListener("click", () => { void (async () => {
             const nextTags = Array.from(new Set([...this.task.tags, ...(res.tags || [])]));
             this.aiResult = { ...res, tags: undefined };
             if (!this.aiResult.noteContent && !this.aiResult.subtasks?.length) this.aiResult = null;
             await updateTaskTags(this.app, this.task, nextTags);
             await this.reloadTask();
-          });
+          })(); });
           const tagChips = sugBox.createDiv({ cls: "pt-tag-suggestions" });
           for (const tg of res.tags) {
             const tBtn = tagChips.createEl("button", { cls: "pt-tag-sug", text: `+ #${tg}` });
-            tBtn.addEventListener("click", async () => {
+            tBtn.addEventListener("click", () => { void (async () => {
               const remaining = (res.tags || []).filter((x) => x !== tg);
               this.aiResult = { ...res, tags: remaining.length ? remaining : undefined };
               if (!this.aiResult.noteContent && !this.aiResult.subtasks?.length && !this.aiResult.tags?.length) {
@@ -510,7 +510,7 @@ export class TaskDetailModal extends Modal {
               }
               await updateTaskTags(this.app, this.task, Array.from(new Set([...this.task.tags, tg])));
               await this.reloadTask();
-            });
+            })(); });
           }
         }
       }
@@ -629,11 +629,11 @@ export class TaskDetailModal extends Modal {
             .setTitle(p.name)
             .setIcon(p.icon || (p.isInbox ? "inbox" : "hash"))
             .setChecked(p.folderPath === task.projectFolder)
-            .onClick(async () => {
+            .onClick(() => { void (async () => {
               if (p.folderPath === task.projectFolder) return;
               const nextPath = await moveTask(this.app, task, p.folderPath, task.section);
               await this.reloadTask(nextPath);
-            })
+            })(); })
         );
       }
       menu.showAtMouseEvent(e);
@@ -661,13 +661,13 @@ export class TaskDetailModal extends Modal {
       tInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          saveT();
+          void saveT();
         } else if (e.key === "Escape") {
           this.addingType = false;
           this.render();
         }
       });
-      tInput.addEventListener("blur", saveT);
+      tInput.addEventListener("blur", () => { void saveT(); });
       window.setTimeout(() => tInput.focus(), 10);
     } else {
       const typeBtn = typeField.createEl("button", { cls: "pt-detail-row-btn" });
@@ -690,10 +690,10 @@ export class TaskDetailModal extends Modal {
               .setTitle(val)
               .setIcon("layers")
               .setChecked(task.section.toLowerCase() === val.toLowerCase())
-              .onClick(async () => {
+              .onClick(() => { void (async () => {
                 await updateTaskType(this.app, task, val);
                 await this.reloadTask();
-              })
+              })(); })
           );
         }
         if (sortedTypes.length > 0) menu.addSeparator();
@@ -705,10 +705,10 @@ export class TaskDetailModal extends Modal {
         );
         if (task.section) {
           menu.addItem((item) =>
-            item.setTitle("Clear type").setIcon("x-circle").onClick(async () => {
+            item.setTitle("Clear type").setIcon("x-circle").onClick(() => { void (async () => {
               await updateTaskType(this.app, task, null);
               await this.reloadTask();
-            })
+            })(); })
           );
         }
         menu.showAtMouseEvent(e);
@@ -770,10 +770,10 @@ export class TaskDetailModal extends Modal {
             .setTitle(st)
             .setIcon("circle")
             .setChecked(task.status === st)
-            .onClick(async () => {
+            .onClick(() => { void (async () => {
               await updateTaskStatus(this.app, task, st);
               await this.reloadTask();
-            })
+            })(); })
         );
       }
       menu.showAtMouseEvent(e);
@@ -794,10 +794,10 @@ export class TaskDetailModal extends Modal {
             .setTitle(PRIORITY_LABELS[lvl])
             .setIcon("circle-dot")
             .setChecked(task.priority === lvl)
-            .onClick(async () => {
+            .onClick(() => { void (async () => {
               await updateTaskPriority(this.app, task, lvl);
               await this.reloadTask();
-            })
+            })(); })
         );
       }
       menu.showAtMouseEvent(e);
@@ -818,7 +818,7 @@ export class TaskDetailModal extends Modal {
       });
       setIcon(aiTagBtn, "sparkles");
       if (this.aiTagLoading) aiTagBtn.disabled = true;
-      aiTagBtn.addEventListener("click", async () => {
+      aiTagBtn.addEventListener("click", () => { void (async () => {
         this.aiTagLoading = true;
         this.render();
         try {
@@ -838,7 +838,7 @@ export class TaskDetailModal extends Modal {
           this.aiTagLoading = false;
           this.render();
         }
-      });
+      })(); });
     }
     const addTagIconBtn = tagHeadActs.createEl("button", {
       cls: "pt-mini-btn",
@@ -859,11 +859,11 @@ export class TaskDetailModal extends Modal {
         text: "×",
         attr: { title: `Remove #${tag}`, "aria-label": `Remove ${tag}` },
       });
-      rm.addEventListener("click", async () => {
+      rm.addEventListener("click", () => { void (async () => {
         const nextTags = task.tags.filter((x) => x !== tag);
         await updateTaskTags(this.app, task, nextTags);
         await this.reloadTask();
-      });
+      })(); });
     }
 
     if (this.aiTagLoading) {
@@ -874,12 +874,12 @@ export class TaskDetailModal extends Modal {
       aiTagHead.createSpan({ text: "AI Tags" });
       const aiTagActs = aiTagHead.createDiv({ cls: "pt-ai-suggest-head-acts" });
       const addAllBtn = aiTagActs.createEl("button", { cls: "pt-link-btn", text: "Add all" });
-      addAllBtn.addEventListener("click", async () => {
+      addAllBtn.addEventListener("click", () => { void (async () => {
         const nextTags = Array.from(new Set([...task.tags, ...this.aiTagSuggestions]));
         this.aiTagSuggestions = [];
         await updateTaskTags(this.app, task, nextTags);
         await this.reloadTask();
-      });
+      })(); });
       const dismissBtn = aiTagActs.createEl("button", { cls: "pt-link-btn", text: "×" });
       dismissBtn.addEventListener("click", () => {
         this.aiTagSuggestions = [];
@@ -888,11 +888,11 @@ export class TaskDetailModal extends Modal {
       const sugWrap = aiTagBox.createDiv({ cls: "pt-tag-suggestions" });
       for (const tg of this.aiTagSuggestions) {
         const sBtn = sugWrap.createEl("button", { cls: "pt-tag-sug", text: `+ #${tg}` });
-        sBtn.addEventListener("click", async () => {
+        sBtn.addEventListener("click", () => { void (async () => {
           this.aiTagSuggestions = this.aiTagSuggestions.filter((x) => x !== tg);
           await updateTaskTags(this.app, task, Array.from(new Set([...task.tags, tg])));
           await this.reloadTask();
-        });
+        })(); });
       }
     }
 
@@ -928,7 +928,7 @@ export class TaskDetailModal extends Modal {
       tagInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          commitTag(tagInput.value);
+          void commitTag(tagInput.value);
         } else if (e.key === "Escape") {
           this.addingTag = false;
           this.render();
@@ -965,7 +965,7 @@ export class TaskDetailModal extends Modal {
         value: task.recurrence || "",
       },
     });
-    nlInput.addEventListener("keydown", async (e) => {
+    nlInput.addEventListener("keydown", (e) => { void (async () => {
       if (e.key !== "Enter") return;
       e.preventDefault();
       const raw = nlInput.value.trim();
@@ -977,7 +977,7 @@ export class TaskDetailModal extends Modal {
         recurrence: parsed.recurrence ?? (raw.toLowerCase().startsWith("every ") ? raw : task.recurrence),
       });
       await this.reloadTask();
-    });
+    })(); });
 
     // Quick Presets
     const presetsWrap = picker.createDiv({ cls: "pt-dp-presets" });
@@ -996,10 +996,10 @@ export class TaskDetailModal extends Modal {
       ico.style.color = p.color;
       btn.createSpan({ cls: "pt-dp-preset-label", text: p.label });
       if (p.sub) btn.createSpan({ cls: "pt-dp-preset-sub", text: p.sub });
-      btn.addEventListener("click", async () => {
+      btn.addEventListener("click", () => { void (async () => {
         await updateTaskSchedule(this.app, task, { dueDate: p.date });
         await this.reloadTask();
-      });
+      })(); });
     }
 
     // Mini Month Calendar
@@ -1062,10 +1062,10 @@ export class TaskDetailModal extends Modal {
         cls: `pt-dp-day ${isOutside ? "is-outside" : ""} ${isCellToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""}`,
         text: String(cellDate.getDate()),
       });
-      dayBtn.addEventListener("click", async () => {
+      dayBtn.addEventListener("click", () => { void (async () => {
         await updateTaskSchedule(this.app, task, { dueDate: cellISO });
         await this.reloadTask();
-      });
+      })(); });
     }
 
     // Footer: Clean Todoist-style Time + Repeat buttons
@@ -1080,11 +1080,11 @@ export class TaskDetailModal extends Modal {
         cls: "pt-dp-time-input",
         attr: { type: "time", value: task.dueTime || "09:00" },
       });
-      timeInput.addEventListener("change", async () => {
+      timeInput.addEventListener("change", () => { void (async () => {
         this.editingTime = false;
         await updateTaskSchedule(this.app, task, { dueTime: timeInput.value || null });
         await this.reloadTask();
-      });
+      })(); });
       timeInput.addEventListener("blur", () => {
         this.editingTime = false;
         this.render();
@@ -1101,10 +1101,10 @@ export class TaskDetailModal extends Modal {
       });
       if (task.dueTime) {
         const clearTime = timeRow.createEl("button", { cls: "pt-dp-clear-x", text: "×", attr: { title: "Clear time" } });
-        clearTime.addEventListener("click", async () => {
+        clearTime.addEventListener("click", () => { void (async () => {
           await updateTaskSchedule(this.app, task, { dueTime: null });
           await this.reloadTask();
-        });
+        })(); });
       }
     }
 
@@ -1133,13 +1133,13 @@ export class TaskDetailModal extends Modal {
           item
             .setTitle(p.label)
             .setChecked(task.recurrence?.toLowerCase() === p.rule.toLowerCase())
-            .onClick(async () => {
+            .onClick(() => { void (async () => {
               await updateTaskSchedule(this.app, task, {
                 dueDate: task.dueDate || today,
                 recurrence: p.rule,
               });
               await this.reloadTask();
-            })
+            })(); })
         );
       }
       menu.addSeparator();
@@ -1164,10 +1164,10 @@ export class TaskDetailModal extends Modal {
     });
     if (task.recurrence) {
       const clearRep = repRow.createEl("button", { cls: "pt-dp-clear-x", text: "×", attr: { title: "Clear repeat" } });
-      clearRep.addEventListener("click", async () => {
+      clearRep.addEventListener("click", () => { void (async () => {
         await updateTaskSchedule(this.app, task, { recurrence: null });
         await this.reloadTask();
-      });
+      })(); });
     }
   }
 }
@@ -1525,9 +1525,9 @@ class CustomRepeatModal extends Modal {
     const cancelBtn = footer.createEl("button", { cls: "pt-btn", text: "Cancel" });
     const saveBtn = footer.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Save" });
     cancelBtn.addEventListener("click", () => this.close());
-    saveBtn.addEventListener("click", async () => {
+    saveBtn.addEventListener("click", () => { void (async () => {
       await this.onSave(this.buildRule());
       this.close();
-    });
+    })(); });
   }
 }

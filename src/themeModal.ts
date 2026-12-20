@@ -73,11 +73,11 @@ export class ThemePickerModal extends Modal {
       const skel2 = miniBody.createDiv({ cls: "pt-theme-skel-row" });
       skel2.createSpan({ cls: "pt-theme-skel-line pt-theme-skel-short" });
 
-      card.addEventListener("click", async () => {
+      card.addEventListener("click", () => { void (async () => {
         this.plugin.settings.theme = t.id;
         await this.plugin.saveSettings();
         this.close();
-      });
+      })(); });
     }
   }
 }

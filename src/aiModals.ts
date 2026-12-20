@@ -75,7 +75,7 @@ export class BrainDumpModal extends Modal {
     });
     if (this.loading) extractBtn.disabled = true;
 
-    extractBtn.addEventListener("click", async () => {
+    extractBtn.addEventListener("click", () => { void (async () => {
       if (!this.rawText.trim()) {
         new Notice("Paste some notes first.");
         return;
@@ -101,7 +101,7 @@ export class BrainDumpModal extends Modal {
         this.loading = false;
         this.renderModal();
       }
-    });
+    })(); });
 
     if (this.drafts.length > 0) {
       const listEl = contentEl.createDiv({ cls: "pt-ai-drafts" });
@@ -146,7 +146,7 @@ export class BrainDumpModal extends Modal {
         text: `Create ${this.drafts.filter((x) => x.selected).length} Tasks`,
       });
       cancelBtn.addEventListener("click", () => this.close());
-      createBtn.addEventListener("click", async () => {
+      createBtn.addEventListener("click", () => { void (async () => {
         const selected = this.drafts.filter((x) => x.selected && x.title.trim());
         if (selected.length === 0) return;
         createBtn.disabled = true;
@@ -189,7 +189,7 @@ export class BrainDumpModal extends Modal {
         new Notice(`Created ${selected.length} ${selected.length === 1 ? "task" : "tasks"}.`);
         await this.onCreated();
         this.close();
-      });
+      })(); });
     }
   }
 }
@@ -273,11 +273,11 @@ export class AiFilterPromptModal extends Modal {
     };
 
     cancelBtn.addEventListener("click", () => this.close());
-    genBtn.addEventListener("click", run);
+    genBtn.addEventListener("click", () => { void run(); });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        run();
+        void run();
       }
     });
     window.setTimeout(() => input.focus(), 10);

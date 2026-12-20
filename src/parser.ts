@@ -96,7 +96,7 @@ export async function readCompletionHistory(
   try {
     if (await app.vault.adapter.exists(histPath)) {
       const raw = await app.vault.adapter.read(histPath);
-      const parsed = JSON.parse(raw);
+      const parsed: unknown = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed as CompletionLogEntry[];
     }
   } catch {
@@ -488,7 +488,7 @@ export async function toggleTaskComplete(
   if (task.isYamlNote) {
     const today = todayISO();
     const completingNow = !task.completed;
-    await app.fileManager.processFrontMatter(file, (fm) => {
+    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
       if (completingNow && task.recurrence) {
         const nextDue = computeNextOccurrence(task.dueDate, task.recurrence);
         if (nextDue) {
@@ -551,7 +551,7 @@ export async function updateTaskDue(app: App, task: PureTask, newDueDate: string
   const file = app.vault.getAbstractFileByPath(task.filePath);
   if (!(file instanceof TFile) || !task.isYamlNote) return;
 
-  await app.fileManager.processFrontMatter(file, (fm) => {
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
     if (newDueDate) {
       fm.due = newDueDate;
     } else {
@@ -564,7 +564,7 @@ export async function updateTaskStatus(app: App, task: PureTask, status: TaskSta
   const file = app.vault.getAbstractFileByPath(task.filePath);
   if (!(file instanceof TFile) || !task.isYamlNote) return;
 
-  await app.fileManager.processFrontMatter(file, (fm) => {
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
     fm.status = status;
   });
 }
@@ -573,7 +573,7 @@ export async function updateTaskPriority(app: App, task: PureTask, priority: Pri
   const file = app.vault.getAbstractFileByPath(task.filePath);
   if (!(file instanceof TFile) || !task.isYamlNote) return;
 
-  await app.fileManager.processFrontMatter(file, (fm) => {
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
     fm.priority = formatPriorityValue(priority);
   });
 }
@@ -586,7 +586,7 @@ export async function updateTaskSchedule(
   const file = app.vault.getAbstractFileByPath(task.filePath);
   if (!(file instanceof TFile) || !task.isYamlNote) return;
 
-  await app.fileManager.processFrontMatter(file, (fm) => {
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
     if (opts.dueDate !== undefined) {
       if (opts.dueDate) fm.due = opts.dueDate;
       else delete fm.due;
@@ -607,7 +607,7 @@ export async function updateTaskTags(app: App, task: PureTask, tags: string[]): 
   if (!(file instanceof TFile) || !task.isYamlNote) return;
   const clean = Array.from(new Set(tags.map((t) => t.trim().replace(/^#/, "")).filter(Boolean)));
 
-  await app.fileManager.processFrontMatter(file, (fm) => {
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
     if (clean.length > 0) {
       fm.tags = clean;
     } else {
@@ -632,7 +632,7 @@ export async function renameTask(app: App, task: PureTask, newTitle: string): Pr
     }
     await app.fileManager.renameFile(file, newPath);
   }
-  await app.fileManager.processFrontMatter(file, (fm) => {
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
     if (fm.title !== undefined) fm.title = trimmed;
   });
   return file.path;
@@ -694,7 +694,7 @@ export async function updateTaskType(app: App, task: PureTask, newType: string |
   const file = app.vault.getAbstractFileByPath(task.filePath);
   if (!(file instanceof TFile) || !task.isYamlNote) return;
 
-  await app.fileManager.processFrontMatter(file, (fm) => {
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
     const useSection = fm.section !== undefined && fm.type === undefined;
     if (newType && newType.trim()) {
       if (useSection) {
@@ -774,7 +774,7 @@ export async function createOrMergeTaskNote(
     });
 
     if (existing) {
-      await app.fileManager.processFrontMatter(existing, (fm) => {
+      await app.fileManager.processFrontMatter(existing, (fm: Record<string, unknown>) => {
         if (section) {
           const useSection = fm.section !== undefined && fm.type === undefined;
           if (useSection) fm.section = section;
@@ -881,7 +881,7 @@ export async function moveTask(
     await app.fileManager.renameFile(file, newPath);
   }
 
-  await app.fileManager.processFrontMatter(file, (fm) => {
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
     const useSection = fm.section !== undefined && fm.type === undefined;
     if (targetSection && targetSection !== "General") {
       if (useSection) fm.section = targetSection;
@@ -940,7 +940,7 @@ export async function convertSectionToProject(
 
   for (const file of matchingFiles) {
     await moveFileToFolder(app, file, targetFolder);
-    await app.fileManager.processFrontMatter(file, (fm) => {
+    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
       delete fm.section;
       delete fm.type;
     });
@@ -975,7 +975,7 @@ export async function moveSectionToProject(
 
   for (const file of matchingFiles) {
     await moveFileToFolder(app, file, cleanTarget);
-    await app.fileManager.processFrontMatter(file, (fm) => {
+    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
       const useSection = fm.section !== undefined && fm.type === undefined;
       if (useSection) fm.section = sectionName;
       else fm.type = sectionName;
@@ -1003,7 +1003,7 @@ export async function moveProjectToColumn(
 
   for (const file of files) {
     await moveFileToFolder(app, file, cleanTarget);
-    await app.fileManager.processFrontMatter(file, (fm) => {
+    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
       const useSection = fm.section !== undefined && fm.type === undefined;
       if (useSection) fm.section = sourceProjectName;
       else fm.type = sourceProjectName;
