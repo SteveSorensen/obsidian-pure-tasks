@@ -350,6 +350,7 @@ export class FilterEditorModal extends Modal {
         { val: "project", text: "Project" },
         { val: "priority", text: "Priority" },
         { val: "dueDate", text: "Due Date" },
+        { val: "tag", text: "Tag" },
       ],
       (v) => (this.defaultGroupMode = v as GroupMode | "")
     );

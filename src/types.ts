@@ -107,7 +107,7 @@ export const ACCENT_PRESETS: Array<{ name: string; hex: string }> = [
 export type SmartViewType = "today" | "scheduled" | "all" | "inbox";
 export type LayoutMode = "list" | "board" | "calendar" | "table";
 export type SortMode = "default" | "priority" | "dueDate" | "title";
-export type GroupMode = "default" | "none" | "project" | "priority" | "dueDate";
+export type GroupMode = "default" | "none" | "project" | "priority" | "dueDate" | "tag";
 export type DateFilterMode = "all" | "overdue" | "today" | "week" | "nodate";
 export type PriorityFilterMode = "all" | "4" | "3" | "2" | "1" | "0";
 

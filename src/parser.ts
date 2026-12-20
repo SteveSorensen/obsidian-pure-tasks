@@ -585,7 +585,7 @@ export async function createTaskNote(
   app: App,
   folderPath: string,
   section: string,
-  task: Pick<PureTask, "title" | "dueDate" | "dueTime" | "recurrence" | "priority">,
+  task: Pick<PureTask, "title" | "dueDate" | "dueTime" | "recurrence" | "priority"> & { tags?: string[] },
   bodyNotes: string[] = []
 ): Promise<string> {
   const cleanFolder = folderPath.replace(/\/+$/, "");
@@ -606,6 +606,15 @@ export async function createTaskNote(
   if (task.dueTime) fmLines.push(`due_time: "${task.dueTime}"`);
   if (task.recurrence) fmLines.push(`recurrence: ${task.recurrence}`);
   if (task.priority > 0) fmLines.push(`priority: ${formatPriorityValue(task.priority)}`);
+  const cleanTags = Array.from(
+    new Set((task.tags ?? []).map((t) => t.trim().replace(/^#/, "")).filter(Boolean))
+  );
+  if (cleanTags.length > 0) {
+    fmLines.push("tags:");
+    for (const tag of cleanTags) {
+      fmLines.push(`  - ${tag}`);
+    }
+  }
   fmLines.push("---", "");
 
   if (bodyNotes.length > 0) {

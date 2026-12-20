@@ -30,6 +30,7 @@ import {
   toggleTaskComplete,
   updateTaskDue,
   updateTaskPriority,
+  updateTaskTags,
   updateTaskType,
 } from "./parser";
 import { addDays, formatDateISO, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
@@ -919,6 +920,7 @@ export class PureTasksView extends ItemView {
         { val: "project", text: "Project" },
         { val: "priority", text: "Priority" },
         { val: "dueDate", text: "Due Date" },
+        { val: "tag", text: "Tag" },
       ],
       (v) => (this.groupMode = v as GroupMode)
     );
@@ -1354,11 +1356,43 @@ export class PureTasksView extends ItemView {
       targetSection: string;
       targetDueDate?: string | null;
       targetPriority?: PriorityLevel;
+      targetTag?: string | null;
       items: PureTask[];
     }
     const groups = new Map<string, GroupBucket>();
 
     for (const t of list) {
+      if (this.groupMode === "tag") {
+        if (t.tags.length === 0) {
+          const key = "__untagged__";
+          if (!groups.has(key)) {
+            groups.set(key, {
+              label: "Untagged",
+              targetProjectFolder: t.projectFolder,
+              targetSection: "",
+              targetTag: null,
+              items: [],
+            });
+          }
+          groups.get(key)!.items.push(t);
+        } else {
+          for (const tag of t.tags) {
+            const key = tag.toLowerCase();
+            if (!groups.has(key)) {
+              groups.set(key, {
+                label: `#${tag}`,
+                targetProjectFolder: t.projectFolder,
+                targetSection: "",
+                targetTag: tag,
+                items: [],
+              });
+            }
+            groups.get(key)!.items.push(t);
+          }
+        }
+        continue;
+      }
+
       let groupKey = "";
       if (this.groupMode === "none") {
         groupKey = "All";
@@ -1392,6 +1426,15 @@ export class PureTasksView extends ItemView {
       groups.get(groupKey)!.items.push(t);
     }
 
+    const orderedBuckets =
+      this.groupMode === "tag"
+        ? Array.from(groups.values()).sort((a, b) => {
+            if (a.targetTag === null) return 1;
+            if (b.targetTag === null) return -1;
+            return a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
+          })
+        : Array.from(groups.values());
+
     const attachDropTarget = (el: HTMLElement, bucket: GroupBucket) => {
       if (this.groupMode === "none") return;
       el.addEventListener("dragover", (e) => {
@@ -1411,6 +1454,30 @@ export class PureTasksView extends ItemView {
         if (!taskId) return;
         const dragged = this.tasks.find((x) => x.id === taskId);
         if (!dragged || !dragged.isYamlNote) return;
+
+        if (this.groupMode === "tag") {
+          if (bucket.targetTag === null) {
+            if (dragged.tags.length > 0) {
+              await updateTaskTags(this.app, dragged, []);
+              new Notice(`Removed tags from "${dragged.title}"`);
+              await this.refresh();
+            }
+          } else if (bucket.targetTag) {
+            const alreadyHas = dragged.tags.some(
+              (x) => x.toLowerCase() === bucket.targetTag!.toLowerCase()
+            );
+            if (!alreadyHas) {
+              const nextTags =
+                dragged.tags.length <= 1
+                  ? [bucket.targetTag]
+                  : [...dragged.tags, bucket.targetTag];
+              await updateTaskTags(this.app, dragged, nextTags);
+              new Notice(`Tagged "${dragged.title}" with #${bucket.targetTag}`);
+              await this.refresh();
+            }
+          }
+          return;
+        }
 
         if (this.groupMode === "priority") {
           if (bucket.targetPriority !== undefined && dragged.priority !== bucket.targetPriority) {
@@ -1451,7 +1518,7 @@ export class PureTasksView extends ItemView {
 
     if (this.layout === "board") {
       const board = bodyEl.createDiv({ cls: "pt-board" });
-      for (const bucket of groups.values()) {
+      for (const bucket of orderedBuckets) {
         const col = board.createDiv({ cls: "pt-board-col" });
         const colHead = col.createDiv({ cls: "pt-board-head" });
         colHead.createSpan({ text: bucket.label });
@@ -1469,10 +1536,10 @@ export class PureTasksView extends ItemView {
     }
 
     // List view
-    for (const bucket of groups.values()) {
+    for (const bucket of orderedBuckets) {
       const sec = bodyEl.createDiv({ cls: "pt-section" });
       attachDropTarget(sec, bucket);
-      if (this.groupMode !== "none" && (groups.size > 1 || this.filter.kind === "project")) {
+      if (this.groupMode !== "none" && (orderedBuckets.length > 1 || this.filter.kind === "project" || this.groupMode === "tag")) {
         const secHead = sec.createDiv({ cls: "pt-section-head" });
         secHead.createSpan({ text: bucket.label });
         secHead.createSpan({ cls: "pt-section-count", text: String(bucket.items.length) });
@@ -1490,15 +1557,19 @@ export class PureTasksView extends ItemView {
     section: string;
     dueDate: string | null;
     priority: PriorityLevel;
+    tags: string[];
   } {
     let projectFolder = `${this.plugin.settings.tasksFolder}/Inbox`;
     let dueDate: string | null = null;
+    const tags: string[] = [];
     if (this.filter.kind === "project") {
       projectFolder = this.filter.folderPath;
     } else if (this.filter.kind === "smart" && this.filter.smart === "today") {
       dueDate = todayISO();
+    } else if (this.filter.kind === "tag") {
+      tags.push(this.filter.tag);
     }
-    return { projectFolder, section: "", dueDate, priority: 0 };
+    return { projectFolder, section: "", dueDate, priority: 0, tags };
   }
 
   private getBucketAddContext(bucket: {
@@ -1506,15 +1577,20 @@ export class PureTasksView extends ItemView {
     targetSection: string;
     targetDueDate?: string | null;
     targetPriority?: PriorityLevel;
+    targetTag?: string | null;
   }): {
     projectFolder: string;
     section: string;
     dueDate: string | null;
     priority: PriorityLevel;
+    tags: string[];
   } {
     const base = this.getDefaultAddContext();
     const projectFolder =
-      this.groupMode === "none" || this.groupMode === "priority" || this.groupMode === "dueDate"
+      this.groupMode === "none" ||
+      this.groupMode === "priority" ||
+      this.groupMode === "dueDate" ||
+      this.groupMode === "tag"
         ? base.projectFolder
         : bucket.targetProjectFolder || base.projectFolder;
     const section =
@@ -1523,7 +1599,13 @@ export class PureTasksView extends ItemView {
       bucket.targetDueDate !== undefined ? bucket.targetDueDate : base.dueDate;
     const priority =
       bucket.targetPriority !== undefined ? bucket.targetPriority : base.priority;
-    return { projectFolder, section, dueDate, priority };
+    const tags =
+      bucket.targetTag !== undefined
+        ? bucket.targetTag
+          ? [bucket.targetTag]
+          : []
+        : base.tags;
+    return { projectFolder, section, dueDate, priority, tags };
   }
 
   private renderInlineAddTask(
@@ -1533,6 +1615,7 @@ export class PureTasksView extends ItemView {
       section: string;
       dueDate: string | null;
       priority: PriorityLevel;
+      tags?: string[];
     },
     compact = false
   ): void {
@@ -1638,6 +1721,7 @@ export class PureTasksView extends ItemView {
           dueTime: parsed.dueTime,
           recurrence: parsed.recurrence,
           priority: parsed.priority > 0 ? parsed.priority : ctx.priority,
+          tags: ctx.tags,
         });
         await this.refresh();
       };
