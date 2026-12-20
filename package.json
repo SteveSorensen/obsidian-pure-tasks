@@ -1,7 +1,7 @@
 {
   "name": "obsidian-pure-tasks",
   "version": "1.0.0",
-  "description": "Apple Reminders & Todoist-inspired task manager for Obsidian.",
+  "description": "A clean, Apple Reminders & Todoist-inspired YAML task manager.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
