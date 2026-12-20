@@ -143,7 +143,17 @@ export function parseChecklistFile(
     const m = line.match(CHECKBOX_RE);
     if (!m) continue;
 
+    const indent = m[1];
     const isChecked = m[2].toLowerCase() === "x";
+    if (indent.length > 0 && tasks.length > 0 && tasks[tasks.length - 1].section === currentSection) {
+      tasks[tasks.length - 1].subtasks.push({
+        lineNumber: i,
+        completed: isChecked,
+        title: m[3].trim(),
+      });
+      continue;
+    }
+
     tasks.push({
       id: `${filePath}::${i}`,
       filePath,
@@ -249,7 +259,14 @@ export async function loadVaultData(
     if (parentPath === templatesRoot) {
       const content = await app.vault.cachedRead(file);
       const tplItems = parseChecklistFile(content, file.path, file.basename, parentPath);
-      templates.push({ name: file.basename, filePath: file.path, itemCount: tplItems.length });
+      const totalTplCount = tplItems.reduce((sum, t) => sum + 1 + t.subtasks.length, 0);
+      const sections = new Set(tplItems.map((t) => t.section).filter(Boolean));
+      templates.push({
+        name: file.basename,
+        filePath: file.path,
+        itemCount: totalTplCount,
+        sectionCount: sections.size,
+      });
       continue;
     }
 
@@ -258,11 +275,16 @@ export async function loadVaultData(
       const content = await app.vault.cachedRead(file);
       const chkItems = parseChecklistFile(content, file.path, file.basename, parentPath);
       tasks.push(...chkItems);
+      const totalCount = chkItems.reduce((sum, t) => sum + 1 + t.subtasks.length, 0);
+      const openCount = chkItems.reduce(
+        (sum, t) => sum + (t.completed ? 0 : 1) + t.subtasks.filter((s) => !s.completed).length,
+        0
+      );
       activeChecklists.push({
         name: file.basename,
         filePath: file.path,
-        openCount: chkItems.filter((t) => !t.completed).length,
-        totalCount: chkItems.length,
+        openCount,
+        totalCount,
       });
       continue;
     }
@@ -405,12 +427,17 @@ export async function toggleTaskComplete(app: App, task: PureTask): Promise<void
     return;
   }
 
-  // Active checklist line item
+  // Active checklist line item (cascade to indented subtasks)
   const content = await app.vault.read(file);
   const lines = content.split(/\r?\n/);
   if (task.lineNumber < 0 || task.lineNumber >= lines.length) return;
   const nextBox = task.completed ? " " : "x";
   lines[task.lineNumber] = lines[task.lineNumber].replace(/^(\s*-\s+\[)[ xX](\])/, `$1${nextBox}$2`);
+  for (const sub of task.subtasks) {
+    if (sub.lineNumber >= 0 && sub.lineNumber < lines.length) {
+      lines[sub.lineNumber] = lines[sub.lineNumber].replace(/^(\s*-\s+\[)[ xX](\])/, `$1${nextBox}$2`);
+    }
+  }
   await app.vault.modify(file, lines.join("\n"));
 }
 
@@ -597,11 +624,16 @@ export async function deleteTask(app: App, task: PureTask): Promise<void> {
     return;
   }
 
-  // Active checklist line item
+  // Active checklist line item (remove indented subtasks too)
   const content = await app.vault.read(file);
   const lines = content.split(/\r?\n/);
   if (task.lineNumber < 0 || task.lineNumber >= lines.length) return;
-  lines.splice(task.lineNumber, 1);
+  const toDelete = [task.lineNumber, ...task.subtasks.map((s) => s.lineNumber)]
+    .filter((ln) => ln >= 0 && ln < lines.length)
+    .sort((a, b) => b - a);
+  for (const ln of toDelete) {
+    lines.splice(ln, 1);
+  }
   await app.vault.modify(file, lines.join("\n"));
 }
 
@@ -698,6 +730,130 @@ export async function moveTask(
   return file.path;
 }
 
+async function moveFileToFolder(app: App, file: TFile, targetFolder: string): Promise<void> {
+  const cleanTarget = targetFolder.replace(/\/+$/, "");
+  if ((file.parent?.path ?? "") === cleanTarget) return;
+  if (!(app.vault.getAbstractFileByPath(cleanTarget) instanceof TFolder)) {
+    await app.vault.createFolder(cleanTarget);
+  }
+  let newPath = `${cleanTarget}/${file.name}`;
+  let counter = 2;
+  while (app.vault.getAbstractFileByPath(newPath)) {
+    newPath = `${cleanTarget}/${file.basename} ${counter++}.md`;
+  }
+  await app.fileManager.renameFile(file, newPath);
+}
+
+/**
+ * Promotes a section/column inside a project into its own top-level project folder.
+ */
+export async function convertSectionToProject(
+  app: App,
+  tasksRoot: string,
+  sourceProjectFolder: string,
+  sectionName: string
+): Promise<{ targetFolder: string; projectName: string; movedCount: number }> {
+  const cleanRoot = tasksRoot.replace(/\/+$/, "");
+  const cleanSource = sourceProjectFolder.replace(/\/+$/, "");
+  const projectName = sanitizeFilename(sectionName);
+  const targetFolder = `${cleanRoot}/${projectName}`;
+  const targetLower = sectionName.trim().toLowerCase();
+
+  if (!(app.vault.getAbstractFileByPath(targetFolder) instanceof TFolder)) {
+    await app.vault.createFolder(targetFolder);
+  }
+
+  const matchingFiles = app.vault.getMarkdownFiles().filter((file) => {
+    if (!file.path.startsWith(`${cleanSource}/`)) return false;
+    const cache = app.metadataCache.getFileCache(file);
+    const fm = cache?.frontmatter ?? {};
+    const rel = file.path.slice(cleanSource.length + 1);
+    const segments = rel.split("/");
+    const subSec = segments.length > 1 ? segments[0] : "";
+    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim().toLowerCase();
+    return sec === targetLower;
+  });
+
+  for (const file of matchingFiles) {
+    await moveFileToFolder(app, file, targetFolder);
+    await app.fileManager.processFrontMatter(file, (fm) => {
+      delete fm.section;
+      delete fm.type;
+    });
+  }
+
+  return { targetFolder, projectName, movedCount: matchingFiles.length };
+}
+
+/**
+ * Moves all tasks in a section/column from one project into another existing project, keeping the section name.
+ */
+export async function moveSectionToProject(
+  app: App,
+  sourceProjectFolder: string,
+  sectionName: string,
+  targetProjectFolder: string
+): Promise<number> {
+  const cleanSource = sourceProjectFolder.replace(/\/+$/, "");
+  const cleanTarget = targetProjectFolder.replace(/\/+$/, "");
+  const targetLower = sectionName.trim().toLowerCase();
+
+  const matchingFiles = app.vault.getMarkdownFiles().filter((file) => {
+    if (!file.path.startsWith(`${cleanSource}/`)) return false;
+    const cache = app.metadataCache.getFileCache(file);
+    const fm = cache?.frontmatter ?? {};
+    const rel = file.path.slice(cleanSource.length + 1);
+    const segments = rel.split("/");
+    const subSec = segments.length > 1 ? segments[0] : "";
+    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim().toLowerCase();
+    return sec === targetLower;
+  });
+
+  for (const file of matchingFiles) {
+    await moveFileToFolder(app, file, cleanTarget);
+    await app.fileManager.processFrontMatter(file, (fm) => {
+      const useSection = fm.section !== undefined && fm.type === undefined;
+      if (useSection) fm.section = sectionName;
+      else fm.type = sectionName;
+    });
+  }
+
+  return matchingFiles.length;
+}
+
+/**
+ * Moves an entire project into another existing project as a section/column, removing the empty source folder.
+ */
+export async function moveProjectToColumn(
+  app: App,
+  sourceProjectFolder: string,
+  sourceProjectName: string,
+  targetProjectFolder: string
+): Promise<number> {
+  const cleanSource = sourceProjectFolder.replace(/\/+$/, "");
+  const cleanTarget = targetProjectFolder.replace(/\/+$/, "");
+
+  const files = app.vault
+    .getMarkdownFiles()
+    .filter((file) => file.path.startsWith(`${cleanSource}/`));
+
+  for (const file of files) {
+    await moveFileToFolder(app, file, cleanTarget);
+    await app.fileManager.processFrontMatter(file, (fm) => {
+      const useSection = fm.section !== undefined && fm.type === undefined;
+      if (useSection) fm.section = sourceProjectName;
+      else fm.type = sourceProjectName;
+    });
+  }
+
+  const srcFolder = app.vault.getAbstractFileByPath(cleanSource);
+  if (srcFolder instanceof TFolder && srcFolder.children.length === 0) {
+    await app.vault.trash(srcFolder, true);
+  }
+
+  return files.length;
+}
+
 export async function runTemplate(app: App, template: PureTemplate, activeFolder: string): Promise<string> {
   const src = app.vault.getAbstractFileByPath(template.filePath);
   if (!(src instanceof TFile)) throw new Error("Template not found");
@@ -715,6 +871,26 @@ export async function runTemplate(app: App, template: PureTemplate, activeFolder
   }
 
   const content = await app.vault.read(src);
+  await app.vault.create(targetPath, content);
+  return targetPath;
+}
+
+export async function createTemplateFile(
+  app: App,
+  templatesFolder: string,
+  name: string
+): Promise<string> {
+  const folder = templatesFolder.replace(/\/+$/, "");
+  if (!(app.vault.getAbstractFileByPath(folder) instanceof TFolder)) {
+    await app.vault.createFolder(folder);
+  }
+  const safe = sanitizeFilename(name);
+  let targetPath = `${folder}/${safe}.md`;
+  let counter = 2;
+  while (app.vault.getAbstractFileByPath(targetPath)) {
+    targetPath = `${folder}/${safe} ${counter++}.md`;
+  }
+  const content = `# ${name.trim()}\n\n## Section 1\n\n- [ ] First item\n`;
   await app.vault.create(targetPath, content);
   return targetPath;
 }

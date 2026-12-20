@@ -86,6 +86,7 @@ export interface PureTemplate {
   name: string;
   filePath: string;
   itemCount: number;
+  sectionCount?: number;
 }
 
 export interface PureActiveChecklist {

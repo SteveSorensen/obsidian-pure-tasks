@@ -25,10 +25,14 @@ import {
 } from "./types";
 import {
   addChecklistItem,
+  convertSectionToProject,
   createTaskNote,
+  createTemplateFile,
   deleteTask,
   discardActiveChecklist,
   loadVaultData,
+  moveProjectToColumn,
+  moveSectionToProject,
   moveTask,
   runTemplate,
   toggleSubtask,
@@ -77,7 +81,9 @@ export class PureTasksView extends ItemView {
   private filter: ViewFilter = { kind: "smart", smart: "today" };
   private layout: LayoutMode = "list";
   private sortMode: SortMode = "default";
+  private sortAsc = true;
   private secondarySortMode: SortMode = "default";
+  private secondarySortAsc = true;
   private groupMode: GroupMode = "default";
   private swimlaneMode: SwimlaneMode = "none";
   private dateFilter: DateFilterMode = "all";
@@ -91,6 +97,10 @@ export class PureTasksView extends ItemView {
 
   // Subtask expand/collapse state keyed by task.id
   private expandedSubtasks = new Set<string>();
+  // Collapsible section state keyed by view + section label
+  private collapsedSections = new Set<string>();
+  // Inline template creator visibility
+  private creatingTemplate = false;
 
   // Calendar state
   private calYear = new Date().getFullYear();
@@ -153,15 +163,21 @@ export class PureTasksView extends ItemView {
     return this.tasks.filter((t) => !t.completed && t.projectName.toLowerCase() === "inbox").length;
   }
 
-  private compareTasksBySort(a: PureTask, b: PureTask, mode: SortMode): number {
-    if (mode === "priority") return b.priority - a.priority;
-    if (mode === "dueDate") return (a.dueDate || "9999-99-99").localeCompare(b.dueDate || "9999-99-99");
-    if (mode === "title") return a.title.localeCompare(b.title);
+  private compareTasksBySort(a: PureTask, b: PureTask, mode: SortMode, asc = true): number {
+    const dir = asc ? 1 : -1;
+    if (mode === "priority") return (b.priority - a.priority) * dir;
+    if (mode === "dueDate") {
+      if (a.dueDate && b.dueDate) return a.dueDate.localeCompare(b.dueDate) * dir;
+      if (a.dueDate && !b.dueDate) return -1;
+      if (!a.dueDate && b.dueDate) return 1;
+      return 0;
+    }
+    if (mode === "title") return a.title.localeCompare(b.title, undefined, { sensitivity: "base" }) * dir;
     if (a.priority !== b.priority) return b.priority - a.priority;
     if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
     if (a.dueDate && !b.dueDate) return -1;
     if (!a.dueDate && b.dueDate) return 1;
-    return a.title.localeCompare(b.title);
+    return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
   }
 
   private getFilteredTasks(): PureTask[] {
@@ -231,13 +247,13 @@ export class PureTasksView extends ItemView {
       if (this.groupMode !== "status" && a.completed !== b.completed) return a.completed ? 1 : -1;
       if (this.filter.kind === "active") return a.lineNumber - b.lineNumber;
 
-      const primary = this.compareTasksBySort(a, b, this.sortMode);
+      const primary = this.compareTasksBySort(a, b, this.sortMode, this.sortAsc);
       if (primary !== 0) return primary;
       if (this.secondarySortMode !== "default") {
-        const sec = this.compareTasksBySort(a, b, this.secondarySortMode);
+        const sec = this.compareTasksBySort(a, b, this.secondarySortMode, this.secondarySortAsc);
         if (sec !== 0) return sec;
       }
-      return this.compareTasksBySort(a, b, "default");
+      return this.compareTasksBySort(a, b, "default", true);
     });
 
     return list;
@@ -277,6 +293,99 @@ export class PureTasksView extends ItemView {
     e.stopPropagation();
     if (!task.isYamlNote) return;
     this.openTaskEditor(task, true);
+  }
+
+  private showProjectMenu(e: MouseEvent, proj: PureProject): void {
+    e.stopPropagation();
+    const menu = new Menu();
+    menu.addItem((item) => {
+      item
+        .setTitle("Customize icon & color")
+        .setIcon("palette")
+        .onClick(() => new ProjectStyleModal(this.app, this.plugin, proj).open());
+    });
+
+    const isFav = (this.plugin.settings.favoriteProjects || []).includes(proj.folderPath);
+    menu.addItem((item) => {
+      item
+        .setTitle(isFav ? "Remove from Favorites" : "Add to Favorites")
+        .setIcon("star")
+        .onClick(async () => {
+          await this.toggleProjectFavorite(proj.folderPath);
+        });
+    });
+
+    const otherProjects = this.projects.filter(
+      (p) => !p.isInbox && p.folderPath !== proj.folderPath
+    );
+    if (!proj.isInbox && otherProjects.length > 0) {
+      menu.addSeparator();
+      for (const target of otherProjects) {
+        menu.addItem((item) => {
+          item
+            .setTitle(`Move into "${target.name}" as column`)
+            .setIcon("columns-3")
+            .onClick(async () => {
+              const moved = await moveProjectToColumn(
+                this.app,
+                proj.folderPath,
+                proj.name,
+                target.folderPath
+              );
+              new Notice(`Moved "${proj.name}" into "${target.name}" as a column (${moved} tasks).`);
+              this.filter = { kind: "project", folderPath: target.folderPath, name: target.name };
+              await this.refresh();
+            });
+        });
+      }
+    }
+    menu.showAtMouseEvent(e);
+  }
+
+  private showColumnMenu(e: MouseEvent, sourceProjectFolder: string, sectionName: string): void {
+    e.stopPropagation();
+    const menu = new Menu();
+    menu.addItem((item) => {
+      item
+        .setTitle(`Convert "${sectionName}" to Project`)
+        .setIcon("folder-plus")
+        .onClick(async () => {
+          const res = await convertSectionToProject(
+            this.app,
+            this.plugin.settings.tasksFolder,
+            sourceProjectFolder,
+            sectionName
+          );
+          new Notice(`Converted "${sectionName}" to project "${res.projectName}" (${res.movedCount} tasks).`);
+          this.filter = { kind: "project", folderPath: res.targetFolder, name: res.projectName };
+          await this.refresh();
+        });
+    });
+
+    const otherProjects = this.projects.filter(
+      (p) => !p.isInbox && p.folderPath !== sourceProjectFolder
+    );
+    if (otherProjects.length > 0) {
+      menu.addSeparator();
+      for (const target of otherProjects) {
+        menu.addItem((item) => {
+          item
+            .setTitle(`Move column to "${target.name}"`)
+            .setIcon("folder-input")
+            .onClick(async () => {
+              const moved = await moveSectionToProject(
+                this.app,
+                sourceProjectFolder,
+                sectionName,
+                target.folderPath
+              );
+              new Notice(`Moved "${sectionName}" to "${target.name}" (${moved} tasks).`);
+              await this.refresh();
+            });
+        });
+      }
+    }
+    menu.showAtMouseEvent(e);
   }
 
   private render(): void {
@@ -457,7 +566,7 @@ export class PureTasksView extends ItemView {
       });
       row.addEventListener("contextmenu", (e) => {
         e.preventDefault();
-        new ProjectStyleModal(this.app, this.plugin, p).open();
+        this.showProjectMenu(e, p);
       });
     }
 
@@ -602,10 +711,34 @@ export class PureTasksView extends ItemView {
       }
     }
 
+    // Project actions menu (customize, move project into another project as a column)
+    if (this.filter.kind === "project") {
+      const currentProj = this.projects.find(
+        (p) => p.folderPath === (this.filter as { folderPath: string }).folderPath
+      );
+      if (currentProj && !currentProj.isInbox) {
+        const projMenuBtn = actions.createEl("button", {
+          cls: "pt-icon-btn pt-header-icon-btn",
+          attr: { title: "Project options", "aria-label": "Project options" },
+        });
+        setIcon(projMenuBtn, "more-horizontal");
+        projMenuBtn.addEventListener("click", (e) => this.showProjectMenu(e, currentProj));
+      }
+    }
+
+    // New Template button
+    if (this.filter.kind === "templates") {
+      const newTplBtn = actions.createEl("button", { cls: "pt-btn pt-btn-primary", text: "+ New Template" });
+      newTplBtn.addEventListener("click", () => {
+        this.creatingTemplate = !this.creatingTemplate;
+        this.render();
+      });
+    }
+
     // Active checklist Discard button
     if (this.filter.kind === "active") {
       const filePath = this.filter.filePath;
-      const discardBtn = actions.createEl("button", { cls: "pt-btn pt-btn-danger", text: "Finish & Discard" });
+      const discardBtn = actions.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Finish & Discard" });
       discardBtn.addEventListener("click", async () => {
         await discardActiveChecklist(this.app, filePath);
         new Notice("Checklist discarded.");
@@ -907,28 +1040,74 @@ export class PureTasksView extends ItemView {
       );
     }
 
-    addSelectRow(
+    const addSortRow = (
+      label: string,
+      value: SortMode,
+      asc: boolean,
+      defaultText: string,
+      onChange: (val: SortMode) => void,
+      onToggleDir: () => void
+    ) => {
+      const r = pop.createDiv({ cls: "pt-pop-row" });
+      r.createSpan({ cls: "pt-pop-label", text: label });
+      const ctrl = r.createDiv({ cls: "pt-pop-sort-ctrl" });
+      const sel = ctrl.createEl("select", { cls: "pt-pop-select" });
+      const opts: Array<{ val: SortMode; text: string }> = [
+        { val: "default", text: defaultText },
+        { val: "priority", text: "Priority" },
+        { val: "dueDate", text: "Due Date" },
+        { val: "title", text: asc ? "Name (A–Z)" : "Name (Z–A)" },
+      ];
+      for (const o of opts) {
+        const opt = sel.createEl("option", { text: o.text, attr: { value: o.val } });
+        if (o.val === value) opt.selected = true;
+      }
+      sel.addEventListener("change", () => {
+        onChange(sel.value as SortMode);
+        this.render();
+      });
+      if (value !== "default") {
+        const dirBtn = ctrl.createEl("button", {
+          cls: "pt-sort-dir-btn",
+          attr: {
+            title: asc ? "Ascending — click to reverse" : "Descending — click to reverse",
+            "aria-label": asc ? "Sort descending" : "Sort ascending",
+          },
+        });
+        setIcon(dirBtn, asc ? "arrow-up" : "arrow-down");
+        dirBtn.addEventListener("click", () => {
+          onToggleDir();
+          this.render();
+        });
+      }
+    };
+
+    addSortRow(
       "Sorting",
       this.sortMode,
-      [
-        { val: "default", text: "Default" },
-        { val: "priority", text: "Priority" },
-        { val: "dueDate", text: "Due Date" },
-        { val: "title", text: "Name (A–Z)" },
-      ],
-      (v) => (this.sortMode = v as SortMode)
+      this.sortAsc,
+      "Default",
+      (v) => {
+        this.sortMode = v;
+        this.sortAsc = true;
+      },
+      () => {
+        this.sortAsc = !this.sortAsc;
+      }
     );
 
-    addSelectRow(
+    addSortRow(
       "Then by",
       this.secondarySortMode,
-      [
-        { val: "default", text: "None" },
-        { val: "priority", text: "Priority" },
-        { val: "dueDate", text: "Due Date" },
-        { val: "title", text: "Name (A–Z)" },
-      ],
-      (v) => (this.secondarySortMode = v as SortMode)
+      this.secondarySortAsc,
+      "None",
+      (v) => {
+        this.secondarySortMode = v;
+        this.secondarySortAsc = true;
+      },
+      () => {
+        this.secondarySortAsc = !this.secondarySortAsc;
+      }
     );
 
     // Visible Properties section (Bases-style card/row properties)
@@ -992,7 +1171,9 @@ export class PureTasksView extends ItemView {
       const resetBtn = resetWrap.createEl("button", { cls: "pt-btn pt-pop-reset", text: "Reset all" });
       resetBtn.addEventListener("click", () => {
         this.sortMode = "default";
+        this.sortAsc = true;
         this.secondarySortMode = "default";
+        this.secondarySortAsc = true;
         this.groupMode = "default";
         this.swimlaneMode = "none";
         this.dateFilter = "all";
@@ -1110,6 +1291,39 @@ export class PureTasksView extends ItemView {
 
   private renderTemplatesView(bodyEl: HTMLElement): void {
     bodyEl.empty();
+
+    if (this.creatingTemplate) {
+      const bar = bodyEl.createDiv({ cls: "pt-template-new-bar" });
+      const input = bar.createEl("input", {
+        cls: "pt-quick-input",
+        attr: { type: "text", placeholder: "Template name (e.g. Weekend Trip)..." },
+      });
+      const createBtn = bar.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Create" });
+      const cancelBtn = bar.createEl("button", { cls: "pt-btn", text: "Cancel" });
+
+      const submit = async () => {
+        const name = input.value.trim();
+        if (!name) return;
+        const newPath = await createTemplateFile(this.app, this.plugin.settings.templatesFolder, name);
+        this.creatingTemplate = false;
+        await this.refresh();
+        this.app.workspace.openLinkText(newPath, "", false);
+      };
+      createBtn.addEventListener("click", submit);
+      cancelBtn.addEventListener("click", () => {
+        this.creatingTemplate = false;
+        this.render();
+      });
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") submit();
+        else if (e.key === "Escape") {
+          this.creatingTemplate = false;
+          this.render();
+        }
+      });
+      setTimeout(() => input.focus(), 10);
+    }
+
     if (this.templates.length === 0) {
       bodyEl.createDiv({
         cls: "pt-empty",
@@ -1121,12 +1335,40 @@ export class PureTasksView extends ItemView {
     const grid = bodyEl.createDiv({ cls: "pt-template-grid" });
     for (const tpl of this.templates) {
       const card = grid.createDiv({ cls: "pt-template-card" });
-      card.createDiv({ cls: "pt-template-title", text: tpl.name });
-      card.createDiv({ cls: "pt-template-meta", text: `${tpl.itemCount} checklist items` });
 
-      const btnRow = card.createDiv({ cls: "pt-template-actions" });
-      const runBtn = btnRow.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Run Checklist" });
-      runBtn.addEventListener("click", async () => {
+      const top = card.createDiv({ cls: "pt-template-top" });
+      const titleWrap = top.createDiv({ cls: "pt-template-title-wrap" });
+      const ico = titleWrap.createSpan({ cls: "pt-template-ico" });
+      setIcon(ico, "list-checks");
+      titleWrap.createDiv({ cls: "pt-template-title", text: tpl.name });
+
+      const editBtn = top.createEl("button", {
+        cls: "pt-mini-btn pt-template-edit",
+        attr: { title: "Edit template", "aria-label": `Edit ${tpl.name}` },
+      });
+      setIcon(editBtn, "pencil");
+      editBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.app.workspace.openLinkText(tpl.filePath, "", false);
+      });
+
+      const foot = card.createDiv({ cls: "pt-template-foot" });
+      const itemLabel = `${tpl.itemCount} ${tpl.itemCount === 1 ? "item" : "items"}`;
+      const secLabel =
+        tpl.sectionCount && tpl.sectionCount > 0
+          ? ` · ${tpl.sectionCount} ${tpl.sectionCount === 1 ? "section" : "sections"}`
+          : "";
+      foot.createDiv({ cls: "pt-template-meta", text: `${itemLabel}${secLabel}` });
+
+      const runBtn = foot.createEl("button", {
+        cls: "pt-template-run",
+        attr: { title: `Start a new ${tpl.name} checklist` },
+      });
+      const playIco = runBtn.createSpan({ cls: "pt-template-run-ico" });
+      setIcon(playIco, "play");
+      runBtn.createSpan({ text: "Run" });
+      runBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
         const newPath = await runTemplate(this.app, tpl, this.plugin.settings.activeFolder);
         new Notice(`Started "${tpl.name}" checklist.`);
         await this.refresh();
@@ -1135,11 +1377,6 @@ export class PureTasksView extends ItemView {
           this.filter = { kind: "active", filePath: spawned.filePath, name: spawned.name };
           this.render();
         }
-      });
-
-      const editBtn = btnRow.createEl("button", { cls: "pt-btn", text: "Edit" });
-      editBtn.addEventListener("click", () => {
-        this.app.workspace.openLinkText(tpl.filePath, "", false);
       });
     }
   }
@@ -1583,7 +1820,25 @@ export class PureTasksView extends ItemView {
           dot.style.backgroundColor = STATUS_COLORS[bucket.targetStatus];
         }
         headLeft.createSpan({ text: bucket.label });
-        colHead.createSpan({ cls: "pt-badge", text: String(bucket.items.length) });
+
+        const headRight = colHead.createSpan({ cls: "pt-board-head-right" });
+        headRight.createSpan({ cls: "pt-badge", text: String(bucket.items.length) });
+
+        if (
+          this.filter.kind === "project" &&
+          this.groupMode === "default" &&
+          bucket.targetSection &&
+          bucket.targetSection !== "General"
+        ) {
+          const colMenuBtn = headRight.createEl("button", {
+            cls: "pt-col-menu-btn",
+            attr: { title: "Column actions", "aria-label": `${bucket.label} column actions` },
+          });
+          setIcon(colMenuBtn, "more-horizontal");
+          colMenuBtn.addEventListener("click", (e) => {
+            this.showColumnMenu(e, bucket.targetProjectFolder, bucket.targetSection);
+          });
+        }
 
         attachDropTarget(col, bucket);
 
@@ -1597,29 +1852,55 @@ export class PureTasksView extends ItemView {
     }
 
     // List view
+    const viewScopeKey =
+      this.filter.kind === "active"
+        ? this.filter.filePath
+        : this.filter.kind === "project"
+        ? this.filter.folderPath
+        : this.filter.kind === "savedFilter"
+        ? this.filter.filterId
+        : this.filter.kind === "tag"
+        ? this.filter.tag
+        : this.filter.kind === "smart"
+        ? this.filter.smart
+        : this.filter.kind;
+
     for (const bucket of orderedBuckets) {
-      const sec = bodyEl.createDiv({ cls: "pt-section" });
-      attachDropTarget(sec, bucket);
-      if (
+      const showHeader =
         this.groupMode !== "none" &&
         (orderedBuckets.length > 1 ||
           this.filter.kind === "project" ||
+          this.filter.kind === "active" ||
           this.groupMode === "tag" ||
-          this.groupMode === "status")
-      ) {
-        const secHead = sec.createDiv({ cls: "pt-section-head" });
+          this.groupMode === "status");
+      const secKey = `${viewScopeKey}::${this.groupMode}::${bucket.label}`;
+      const isCollapsed = showHeader && this.collapsedSections.has(secKey);
+
+      const sec = bodyEl.createDiv({ cls: `pt-section ${isCollapsed ? "is-collapsed" : ""}` });
+      attachDropTarget(sec, bucket);
+      if (showHeader) {
+        const secHead = sec.createDiv({ cls: "pt-section-head is-collapsible" });
+        const chev = secHead.createSpan({ cls: "pt-section-chev" });
+        setIcon(chev, isCollapsed ? "chevron-right" : "chevron-down");
         if (bucket.targetStatus) {
           const dot = secHead.createSpan({ cls: "pt-status-dot" });
           dot.style.backgroundColor = STATUS_COLORS[bucket.targetStatus];
         }
         secHead.createSpan({ text: bucket.label });
         secHead.createSpan({ cls: "pt-section-count", text: String(bucket.items.length) });
+        secHead.addEventListener("click", () => {
+          if (this.collapsedSections.has(secKey)) this.collapsedSections.delete(secKey);
+          else this.collapsedSections.add(secKey);
+          this.renderTaskArea(bodyEl);
+        });
       }
-      const ul = sec.createDiv({ cls: "pt-list" });
-      for (const t of bucket.items) {
-        this.renderTaskRow(ul, t, false, bodyEl);
+      if (!isCollapsed) {
+        const ul = sec.createDiv({ cls: "pt-list" });
+        for (const t of bucket.items) {
+          this.renderTaskRow(ul, t, false, bodyEl);
+        }
+        this.renderInlineAddTask(sec, this.getBucketAddContext(bucket));
       }
-      this.renderInlineAddTask(sec, this.getBucketAddContext(bucket));
     }
   }
 
@@ -2604,6 +2885,12 @@ export class PureTasksView extends ItemView {
     const content = row.createDiv({ cls: "pt-row-content" });
     const titleEl = content.createDiv({ cls: "pt-row-title is-clickable", text: task.title });
     titleEl.addEventListener("click", () => {
+      if (!task.isYamlNote && task.subtasks.length > 0) {
+        if (this.expandedSubtasks.has(task.id)) this.expandedSubtasks.delete(task.id);
+        else this.expandedSubtasks.add(task.id);
+        this.renderTaskArea(bodyEl);
+        return;
+      }
       this.openTaskEditor(task);
     });
 
