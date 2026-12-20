@@ -17,15 +17,20 @@ A clean, Todoist-inspired YAML task manager for Obsidian — organize plain-text
 Every task in Pure Tasks is a standard Markdown note with clean YAML frontmatter inside your vault (`Pure Tasks/<Project>/<Task>.md`). There is no proprietary database and no lock-in — your tasks remain searchable, linkable, and fully compatible with Obsidian Properties, Bases, and Dataview:
 
 - **Folders are Projects:** Drop folders under `Pure Tasks/` to create projects automatically, with `type` or `section` YAML properties organizing tasks into collapsible sections.
-- **Rich Task Detail Modal:** Click any task to edit its title, sub-tasks, notes, project, type, priority (`0 - Someday` through `4 - Critical`), tags, and Todoist-style date & recurrence picker — or jump straight to the underlying Markdown file.
+- **Rich Task Detail Modal:** Click any task to edit its title, sub-tasks, **rendered Markdown notes** (with one-click edit mode), **multi-stage status** (`Todo`, `In Progress`, `Done`, `Canceled`), project, type, priority (`0 - Someday` through `4 - Critical`), tags, and Todoist-style date & recurrence picker — or jump straight to the underlying Markdown file.
 - **Checklists & Templates:** Keep reusable checklist templates (packing lists, trip prep, routines) and spawn throwaway active checklists whenever you need them.
 
 ![Task Detail Modal with editable Notes box, Ask AI assistant, and expandable Date & Recurrence picker](assets/task-detail-modal.png)
 
 ## 3. Highlights
 
-### Multiple Layouts, Grouping & Sorting
-Open the **View & Layout** popover in the top bar to switch seamlessly between **List**, **Board**, **Calendar**, and **Table** layouts. Group tasks by **Section**, **Project**, **Priority**, or **Due Date**, sort by default order, priority, due date, or name, and toggle completed tasks on or off.
+### Layouts, Board Swimlanes, Multi-Level Sorting & Visible Properties
+Open the **View & Layout** popover in the top bar to switch seamlessly between **List**, **Board**, **Calendar**, and **Table** layouts, with a live **result count** next to every view title:
+
+- **Flexible Grouping:** Group by **Section**, **Status** (`Todo`, `In Progress`, `Done`, `Canceled` with colored status dots), **Project**, **Priority**, **Due Date**, or **Tag** — with drag-and-drop updates across groups.
+- **Board Swimlanes (Columns × Rows):** In **Board** layout, split columns across horizontal rows by **Type / Section**, **Project**, **Priority**, or **Tag**. Dragging a card into a cell updates both its column and swimlane properties, and each cell has its own inline **+ Add task**.
+- **Visible Properties Picker:** Toggle **Priority**, **Status**, **Type**, **Project**, or **Tags** to display Bases-style `key  value` metadata directly on cards and rows.
+- **Multi-Level Sorting:** Combine primary **Sorting** with a **Then by** tie-breaker (`Priority`, `Due Date`, `Name A–Z`, or `Default`).
 
 ![View and layout options popover showing List, Board, Calendar, and Table layouts](assets/view-layout-options.png)
 
@@ -39,8 +44,14 @@ Hover any project in the sidebar to customize its color and pick from nearly **2
 
 ![Project customization modal with color swatches and searchable Obsidian icon picker](assets/project-customization.png)
 
-### Reusable YAML Filters & Tags
-Build powerful, reusable saved filters in **Filters & Tags** using standard task fields (`Due Date`, `Priority`, `Project`, `Type`, `Recurrence`, `Tags`, `Sub-tasks`) as well as **any custom YAML frontmatter key** in your vault. Save optional default layout, grouping, and sorting per filter, star favorites into the sidebar, and see live open-task match counts as you build.
+### Bases-Style YAML Filters & Tags
+Build reusable saved filters in **Filters & Tags** across `Title`, `Status`, `Due Date`, `Priority`, `Project`, `Type / Section`, `Recurrence`, `Tags`, `Sub-tasks`, and **any custom YAML frontmatter key** in your vault:
+
+- **Rich Operators:** `is`, `is not`, `contains`, `does not contain`, `starts with`, `ends with`, `before` / `after` / `on or before` / `on or after` / `is within next N days`, `>=` / `<=` / `>` / `<`, `contains any of` / `contains all of`, and `is set` / `is empty`.
+- **Saved View Defaults:** Save optional default layout, grouping, Board swimlanes, and sorting per filter, star favorites into the sidebar, and see live match counts as you build.
+
+### Desktop, iPad & Mobile Ready
+Pure Tasks respects Obsidian's configured font size, automatically scales touch targets on iPad and mobile, keeps rows clutter-free without persistent hover icons, and supports iOS-style **swipe-left quick actions** (**Date**, **Priority**, **Delete**) on List rows.
 
 ![Filters & Tags view listing saved YAML filters with live open task counts and AI Filter button](assets/filters-and-tags.png)
 

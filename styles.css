@@ -3172,3 +3172,86 @@ body.is-mobile .pt-dp-day {
 body.is-mobile .pt-fl-row {
   padding: 12px 10px;
 }
+
+/* iPad & Mobile Swipe-Left Quick Actions (Date, Priority, Delete) */
+.pt-swipe-wrap {
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.pt-row.is-swipeable {
+  position: relative;
+  z-index: 1;
+  background: var(--background-primary);
+  border-bottom: none;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  touch-action: pan-y;
+}
+
+.pt-row.is-swipeable.is-swiping {
+  transition: none;
+}
+
+.pt-swipe-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 0 14px;
+  background: var(--background-secondary);
+}
+
+.pt-swipe-act {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 !important;
+  height: auto !important;
+  min-width: 48px;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.pt-swipe-circ {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+
+.pt-swipe-circ svg {
+  width: 18px;
+  height: 18px;
+}
+
+.pt-swipe-act.is-date .pt-swipe-circ {
+  background: #246fe0;
+}
+
+.pt-swipe-act.is-prio .pt-swipe-circ {
+  background: #eb8909;
+}
+
+.pt-swipe-act.is-del .pt-swipe-circ {
+  background: #d1453b;
+}
+
+.pt-swipe-lbl {
+  font-size: calc(var(--pt-base) * 0.667);
+  font-weight: 500;
+  color: var(--text-muted);
+  line-height: 1;
+}

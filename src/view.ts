@@ -87,6 +87,7 @@ export class PureTasksView extends ItemView {
   private searchQuery = "";
   private sidebarOpenMobile = false;
   private resultCountEl: HTMLElement | null = null;
+  private activeSwipeClose: (() => void) | null = null;
 
   // Subtask expand/collapse state keyed by task.id
   private expandedSubtasks = new Set<string>();
@@ -2402,9 +2403,171 @@ export class PureTasksView extends ItemView {
     const isToday = !task.completed && task.dueDate === today;
 
     const isExpanded = task.subtasks.length > 0 && this.expandedSubtasks.has(task.id);
-    const row = parent.createDiv({
-      cls: `pt-row ${task.completed ? "is-done" : ""} ${compact ? "is-card" : ""} ${isExpanded ? "is-expanded" : ""}`,
+    const enableSwipe = !compact && Platform.isMobile;
+    const rowHost = enableSwipe ? parent.createDiv({ cls: "pt-swipe-wrap" }) : parent;
+
+    let closeSwipe: (() => void) | null = null;
+    let swipeOpen = false;
+    let justSwiped = false;
+
+    if (enableSwipe) {
+      const tray = rowHost.createDiv({ cls: "pt-swipe-actions" });
+      if (task.isYamlNote) {
+        const dateBtn = tray.createEl("button", {
+          cls: "pt-swipe-act is-date",
+          attr: { "aria-label": "Set date" },
+        });
+        const dateCirc = dateBtn.createSpan({ cls: "pt-swipe-circ" });
+        setIcon(dateCirc, "calendar");
+        dateBtn.createSpan({ cls: "pt-swipe-lbl", text: "Date" });
+        dateBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          closeSwipe?.();
+          this.openTaskEditor(task, true);
+        });
+
+        const prioBtn = tray.createEl("button", {
+          cls: "pt-swipe-act is-prio",
+          attr: { "aria-label": "Set priority" },
+        });
+        const prioCirc = prioBtn.createSpan({ cls: "pt-swipe-circ" });
+        setIcon(prioCirc, "flag");
+        prioBtn.createSpan({ cls: "pt-swipe-lbl", text: "Priority" });
+        prioBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          closeSwipe?.();
+          this.showPriorityMenu(e, task);
+        });
+      }
+
+      const delBtn = tray.createEl("button", {
+        cls: "pt-swipe-act is-del",
+        attr: { "aria-label": "Delete task" },
+      });
+      const delCirc = delBtn.createSpan({ cls: "pt-swipe-circ" });
+      setIcon(delCirc, "trash-2");
+      delBtn.createSpan({ cls: "pt-swipe-lbl", text: "Delete" });
+      delBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        closeSwipe?.();
+        await deleteTask(this.app, task);
+        await this.refresh();
+      });
+    }
+
+    const row = rowHost.createDiv({
+      cls: `pt-row ${task.completed ? "is-done" : ""} ${compact ? "is-card" : ""} ${isExpanded ? "is-expanded" : ""} ${enableSwipe ? "is-swipeable" : ""}`,
     });
+
+    if (enableSwipe) {
+      const actionWidth = task.isYamlNote ? 196 : 74;
+      let startX = 0;
+      let startY = 0;
+      let baseOffset = 0;
+      let currentX = 0;
+      let direction: "none" | "h" | "v" = "none";
+
+      const applyOffset = (x: number) => {
+        currentX = x;
+        row.style.transform = x === 0 ? "" : `translateX(${x}px)`;
+      };
+
+      closeSwipe = () => {
+        swipeOpen = false;
+        row.removeClass("is-swiping");
+        applyOffset(0);
+        if (this.activeSwipeClose === closeSwipe) {
+          this.activeSwipeClose = null;
+        }
+      };
+
+      const openSwipe = () => {
+        if (this.activeSwipeClose && this.activeSwipeClose !== closeSwipe) {
+          this.activeSwipeClose();
+        }
+        swipeOpen = true;
+        row.removeClass("is-swiping");
+        applyOffset(-actionWidth);
+        this.activeSwipeClose = closeSwipe;
+      };
+
+      row.addEventListener(
+        "touchstart",
+        (e: TouchEvent) => {
+          if (e.touches.length !== 1) return;
+          if (this.activeSwipeClose && this.activeSwipeClose !== closeSwipe) {
+            this.activeSwipeClose();
+          }
+          startX = e.touches[0].clientX;
+          startY = e.touches[0].clientY;
+          baseOffset = swipeOpen ? -actionWidth : 0;
+          currentX = baseOffset;
+          direction = "none";
+        },
+        { passive: true }
+      );
+
+      row.addEventListener(
+        "touchmove",
+        (e: TouchEvent) => {
+          if (e.touches.length !== 1) return;
+          const dx = e.touches[0].clientX - startX;
+          const dy = e.touches[0].clientY - startY;
+          if (direction === "none") {
+            if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+              direction = "v";
+              return;
+            }
+            if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+              direction = "h";
+              row.addClass("is-swiping");
+            } else {
+              return;
+            }
+          }
+          if (direction === "h") {
+            e.preventDefault();
+            const raw = baseOffset + dx;
+            const clamped = Math.max(-actionWidth - 22, Math.min(0, raw));
+            applyOffset(clamped);
+          }
+        },
+        { passive: false }
+      );
+
+      const finishSwipe = () => {
+        if (direction !== "h") return;
+        justSwiped = true;
+        setTimeout(() => {
+          justSwiped = false;
+        }, 260);
+        if (currentX < -actionWidth * 0.38) {
+          openSwipe();
+        } else {
+          closeSwipe?.();
+        }
+        direction = "none";
+      };
+
+      row.addEventListener("touchend", finishSwipe, { passive: true });
+      row.addEventListener("touchcancel", finishSwipe, { passive: true });
+      row.addEventListener(
+        "click",
+        (e) => {
+          if (justSwiped) {
+            e.stopPropagation();
+            e.preventDefault();
+            return;
+          }
+          if (swipeOpen) {
+            e.stopPropagation();
+            e.preventDefault();
+            closeSwipe?.();
+          }
+        },
+        true
+      );
+    }
 
     if (task.isYamlNote) {
       row.setAttr("draggable", "true");
