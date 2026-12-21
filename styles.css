@@ -802,6 +802,8 @@ body.is-mobile .pt-nav-add-btn svg {
   gap: 5px 10px;
   margin-top: 6px;
   margin-left: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 760px) {
@@ -875,6 +877,27 @@ body.is-mobile .pt-nav-add-btn svg {
 :is(.pure-tasks-root, .modal-container .modal) button.pt-prop-location-group .pt-card-prop {
   padding: 0;
   margin-left: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Board cards: stack Project (line 1) and indented Type (line 2) so narrow columns never overflow */
+:is(.pure-tasks-root, .modal-container .modal) .pt-row.is-card button.pt-prop-location-group {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 8px;
+  max-width: 100%;
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-row.is-card button.pt-prop-location-group .pt-prop-project + .pt-prop-type {
+  padding-left: 12px;
+}
+
+.pt-row.is-card .pt-prop-location-group .pt-card-prop-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pt-col-popover.pt-prop-popover {
