@@ -45,6 +45,20 @@ export default class PureTasksPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "random-picker",
+      name: "Pick a random task",
+      callback: () => {
+        void (async () => {
+          await this.activateView();
+          const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)[0];
+          if (leaf?.view instanceof PureTasksView) {
+            leaf.view.openRandomPickerModal();
+          }
+        })();
+      },
+    });
+
     this.addSettingTab(new PureTasksSettingTab(this.app, this));
 
     // Auto-refresh open Pure Tasks views whenever vault files change

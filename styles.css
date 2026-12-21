@@ -5514,3 +5514,410 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
   width: 12px;
   height: 12px;
 }
+
+/* ── Random Task Wheel Picker Modal ── */
+.pt-picker-modal-shell {
+  --pt-base: var(--font-text-size, 16px);
+  --pt-text-sm: calc(var(--pt-base) * 0.8125);
+  --pt-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  width: min(560px, 94vw);
+  max-width: 560px;
+  padding: 0;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 68%, transparent);
+  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.24), 0 0 0 1px color-mix(in srgb, var(--text-normal) 6%, transparent);
+  overflow: hidden;
+  font-family: var(--font-interface);
+}
+
+.theme-dark .pt-picker-modal-shell {
+  box-shadow: 0 28px 68px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.09);
+}
+
+.modal-container .modal.pt-picker-modal-shell .modal-close-button {
+  display: none;
+}
+
+.modal-container .modal.pt-picker-modal-shell .modal-content {
+  margin: 0;
+  padding: 0;
+}
+
+.pt-picker {
+  display: flex;
+  flex-direction: column;
+  max-height: 86vh;
+  overflow-y: auto;
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+
+.pt-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
+}
+
+.pt-picker-head-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.pt-picker-head-ico {
+  display: inline-flex;
+  color: var(--pt-accent);
+}
+
+.pt-picker-head-ico svg {
+  width: 19px;
+  height: 19px;
+}
+
+.pt-picker-title {
+  margin: 0;
+  font-size: calc(var(--pt-base) * 1.08);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.pt-picker-pool-count {
+  font-size: var(--pt-text-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-close-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms var(--pt-ease), color 140ms var(--pt-ease);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-close-btn:hover {
+  background: color-mix(in srgb, var(--text-normal) 6%, transparent);
+  color: var(--text-normal);
+}
+
+.pt-picker-filters {
+  margin: 14px 18px 4px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--background-secondary) 52%, var(--background-primary));
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 32%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pt-picker-filter-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.pt-picker-filter-lbl {
+  width: 60px;
+  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-faint);
+  padding-top: 4px;
+}
+
+.pt-picker-pills {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 65%, transparent);
+  background: var(--background-primary);
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 130ms var(--pt-ease), border-color 130ms var(--pt-ease), color 130ms var(--pt-ease);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-pill:hover {
+  border-color: color-mix(in srgb, var(--pt-accent) 45%, var(--background-modifier-border));
+  color: var(--text-normal);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-pill.is-active {
+  background: var(--pt-accent-soft);
+  border-color: var(--pt-accent);
+  color: var(--pt-accent);
+  font-weight: 600;
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-pill.pt-picker-prio-4.is-active {
+  background: color-mix(in srgb, var(--pt-prio-4, #d1453b) 14%, transparent);
+  border-color: var(--pt-prio-4, #d1453b);
+  color: var(--pt-prio-4, #d1453b);
+}
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-pill.pt-picker-prio-3.is-active {
+  background: color-mix(in srgb, var(--pt-prio-3, #eb8909) 14%, transparent);
+  border-color: var(--pt-prio-3, #eb8909);
+  color: var(--pt-prio-3, #eb8909);
+}
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-pill.pt-picker-prio-2.is-active {
+  background: color-mix(in srgb, var(--pt-prio-2, #246fe0) 14%, transparent);
+  border-color: var(--pt-prio-2, #246fe0);
+  color: var(--pt-prio-2, #246fe0);
+}
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-pill.pt-picker-prio-1.is-active {
+  background: color-mix(in srgb, var(--pt-prio-1, #808080) 14%, transparent);
+  border-color: var(--pt-prio-1, #808080);
+  color: var(--pt-prio-1, #808080);
+}
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-pill.pt-picker-prio-0.is-active {
+  background: color-mix(in srgb, var(--pt-prio-0, #b5b5b5) 18%, transparent);
+  border-color: var(--pt-prio-0, #b5b5b5);
+  color: var(--text-normal);
+}
+
+.pt-picker-pill-ico {
+  display: inline-flex;
+  align-items: center;
+}
+
+.pt-picker-pill-ico svg {
+  width: 12px;
+  height: 12px;
+}
+
+.pt-picker-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px 8px;
+}
+
+.pt-wheel-frame {
+  position: relative;
+  width: 260px;
+  height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pt-wheel-pointer {
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 9px solid transparent;
+  border-right: 9px solid transparent;
+  border-top: 15px solid var(--pt-accent);
+  z-index: 4;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.16));
+}
+
+.pt-wheel-rotator {
+  width: 260px;
+  height: 260px;
+  border-radius: 50%;
+  transform: rotate(var(--pt-wheel-deg, 0deg));
+  will-change: transform;
+}
+
+.pt-wheel-rotator.is-spinning {
+  transition: transform 3.1s cubic-bezier(0.12, 0.88, 0.18, 1);
+}
+
+.pt-wheel-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.08));
+}
+
+.theme-dark .pt-wheel-svg {
+  filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.45));
+}
+
+.pt-wheel-slice {
+  stroke: var(--background-primary);
+  stroke-width: 1.75;
+}
+
+.pt-wheel-empty-circle {
+  fill: var(--background-secondary);
+  stroke: var(--background-modifier-border);
+  stroke-width: 1.5;
+}
+
+.pt-wheel-label {
+  fill: var(--text-normal);
+  font-size: 9.5px;
+  font-weight: 600;
+  pointer-events: none;
+  user-select: none;
+}
+
+.pt-wheel-empty-label {
+  fill: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-wheel-hub {
+  position: absolute;
+  width: 58px;
+  height: 58px;
+  min-width: 58px;
+  max-width: 58px;
+  min-height: 58px;
+  max-height: 58px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 2px solid color-mix(in srgb, var(--pt-accent) 35%, var(--background-modifier-border));
+  background: var(--background-primary);
+  color: var(--pt-accent);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+  z-index: 3;
+  transition: transform 130ms var(--pt-ease), background-color 140ms var(--pt-ease), color 140ms var(--pt-ease);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-wheel-hub:hover:not(:disabled) {
+  background: var(--pt-accent);
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-wheel-hub:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pt-picker-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-spin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.pt-picker-result-wrap {
+  padding: 10px 18px 18px;
+}
+
+.pt-picker-status {
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--text-muted);
+  padding: 12px 8px;
+}
+
+.pt-picker-result-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--background-secondary) 48%, var(--background-primary));
+  border: 1px solid color-mix(in srgb, var(--pt-accent) 28%, var(--background-modifier-border));
+  box-shadow: 0 4px 14px -2px rgba(0, 0, 0, 0.08);
+  cursor: pointer;
+  transition: border-color 140ms var(--pt-ease), transform 140ms var(--pt-ease), box-shadow 140ms var(--pt-ease);
+}
+
+.pt-picker-result-card:hover {
+  border-color: var(--pt-accent);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px -4px rgba(0, 0, 0, 0.12);
+}
+
+.pt-picker-result-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pt-picker-result-title {
+  font-size: calc(var(--pt-base) * 0.96);
+  font-weight: 600;
+  color: var(--text-normal);
+  line-height: 1.35;
+}
+
+.pt-picker-result-title.is-done {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.pt-picker-result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: var(--pt-text-sm);
+}
+
+.pt-picker-result-date {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-picker-result-loc {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--background-primary);
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 45%, transparent);
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-open-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+  align-self: center;
+}

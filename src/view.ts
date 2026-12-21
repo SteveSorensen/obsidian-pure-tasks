@@ -57,6 +57,7 @@ import { describeFilter, evaluateFilter } from "./filters";
 import { FilterEditorModal } from "./filterModal";
 import { ProjectStyleModal } from "./projectStyleModal";
 import { QuickAddModal, openProjectTypePopover } from "./quickAddModal";
+import { RandomTaskPickerModal } from "./randomPickerModal";
 import { PureSearchModal, RecentViewEntry } from "./searchModal";
 import { TaskDetailModal } from "./taskDetailModal";
 
@@ -207,6 +208,22 @@ export class PureTasksView extends ItemView {
       },
       onQuickAdd: () => {
         new QuickAddModal(this.app, this.plugin).open();
+      },
+      onOpenRandomPicker: () => {
+        this.openRandomPickerModal();
+      },
+      onRefresh: async () => {
+        await this.refresh();
+      },
+    }).open();
+  }
+
+  openRandomPickerModal(): void {
+    new RandomTaskPickerModal(this.app, this.plugin, {
+      tasks: this.tasks,
+      projects: this.projects,
+      onOpenTask: (task) => {
+        this.openTaskEditor(task);
       },
       onRefresh: async () => {
         await this.refresh();
@@ -1008,6 +1025,19 @@ export class PureTasksView extends ItemView {
       this.filter = { kind: "dashboard" };
       this.sidebarOpenMobile = false;
       this.render();
+    });
+
+    // Random Task Wheel picker right under Dashboard
+    const pickRow = smartList.createDiv({
+      cls: "pt-nav-item",
+      attr: { title: "Spin a wheel to pick a random task", "aria-label": "Pick a random task" },
+    });
+    const pickIco = pickRow.createSpan({ cls: "pt-nav-ico" });
+    setIcon(pickIco, "dices");
+    pickRow.createSpan({ cls: "pt-nav-name", text: "Pick a Task" });
+    pickRow.addEventListener("click", () => {
+      this.sidebarOpenMobile = false;
+      this.openRandomPickerModal();
     });
 
     // Favorites section (pinned filters, tags, and projects)

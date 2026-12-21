@@ -49,6 +49,7 @@ export interface SearchModalCallbacks {
   onSetLayout: (layout: LayoutMode) => void;
   onOpenTask: (task: PureTask) => void;
   onQuickAdd: () => void;
+  onOpenRandomPicker?: () => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -317,6 +318,19 @@ export class PureSearchModal extends Modal {
         this.cb.onQuickAdd();
       },
     });
+    if (this.cb.onOpenRandomPicker) {
+      items.push({
+        id: "act-random-picker",
+        kind: "action",
+        section: "Quick actions",
+        label: "Pick a random task",
+        icon: "dices",
+        onSelect: () => {
+          this.close();
+          this.cb.onOpenRandomPicker?.();
+        },
+      });
+    }
     const layouts: Array<{ mode: LayoutMode; label: string; icon: string }> = [
       { mode: "list", label: "Switch to List layout", icon: "list" },
       { mode: "board", label: "Switch to Board layout", icon: "columns-3" },
