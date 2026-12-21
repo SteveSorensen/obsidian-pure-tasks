@@ -1,5 +1,5 @@
 import { Plugin, WorkspaceLeaf } from "obsidian";
-import { DEFAULT_SETTINGS, PureTasksSettings } from "./types";
+import { DEFAULT_SETTINGS, DEFAULT_WHEEL_COLORS, PureTasksSettings } from "./types";
 import { PureTasksView, VIEW_TYPE_PURE_TASKS } from "./view";
 import { PureTasksSettingTab } from "./settings";
 import { QuickAddModal } from "./quickAddModal";
@@ -111,6 +111,9 @@ export default class PureTasksPlugin extends Plugin {
       DEFAULT_SETTINGS.dateColors,
       saved?.dateColors ?? {}
     );
+    if (!Array.isArray(saved?.wheelColors) || saved.wheelColors.length === 0) {
+      this.settings.wheelColors = [...DEFAULT_WHEEL_COLORS];
+    }
     if (!Array.isArray(saved?.savedFilters)) {
       this.settings.savedFilters = DEFAULT_SETTINGS.savedFilters.map((f) => ({
         ...f,

@@ -523,6 +523,8 @@ body.is-mobile .pt-nav-add-btn svg {
   top: 40px;
   right: 0;
   width: 296px;
+  max-height: 80vh;
+  overflow-y: auto;
   background: var(--pt-surface-elevated);
   border: 1px solid var(--pt-border-hairline);
   border-radius: var(--pt-radius-lg);
@@ -5935,4 +5937,66 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
   font-weight: 600;
   flex-shrink: 0;
   align-self: center;
+}
+
+/* Wheel Colors section inside Theme & Colors popover */
+.pt-wheel-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pure-tasks-root button.pt-wheel-preset-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--pt-border-hairline);
+  background: var(--pt-surface-subtle);
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 130ms var(--pt-ease), border-color 130ms var(--pt-ease), color 130ms var(--pt-ease);
+}
+
+.pure-tasks-root button.pt-wheel-preset-btn:hover {
+  border-color: var(--pt-accent);
+  color: var(--text-normal);
+}
+
+.pure-tasks-root button.pt-wheel-preset-btn.is-active {
+  background: var(--pt-accent-soft);
+  border-color: var(--pt-accent);
+  color: var(--pt-accent);
+  font-weight: 600;
+}
+
+.pt-wheel-swatch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.pure-tasks-root button.pt-wheel-color-dot {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  max-width: 24px;
+  min-height: 24px;
+  max-height: 24px;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: var(--pt-wheel-dot-bg, #5b7cfa);
+  box-shadow: none;
+  cursor: pointer;
+  transition: transform 120ms var(--pt-ease);
+}
+
+.pure-tasks-root button.pt-wheel-color-dot:hover {
+  transform: scale(1.12);
 }

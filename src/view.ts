@@ -7,6 +7,7 @@ import {
   CompletionLogEntry,
   DEFAULT_DATE_COLORS,
   DEFAULT_PRIORITY_COLORS,
+  DEFAULT_WHEEL_COLORS,
   DateFilterMode,
   GroupMode,
   LayoutMode,
@@ -24,6 +25,7 @@ import {
   TASK_STATUSES,
   TaskStatus,
   ViewFilter,
+  WHEEL_COLOR_PRESETS,
 } from "./types";
 import {
   addChecklistItem,
@@ -1652,6 +1654,62 @@ export class PureTasksView extends ItemView {
           await this.plugin.saveSettings();
         })(); });
       }
+
+      // Wheel Colors section
+      const wheelHead = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
+      wheelHead.createSpan({ cls: "pt-pop-heading", text: "Wheel Colors" });
+      const resetWheelBtn = wheelHead.createEl("button", { cls: "pt-link-btn", text: "Reset" });
+      resetWheelBtn.addEventListener("click", () => { void (async () => {
+        this.plugin.settings.wheelColors = [...DEFAULT_WHEEL_COLORS];
+        await this.plugin.saveSettings();
+      })(); });
+
+      const currentWheel =
+        Array.isArray(this.plugin.settings.wheelColors) && this.plugin.settings.wheelColors.length > 0
+          ? [...this.plugin.settings.wheelColors]
+          : [...DEFAULT_WHEEL_COLORS];
+
+      const presetRow = pop.createDiv({ cls: "pt-wheel-presets" });
+      for (const preset of WHEEL_COLOR_PRESETS) {
+        const isMatch =
+          preset.colors.length === currentWheel.length &&
+          preset.colors.every((c, idx) => c.toLowerCase() === currentWheel[idx].toLowerCase());
+        const pBtn = presetRow.createEl("button", {
+          cls: `pt-wheel-preset-btn ${isMatch ? "is-active" : ""}`,
+          text: preset.name,
+          attr: { type: "button" },
+        });
+        pBtn.addEventListener("click", () => { void (async () => {
+          this.plugin.settings.wheelColors = [...preset.colors];
+          await this.plugin.saveSettings();
+        })(); });
+      }
+
+      const wheelDots = pop.createDiv({ cls: "pt-wheel-swatch-row" });
+      currentWheel.forEach((col, idx) => {
+        const dot = wheelDots.createEl("button", {
+          cls: "pt-wheel-color-dot",
+          attr: { type: "button", title: `Change wheel color ${idx + 1}` },
+        });
+        dot.setCssProps({ "--pt-wheel-dot-bg": col });
+        const picker = wheelDots.createEl("input", {
+          cls: "pt-hidden-color-input",
+          attr: {
+            type: "color",
+            value: /^#[0-9a-f]{6}$/i.test(col) ? col : DEFAULT_WHEEL_COLORS[idx % DEFAULT_WHEEL_COLORS.length],
+          },
+        });
+        dot.addEventListener("click", () => picker.click());
+        picker.addEventListener("input", () => {
+          dot.setCssProps({ "--pt-wheel-dot-bg": picker.value });
+        });
+        picker.addEventListener("change", () => { void (async () => {
+          const next = [...currentWheel];
+          next[idx] = picker.value;
+          this.plugin.settings.wheelColors = next;
+          await this.plugin.saveSettings();
+        })(); });
+      });
       return;
     }
 

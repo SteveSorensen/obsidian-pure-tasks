@@ -3,6 +3,7 @@ import type PureTasksPlugin from "./main";
 import {
   DEFAULT_DATE_COLORS,
   DEFAULT_PRIORITY_COLORS,
+  DEFAULT_WHEEL_COLORS,
   PRIORITY_LABELS,
   PriorityLevel,
   PureProject,
@@ -33,18 +34,6 @@ function truncateSliceLabel(title: string, maxLen = 17): string {
   if (clean.length <= maxLen) return clean;
   return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
 }
-
-// Calm, architectural muted wheel slice palette (blended with CSS surface via opacity)
-const WHEEL_SLICE_COLORS = [
-  "#5b7cfa",
-  "#3aa675",
-  "#e08a3c",
-  "#8b6ce8",
-  "#d95d67",
-  "#3898b8",
-  "#c4932b",
-  "#6b7a90",
-];
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -347,12 +336,17 @@ export class RandomTaskPickerModal extends Modal {
       return;
     }
 
+    const palette =
+      Array.isArray(this.plugin.settings.wheelColors) && this.plugin.settings.wheelColors.length > 0
+        ? this.plugin.settings.wheelColors
+        : DEFAULT_WHEEL_COLORS;
+
     if (count === 1) {
       const circle = document.createElementNS(SVG_NS, "circle");
       circle.setAttribute("cx", String(cx));
       circle.setAttribute("cy", String(cy));
       circle.setAttribute("r", String(r));
-      circle.setAttribute("fill", WHEEL_SLICE_COLORS[0]);
+      circle.setAttribute("fill", palette[0]);
       circle.setAttribute("fill-opacity", "0.22");
       circle.setAttribute("class", "pt-wheel-slice");
       svg.appendChild(circle);
@@ -385,7 +379,7 @@ export class RandomTaskPickerModal extends Modal {
       const d = `M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
       const path = document.createElementNS(SVG_NS, "path");
       path.setAttribute("d", d);
-      path.setAttribute("fill", WHEEL_SLICE_COLORS[i % WHEEL_SLICE_COLORS.length]);
+      path.setAttribute("fill", palette[i % palette.length]);
       path.setAttribute("fill-opacity", i % 2 === 0 ? "0.22" : "0.13");
       path.setAttribute("class", "pt-wheel-slice");
       svg.appendChild(path);
