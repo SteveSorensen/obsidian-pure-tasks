@@ -99,6 +99,7 @@ export class PureTasksView extends ItemView {
   private viewMenuTab: "view" | "colors" = "view";
   private boardWidthMenuOpen = false;
   private searchQuery = "";
+  private searchExpanded = false;
   private searchShowCompleted = false;
   private sidebarOpenMobile = false;
   private resultCountEl: HTMLElement | null = null;
@@ -888,17 +889,25 @@ export class PureTasksView extends ItemView {
     }
 
     if (isTaskView) {
-      // Search input with explicit clear X button
-      const searchWrap = actions.createDiv({ cls: "pt-search-wrap" });
+      // Collapsible magnifying-glass search that smoothly expands on click
+      const isSearchOpen = this.searchExpanded || this.searchQuery.length > 0;
+      const searchWrap = actions.createDiv({ cls: `pt-search-wrap ${isSearchOpen ? "is-open" : ""}` });
+
+      const searchToggleBtn = searchWrap.createEl("button", {
+        cls: "pt-icon-btn pt-header-icon-btn pt-search-trigger",
+        attr: { type: "button", title: "Search tasks", "aria-label": "Search tasks" },
+      });
+      setIcon(searchToggleBtn, "search");
+
       const searchInput = searchWrap.createEl("input", {
         cls: "pt-search",
         attr: { type: "text", placeholder: "Search...", "aria-label": "Search tasks" },
       });
       searchInput.value = this.searchQuery;
       const clearBtn = searchWrap.createEl("button", {
-        cls: `pt-search-clear ${this.searchQuery ? "is-visible" : ""}`,
+        cls: `pt-search-clear ${isSearchOpen ? "is-visible" : ""}`,
         text: "×",
-        attr: { title: "Clear search", "aria-label": "Clear search" },
+        attr: { type: "button", title: "Close search", "aria-label": "Close search" },
       });
 
       // Compact "Done & Canceled" toggle pill shown when searching
@@ -916,20 +925,54 @@ export class PureTasksView extends ItemView {
         this.renderTaskArea(bodyEl);
       });
 
+      searchToggleBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.searchExpanded = true;
+        searchWrap.addClass("is-open");
+        clearBtn.addClass("is-visible");
+        window.setTimeout(() => searchInput.focus(), 40);
+      });
+
       searchInput.addEventListener("input", () => {
         this.searchQuery = searchInput.value;
-        clearBtn.toggleClass("is-visible", this.searchQuery.length > 0);
         searchCompBtn.toggleClass("is-visible", this.searchQuery.trim().length > 0);
         this.renderTaskArea(bodyEl);
+      });
+
+      searchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          this.searchQuery = "";
+          this.searchExpanded = false;
+          searchInput.value = "";
+          searchWrap.removeClass("is-open");
+          clearBtn.removeClass("is-visible");
+          searchCompBtn.removeClass("is-visible");
+          searchInput.blur();
+          this.renderTaskArea(bodyEl);
+        }
+      });
+
+      searchInput.addEventListener("blur", () => {
+        if (!this.searchQuery.trim()) {
+          window.setTimeout(() => {
+            if (!this.searchQuery.trim() && document.activeElement !== searchInput) {
+              this.searchExpanded = false;
+              searchWrap.removeClass("is-open");
+              clearBtn.removeClass("is-visible");
+            }
+          }, 120);
+        }
       });
 
       clearBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         this.searchQuery = "";
+        this.searchExpanded = false;
         searchInput.value = "";
+        searchWrap.removeClass("is-open");
         clearBtn.removeClass("is-visible");
         searchCompBtn.removeClass("is-visible");
-        searchInput.focus();
         this.renderTaskArea(bodyEl);
       });
 

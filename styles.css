@@ -821,7 +821,7 @@ body.is-mobile .pt-nav-add-btn svg {
 .pt-quick-add-wrap {
   border-bottom: 1px solid var(--pt-border-hairline);
   background: var(--pt-surface-canvas);
-  padding: 2px 28px 14px;
+  padding: 2px 28px 12px;
 }
 
 .pt-quick-add {
@@ -830,8 +830,8 @@ body.is-mobile .pt-nav-add-btn svg {
   gap: 8px;
   background: var(--pt-surface-subtle);
   border: 1px solid var(--pt-border-hairline);
-  border-radius: var(--pt-radius-md);
-  padding: 4px 5px 4px 12px;
+  border-radius: 9px;
+  padding: 3px 4px 3px 12px;
   transition: background-color 160ms var(--pt-ease), border-color 160ms var(--pt-ease), box-shadow 160ms var(--pt-ease);
 }
 
@@ -843,7 +843,7 @@ body.is-mobile .pt-nav-add-btn svg {
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-quick-input {
   flex: 1;
-  height: 32px;
+  height: 28px;
   border: none;
   background: transparent;
   box-shadow: none;
@@ -864,9 +864,9 @@ body.is-mobile .pt-nav-add-btn svg {
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-quick-add-btn {
-  height: 30px;
-  padding: 0 13px;
-  border-radius: 7px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
   font-size: var(--pt-text-sm);
   font-weight: 600;
   background: color-mix(in srgb, var(--text-normal) 8%, transparent);
@@ -3971,26 +3971,40 @@ body.is-mobile .pt-fl-row {
   line-height: 1;
 }
 
-/* Search wrapper with explicit clear X button + Done & Canceled toggle pill */
+/* Collapsible Magnifying-Glass Search + Smooth Expansion */
 .pt-search-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
 }
 
+.pure-tasks-root .pt-search-wrap.is-open button.pt-search-trigger {
+  display: none;
+}
+
 .pure-tasks-root .pt-search-wrap input[type="text"].pt-search {
-  width: 184px;
+  width: 0;
+  min-width: 0;
   height: 32px;
-  padding: 0 28px 0 11px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
   border-radius: 8px;
   font-size: var(--pt-text-sm);
   background: var(--pt-surface-subtle);
   border: 1px solid transparent;
   box-shadow: none;
-  transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease), box-shadow 140ms var(--pt-ease);
+  transition: width 200ms var(--pt-ease), padding 200ms var(--pt-ease), opacity 160ms var(--pt-ease), background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease), box-shadow 140ms var(--pt-ease);
 }
 
-.pure-tasks-root .pt-search-wrap input[type="text"].pt-search:focus {
+.pure-tasks-root .pt-search-wrap.is-open input[type="text"].pt-search {
+  width: 196px;
+  padding: 0 28px 0 11px;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pure-tasks-root .pt-search-wrap.is-open input[type="text"].pt-search:focus {
   background: var(--pt-surface-canvas);
   border-color: color-mix(in srgb, var(--pt-accent) 45%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--pt-accent) 12%, transparent);
