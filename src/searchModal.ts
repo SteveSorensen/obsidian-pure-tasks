@@ -311,7 +311,7 @@ export class PureSearchModal extends Modal {
       kind: "action",
       section: "Quick actions",
       label: "Add new task",
-      icon: "plus-circle",
+      icon: "plus",
       onSelect: () => {
         this.close();
         this.cb.onQuickAdd();

@@ -422,21 +422,130 @@ export class PureTasksView extends ItemView {
   private showPriorityMenu(e: MouseEvent, task: PureTask): void {
     e.stopPropagation();
     if (!task.isYamlNote) return;
-    const menu = new Menu();
+    this.closeColumnMenu();
+
+    const trigger = e.currentTarget as HTMLElement | null;
+    const isContext = e.type === "contextmenu";
+    const rect = !isContext ? trigger?.getBoundingClientRect() : null;
+    const pop = document.body.createDiv({ cls: "pt-col-popover pt-prop-popover" });
+    const accent = this.plugin.settings.accentColor || "#3f4a5a";
+    const pColors = this.plugin.settings.priorityColors || DEFAULT_PRIORITY_COLORS;
+    pop.setCssProps({
+      "--pt-accent": accent,
+      "--pt-col-pop-left": `${Math.round(rect ? rect.left : e.clientX)}px`,
+      "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : e.clientY + 6)}px`,
+    });
+
     const levels: PriorityLevel[] = [4, 3, 2, 1, 0];
     for (const p of levels) {
-      menu.addItem((item) => {
-        item
-          .setTitle(PRIORITY_LABELS[p])
-          .setIcon("circle-dot")
-          .setChecked(task.priority === p)
-          .onClick(() => { void (async () => {
-            await updateTaskPriority(this.app, task, p);
-            await this.refresh();
-          })(); });
+      const isSelected = task.priority === p;
+      const btn = pop.createEl("button", {
+        cls: `pt-col-pop-item ${isSelected ? "is-selected" : ""}`,
+        attr: { type: "button" },
+      });
+      const lbl = btn.createSpan({ cls: "pt-col-pop-lbl pt-pop-colored-lbl", text: PRIORITY_LABELS[p] });
+      lbl.setCssProps({ "--pt-pop-lbl-color": pColors[p] || DEFAULT_PRIORITY_COLORS[p] });
+      if (isSelected) {
+        const chk = btn.createSpan({ cls: "pt-pp-check" });
+        setIcon(chk, "check");
+      }
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.closeColumnMenu();
+        void (async () => {
+          await updateTaskPriority(this.app, task, p);
+          await this.refresh();
+        })();
       });
     }
-    menu.showAtMouseEvent(e);
+
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+
+    const onOutside = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node)) this.closeColumnMenu();
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") this.closeColumnMenu();
+    };
+    window.setTimeout(() => {
+      document.addEventListener("mousedown", onOutside);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+
+    this.activeColumnMenuCleanup = () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      pop.remove();
+    };
+  }
+
+  private showStatusMenu(e: MouseEvent, task: PureTask): void {
+    e.stopPropagation();
+    if (!task.isYamlNote) return;
+    this.closeColumnMenu();
+
+    const trigger = e.currentTarget as HTMLElement | null;
+    const rect = trigger?.getBoundingClientRect();
+    const pop = document.body.createDiv({ cls: "pt-col-popover pt-prop-popover" });
+    const accent = this.plugin.settings.accentColor || "#3f4a5a";
+    pop.setCssProps({
+      "--pt-accent": accent,
+      "--pt-col-pop-left": `${Math.round(rect ? rect.left : e.clientX)}px`,
+      "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : e.clientY + 6)}px`,
+    });
+
+    for (const st of TASK_STATUSES) {
+      const isSelected = task.status === st;
+      const btn = pop.createEl("button", {
+        cls: `pt-col-pop-item ${isSelected ? "is-selected" : ""}`,
+        attr: { type: "button" },
+      });
+      const lbl = btn.createSpan({ cls: "pt-col-pop-lbl pt-pop-colored-lbl", text: st });
+      lbl.setCssProps({ "--pt-pop-lbl-color": STATUS_COLORS[st] });
+      if (isSelected) {
+        const chk = btn.createSpan({ cls: "pt-pp-check" });
+        setIcon(chk, "check");
+      }
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.closeColumnMenu();
+        void (async () => {
+          await updateTaskStatus(this.app, task, st);
+          await this.refresh();
+        })();
+      });
+    }
+
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+
+    const onOutside = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node)) this.closeColumnMenu();
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") this.closeColumnMenu();
+    };
+    window.setTimeout(() => {
+      document.addEventListener("mousedown", onOutside);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+
+    this.activeColumnMenuCleanup = () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      pop.remove();
+    };
   }
 
   private showDateMenu(e: MouseEvent, task: PureTask): void {
@@ -3491,7 +3600,7 @@ export class PureTasksView extends ItemView {
       wrap.empty();
       const btn = wrap.createEl("button", { cls: "pt-inline-add-btn" });
       const ico = btn.createSpan({ cls: "pt-inline-add-ico" });
-      setIcon(ico, "plus-circle");
+      setIcon(ico, "plus");
       btn.createSpan({ text: this.filter.kind === "active" ? "Add item" : "Add task" });
       btn.addEventListener("click", () => renderEditor());
     };
@@ -4563,71 +4672,88 @@ export class PureTasksView extends ItemView {
       }
     }
 
-    // Compact icon-led visible properties (configurable in View -> Properties)
+    // Compact interactive visible properties (configurable in View -> Properties)
     const visibleProps = this.plugin.settings.visibleProperties || [];
     if (visibleProps.length > 0) {
-      const propRows: Array<{
-        key: string;
-        title: string;
-        val: string;
-        icon?: string;
-        textColor?: string;
-        prioLevel?: PriorityLevel;
-      }> = [];
-      for (const propKey of visibleProps) {
-        if (propKey === "priority") {
-          propRows.push({
-            key: "priority",
-            title: "Priority",
-            val: PRIORITY_LABELS[task.priority],
-            prioLevel: task.priority,
+      const showPriority = visibleProps.includes("priority");
+      const showStatus = visibleProps.includes("status");
+      const showProject = visibleProps.includes("project");
+      const showType = visibleProps.includes("section") && Boolean(task.section);
+      const showTags = visibleProps.includes("tags") && task.tags.length > 0;
+
+      if (showPriority || showStatus || showProject || showType || showTags) {
+        const propsEl = content.createDiv({ cls: "pt-row-props" });
+
+        if (showPriority) {
+          const prioBtn = propsEl.createEl("button", {
+            cls: `pt-card-prop pt-prop-priority is-prio-${task.priority} is-clickable`,
+            attr: { type: "button", title: "Change priority" },
           });
-        } else if (propKey === "status") {
-          propRows.push({
-            key: "status",
-            title: "Status",
-            val: task.status,
-            textColor: STATUS_COLORS[task.status],
+          prioBtn.createSpan({ cls: "pt-card-prop-val", text: PRIORITY_LABELS[task.priority] });
+          prioBtn.addEventListener("click", (e) => this.showPriorityMenu(e, task));
+        }
+
+        if (showStatus) {
+          const stBtn = propsEl.createEl("button", {
+            cls: "pt-card-prop pt-prop-status is-clickable",
+            attr: { type: "button", title: "Change status" },
           });
-        } else if (propKey === "section" && task.section) {
-          propRows.push({
-            key: "type",
-            title: "Type",
-            val: task.section,
-            icon: "layers",
+          stBtn.setCssProps({ "--pt-prop-color": STATUS_COLORS[task.status] });
+          stBtn.createSpan({ cls: "pt-card-prop-val", text: task.status });
+          stBtn.addEventListener("click", (e) => this.showStatusMenu(e, task));
+        }
+
+        if (showProject || showType) {
+          const locBtn = propsEl.createEl("button", {
+            cls: "pt-prop-location-group",
+            attr: { type: "button", title: "Change project or type" },
           });
-        } else if (propKey === "project") {
-          const proj = this.projects.find((p) => p.folderPath === task.projectFolder);
-          propRows.push({
-            key: "project",
-            title: "Project",
-            val: task.projectName,
-            icon: proj?.icon || (proj?.isInbox ? "inbox" : "hash"),
-          });
-        } else if (propKey === "tags" && task.tags.length > 0) {
-          propRows.push({
-            key: "tags",
-            title: "Tags",
-            val: task.tags.map((tg) => `#${tg}`).join(" "),
-            icon: "tag",
+          if (showProject) {
+            const proj = this.projects.find((p) => p.folderPath === task.projectFolder);
+            const pPart = locBtn.createSpan({ cls: "pt-card-prop pt-prop-project" });
+            const pIco = pPart.createSpan({ cls: "pt-card-prop-ico" });
+            setIcon(pIco, proj?.icon || (proj?.isInbox ? "inbox" : "hash"));
+            pPart.createSpan({ cls: "pt-card-prop-val", text: task.projectName });
+          }
+          if (showType) {
+            const tPart = locBtn.createSpan({ cls: "pt-card-prop pt-prop-type" });
+            const tIco = tPart.createSpan({ cls: "pt-card-prop-ico" });
+            setIcon(tIco, "layers");
+            tPart.createSpan({ cls: "pt-card-prop-val", text: task.section });
+          }
+          locBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (!task.isYamlNote) return;
+            this.closeColumnMenu();
+            this.activeColumnMenuCleanup = openProjectTypePopover({
+              triggerEl: locBtn,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+              projects: this.projects,
+              selectedFolder: task.projectFolder,
+              selectedType: task.section,
+              onSelect: (p, sec) => {
+                void (async () => {
+                  await moveTask(this.app, task, p.folderPath, sec);
+                  await this.refresh();
+                })();
+              },
+            });
           });
         }
-      }
-      if (propRows.length > 0) {
-        const propsEl = content.createDiv({ cls: "pt-row-props" });
-        for (const pr of propRows) {
-          const pItem = propsEl.createSpan({
-            cls: `pt-card-prop pt-prop-${pr.key} ${pr.prioLevel !== undefined ? `is-prio-${pr.prioLevel}` : ""}`,
-            attr: { title: `${pr.title}: ${pr.val}` },
+
+        if (showTags) {
+          const tagSpan = propsEl.createSpan({
+            cls: "pt-card-prop pt-prop-tags",
+            attr: { title: `Tags: ${task.tags.map((tg) => `#${tg}`).join(" ")}` },
           });
-          if (pr.textColor) {
-            pItem.setCssProps({ "--pt-prop-color": pr.textColor });
-          }
-          if (pr.icon) {
-            const ico = pItem.createSpan({ cls: "pt-card-prop-ico" });
-            setIcon(ico, pr.icon);
-          }
-          pItem.createSpan({ cls: "pt-card-prop-val", text: pr.val });
+          const tIco = tagSpan.createSpan({ cls: "pt-card-prop-ico" });
+          setIcon(tIco, "tag");
+          tagSpan.createSpan({
+            cls: "pt-card-prop-val",
+            text: task.tags.map((tg) => `#${tg}`).join(" "),
+          });
         }
       }
     }

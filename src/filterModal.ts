@@ -363,7 +363,7 @@ export class FilterEditorModal extends Modal {
 
     const addRuleBtn = contentEl.createEl("button", { cls: "pt-inline-add-btn" });
     const addIco = addRuleBtn.createSpan({ cls: "pt-inline-add-ico" });
-    setIcon(addIco, "plus-circle");
+    setIcon(addIco, "plus");
     addRuleBtn.createSpan({ text: "Add rule" });
     addRuleBtn.addEventListener("click", () => {
       this.rules.push({ field: "priority", operator: "has_priority" });

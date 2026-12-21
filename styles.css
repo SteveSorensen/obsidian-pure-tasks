@@ -789,21 +789,74 @@ body.is-mobile .pt-nav-add-btn svg {
 .pt-row.is-card .pt-card-prop.pt-prop-status,
 .pt-row.is-card .pt-card-prop.pt-prop-tags {
   flex-basis: 100%;
+  justify-content: flex-start;
 }
 
 .pt-row.is-card .pt-card-prop.pt-prop-priority { order: 1; }
 .pt-row.is-card .pt-card-prop.pt-prop-status { order: 2; }
-.pt-row.is-card .pt-card-prop.pt-prop-project { order: 3; }
-.pt-row.is-card .pt-card-prop.pt-prop-type { order: 4; }
-.pt-row.is-card .pt-card-prop.pt-prop-tags { order: 5; }
+.pt-row.is-card .pt-prop-location-group { order: 3; }
+.pt-row.is-card .pt-card-prop.pt-prop-tags { order: 4; }
 
-.pt-card-prop {
+.pt-card-prop,
+:is(.pure-tasks-root, .modal-container .modal) button.pt-card-prop {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: var(--pt-text-sm);
   line-height: 1.3;
   color: var(--text-muted);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 2px 5px;
+  margin-left: -5px;
+  height: auto;
+  min-height: 0;
+  border-radius: 6px;
+}
+
+:is(.pure-tasks-root, .modal-container .modal) button.pt-card-prop.is-clickable {
+  cursor: pointer;
+  transition: background-color 140ms var(--pt-ease);
+}
+
+:is(.pure-tasks-root, .modal-container .modal) button.pt-card-prop.is-clickable:hover {
+  background: var(--pt-surface-hover);
+}
+
+/* Coupled light-background pill for Project + Type */
+:is(.pure-tasks-root, .modal-container .modal) button.pt-prop-location-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  height: auto;
+  min-height: 0;
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 35%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--pt-surface-subtle) 82%, var(--pt-surface-canvas));
+  box-shadow: none;
+  cursor: pointer;
+  transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease);
+}
+
+:is(.pure-tasks-root, .modal-container .modal) button.pt-prop-location-group:hover {
+  background: var(--pt-surface-hover);
+  border-color: color-mix(in srgb, var(--pt-accent) 32%, var(--pt-border-hairline));
+}
+
+:is(.pure-tasks-root, .modal-container .modal) button.pt-prop-location-group .pt-card-prop {
+  padding: 0;
+  margin-left: 0;
+}
+
+.pt-col-popover.pt-prop-popover {
+  min-width: 160px;
+}
+
+.pt-pop-colored-lbl {
+  color: var(--pt-pop-lbl-color, var(--text-normal));
+  font-weight: 500;
 }
 
 .pt-card-prop .pt-status-dot {
