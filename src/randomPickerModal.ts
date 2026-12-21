@@ -49,8 +49,9 @@ export class RandomTaskPickerModal extends Modal {
   private cb: RandomPickerCallbacks;
 
   private selectedPriorities = new Set<PriorityLevel>(); // empty = All
-  private selectedProjects = new Set<string>(); // folderPaths; empty = All
+  private excludedProjects = new Set<string>(); // empty = All projects included
   private todayOnly = false;
+  private activeProjMenuCleanup: (() => void) | null = null;
 
   private wheelTasks: PureTask[] = [];
   private winner: PureTask | null = null;
@@ -161,11 +162,23 @@ export class RandomTaskPickerModal extends Modal {
   }
 
   onClose(): void {
+    this.closeProjMenu();
     if (this.spinTimer !== null) {
       window.clearTimeout(this.spinTimer);
       this.spinTimer = null;
     }
     this.contentEl.empty();
+  }
+
+  private closeProjMenu(): void {
+    if (this.activeProjMenuCleanup) {
+      this.activeProjMenuCleanup();
+      this.activeProjMenuCleanup = null;
+    }
+  }
+
+  private getActiveProjects(): PureProject[] {
+    return this.cb.projects.filter((p) => p.openCount > 0);
   }
 
   private getPool(): PureTask[] {
@@ -177,7 +190,7 @@ export class RandomTaskPickerModal extends Modal {
       if (this.selectedPriorities.size > 0 && !this.selectedPriorities.has(t.priority)) {
         return false;
       }
-      if (this.selectedProjects.size > 0 && !this.selectedProjects.has(t.projectFolder)) {
+      if (this.excludedProjects.has(t.projectFolder)) {
         return false;
       }
       if (this.todayOnly && !(t.dueDate && t.dueDate <= today)) {
@@ -221,39 +234,36 @@ export class RandomTaskPickerModal extends Modal {
       });
     }
 
-    // Row 2: Projects
+    // Row 2: Projects multi-select dropdown
     const projRow = this.filtersEl.createDiv({ cls: "pt-picker-filter-row" });
     projRow.createSpan({ cls: "pt-picker-filter-lbl", text: "Projects" });
-    const projPills = projRow.createDiv({ cls: "pt-picker-pills" });
+    const activeProjects = this.getActiveProjects();
+    const includedProjects = activeProjects.filter((p) => !this.excludedProjects.has(p.folderPath));
+    const projSummary =
+      includedProjects.length === activeProjects.length
+        ? "All projects"
+        : includedProjects.length === 0
+        ? "No projects selected"
+        : includedProjects.length <= 2
+        ? includedProjects.map((p) => p.name).join(", ")
+        : `${includedProjects.length} of ${activeProjects.length} projects`;
 
-    const allProjBtn = projPills.createEl("button", {
-      cls: `pt-picker-pill ${this.selectedProjects.size === 0 ? "is-active" : ""}`,
-      text: "All",
-      attr: { type: "button" },
+    const projDropBtn = projRow.createEl("button", {
+      cls: "pt-picker-dropdown-btn",
+      attr: { type: "button", "aria-label": "Select projects" },
     });
-    allProjBtn.addEventListener("click", () => {
+    projDropBtn.createSpan({ cls: "pt-picker-dropdown-lbl", text: projSummary });
+    const chev = projDropBtn.createSpan({ cls: "pt-picker-dropdown-chev" });
+    setIcon(chev, "chevron-down");
+    projDropBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
       if (this.isSpinning) return;
-      this.selectedProjects.clear();
-      this.onFiltersChanged();
+      if (this.activeProjMenuCleanup) {
+        this.closeProjMenu();
+        return;
+      }
+      this.openProjectsDropdown(projDropBtn);
     });
-
-    for (const p of this.cb.projects) {
-      if (p.openCount === 0) continue;
-      const active = this.selectedProjects.has(p.folderPath);
-      const btn = projPills.createEl("button", {
-        cls: `pt-picker-pill ${active ? "is-active" : ""}`,
-        attr: { type: "button" },
-      });
-      const ico = btn.createSpan({ cls: "pt-picker-pill-ico" });
-      setIcon(ico, p.icon || (p.isInbox ? "inbox" : "hash"));
-      btn.createSpan({ text: p.name });
-      btn.addEventListener("click", () => {
-        if (this.isSpinning) return;
-        if (this.selectedProjects.has(p.folderPath)) this.selectedProjects.delete(p.folderPath);
-        else this.selectedProjects.add(p.folderPath);
-        this.onFiltersChanged();
-      });
-    }
 
     // Row 3: Quick scope toggle
     const scopeRow = this.filtersEl.createDiv({ cls: "pt-picker-filter-row" });
@@ -279,6 +289,106 @@ export class RandomTaskPickerModal extends Modal {
       this.todayOnly = true;
       this.onFiltersChanged();
     });
+  }
+
+  private openProjectsDropdown(triggerEl: HTMLElement): void {
+    this.closeProjMenu();
+    const rect = triggerEl.getBoundingClientRect();
+    const pop = document.body.createDiv({ cls: "pt-col-popover pt-proj-multi-pop" });
+    const accent = this.plugin.settings.accentColor || "#3f4a5a";
+    pop.setCssProps({
+      "--pt-accent": accent,
+      "--pt-col-pop-left": `${Math.round(rect.left)}px`,
+      "--pt-col-pop-top": `${Math.round(rect.bottom + 6)}px`,
+    });
+
+    const listEl = pop.createDiv({ cls: "pt-pp-list" });
+    const activeProjects = this.getActiveProjects();
+
+    const renderMenu = () => {
+      listEl.empty();
+      const allChecked = activeProjects.every((p) => !this.excludedProjects.has(p.folderPath));
+
+      // All Projects row
+      const allRow = listEl.createEl("button", {
+        cls: `pt-col-pop-item pt-multi-row ${allChecked ? "is-checked" : ""}`,
+        attr: { type: "button" },
+      });
+      const allBox = allRow.createSpan({ cls: `pt-multi-box ${allChecked ? "is-checked" : ""}` });
+      if (allChecked) setIcon(allBox, "check");
+      allRow.createSpan({ cls: "pt-col-pop-lbl pt-pp-proj-item", text: "All projects" });
+      allRow.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (allChecked) {
+          for (const p of activeProjects) this.excludedProjects.add(p.folderPath);
+        } else {
+          this.excludedProjects.clear();
+        }
+        this.winner = null;
+        this.renderFilters();
+        this.rebuildWheelPreview();
+        this.renderResult();
+        renderMenu();
+      });
+
+      listEl.createDiv({ cls: "pt-col-pop-sep" });
+
+      for (const p of activeProjects) {
+        const checked = !this.excludedProjects.has(p.folderPath);
+        const row = listEl.createEl("button", {
+          cls: `pt-col-pop-item pt-multi-row ${checked ? "is-checked" : ""}`,
+          attr: { type: "button" },
+        });
+        const box = row.createSpan({ cls: `pt-multi-box ${checked ? "is-checked" : ""}` });
+        if (checked) setIcon(box, "check");
+        const ico = row.createSpan({ cls: "pt-col-pop-ico" });
+        setIcon(ico, p.icon || (p.isInbox ? "inbox" : "hash"));
+        row.createSpan({ cls: "pt-col-pop-lbl", text: p.name });
+        row.createSpan({ cls: "pt-multi-count", text: String(p.openCount) });
+        row.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (checked) this.excludedProjects.add(p.folderPath);
+          else this.excludedProjects.delete(p.folderPath);
+          this.winner = null;
+          this.renderFilters();
+          this.rebuildWheelPreview();
+          this.renderResult();
+          renderMenu();
+        });
+      }
+    };
+
+    renderMenu();
+
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+
+    const onOutside = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node) && !triggerEl.contains(ev.target as Node)) {
+        this.closeProjMenu();
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        this.closeProjMenu();
+      }
+    };
+    window.setTimeout(() => {
+      document.addEventListener("mousedown", onOutside);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+
+    this.activeProjMenuCleanup = () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      pop.remove();
+    };
   }
 
   private onFiltersChanged(): void {
