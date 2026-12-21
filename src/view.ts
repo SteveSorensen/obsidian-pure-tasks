@@ -4793,10 +4793,15 @@ export class PureTasksView extends ItemView {
             setIcon(pIco, proj?.icon || (proj?.isInbox ? "inbox" : "hash"));
             pPart.createSpan({ cls: "pt-card-prop-val", text: task.projectName });
           }
+          if (showProject && showType) {
+            locBtn.createSpan({ cls: "pt-prop-loc-sep", text: "/" });
+          }
           if (showType) {
             const tPart = locBtn.createSpan({ cls: "pt-card-prop pt-prop-type" });
-            const tIco = tPart.createSpan({ cls: "pt-card-prop-ico" });
-            setIcon(tIco, "layers");
+            if (!showProject) {
+              const tIco = tPart.createSpan({ cls: "pt-card-prop-ico" });
+              setIcon(tIco, "layers");
+            }
             tPart.createSpan({ cls: "pt-card-prop-val", text: task.section });
           }
           locBtn.addEventListener("click", (e) => {

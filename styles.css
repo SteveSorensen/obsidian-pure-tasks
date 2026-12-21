@@ -852,45 +852,40 @@ body.is-mobile .pt-nav-add-btn svg {
   background: var(--pt-surface-hover);
 }
 
-/* Coupled light-background pill for Project + Type */
+/* Borderless inline breadcrumb for Project / Type */
 :is(.pure-tasks-root, .modal-container .modal) button.pt-prop-location-group {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 2px 8px;
+  gap: 5px;
+  padding: 2px 5px;
+  margin-left: -5px;
   height: auto;
   min-height: 0;
-  border: 1px solid transparent;
+  max-width: calc(100% + 10px);
+  border: none;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--pt-surface-subtle) 78%, var(--pt-surface-canvas));
+  background: transparent;
   box-shadow: none;
   cursor: pointer;
-  transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease);
+  transition: background-color 140ms var(--pt-ease);
 }
 
 :is(.pure-tasks-root, .modal-container .modal) button.pt-prop-location-group:hover {
   background: var(--pt-surface-hover);
-  border-color: color-mix(in srgb, var(--pt-accent) 32%, var(--pt-border-hairline));
 }
 
 :is(.pure-tasks-root, .modal-container .modal) button.pt-prop-location-group .pt-card-prop {
   padding: 0;
   margin-left: 0;
   min-width: 0;
-  max-width: 100%;
 }
 
-/* Board cards: stack Project (line 1) and indented Type (line 2) so narrow columns never overflow */
-:is(.pure-tasks-root, .modal-container .modal) .pt-row.is-card button.pt-prop-location-group {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 4px 8px;
-  max-width: 100%;
-}
-
-:is(.pure-tasks-root, .modal-container .modal) .pt-row.is-card button.pt-prop-location-group .pt-prop-project + .pt-prop-type {
-  padding-left: 12px;
+.pt-prop-loc-sep {
+  color: var(--text-faint);
+  font-size: var(--pt-text-sm);
+  line-height: 1.3;
+  opacity: 0.65;
+  flex-shrink: 0;
 }
 
 .pt-row.is-card .pt-prop-location-group .pt-card-prop-val {
