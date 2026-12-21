@@ -1164,23 +1164,27 @@ body.is-mobile .pt-nav-add-btn svg {
   border: none;
 }
 
-/* Body & Sections */
+/* Body & Sections — Unified Tonal Trays matching Board View */
 .pt-body {
   flex: 1;
   overflow-y: auto;
-  padding: 18px 28px 48px;
+  padding: 12px 28px 48px;
 }
 
 .pt-section {
-  margin-bottom: 26px;
-  border-radius: var(--pt-radius-md);
-  transition: background-color 140ms var(--pt-ease), outline-color 140ms var(--pt-ease);
+  margin-bottom: 16px;
+  padding: 12px 14px 10px;
+  background: color-mix(in srgb, var(--pt-surface-subtle) 45%, var(--pt-surface-canvas));
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 24%, transparent);
+  border-radius: var(--pt-radius-lg);
+  transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease), outline-color 140ms var(--pt-ease);
 }
 
 .pt-section.is-drag-over {
   background: var(--pt-surface-active);
+  border-color: var(--pt-accent);
   outline: 1.5px dashed var(--pt-accent);
-  outline-offset: 4px;
+  outline-offset: 2px;
 }
 
 .pt-section-head {
@@ -1190,18 +1194,17 @@ body.is-mobile .pt-nav-add-btn svg {
   font-size: var(--pt-text-heading);
   font-weight: 650;
   letter-spacing: -0.012em;
-  padding-bottom: 7px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--pt-border-hairline);
+  padding: 2px 4px 8px;
+  margin-bottom: 2px;
+  border-bottom: none;
 }
 
 .pt-section-head.is-collapsible {
   cursor: pointer;
   user-select: none;
-  border-radius: 7px;
-  padding: 5px 6px 7px;
-  margin-left: -6px;
-  margin-right: -6px;
+  border-radius: 8px;
+  padding: 4px 6px;
+  margin: -2px -2px 6px;
   transition: background-color 140ms var(--pt-ease);
 }
 
@@ -1228,7 +1231,12 @@ body.is-mobile .pt-nav-add-btn svg {
 }
 
 .pt-section.is-collapsed {
-  margin-bottom: 12px;
+  margin-bottom: 10px;
+  padding: 8px 14px;
+}
+
+.pt-section.is-collapsed .pt-section-head.is-collapsible {
+  margin-bottom: 0;
 }
 
 .pt-section-count {
@@ -1248,10 +1256,11 @@ body.is-mobile .pt-nav-add-btn svg {
   color: var(--text-muted);
 }
 
-/* Task Rows — Things 3 Adaptive Layout */
+/* Task Rows — Floating White Row Cards Matching Board View */
 .pt-list {
   display: flex;
   flex-direction: column;
+  gap: 6px;
 }
 
 .pt-row {
@@ -1259,29 +1268,21 @@ body.is-mobile .pt-nav-add-btn svg {
   display: flex;
   align-items: flex-start;
   gap: 11px;
-  padding: 8px 10px;
-  margin: 0 -10px;
-  border-radius: 9px;
-  border-bottom: none;
-  transition: background-color 140ms var(--pt-ease);
+  padding: 9px 13px;
+  margin: 0;
+  background: var(--pt-surface-elevated);
+  border: 1px solid transparent;
+  border-radius: var(--pt-radius-md);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.045), 0 2px 6px -2px rgba(0, 0, 0, 0.03);
+  transition: background-color 140ms var(--pt-ease), box-shadow 160ms var(--pt-ease), transform 140ms var(--pt-ease);
+}
+
+.theme-dark .pt-row {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .pt-row::after {
-  content: "";
-  position: absolute;
-  left: 40px;
-  right: 10px;
-  bottom: 0;
-  height: 1px;
-  background: var(--pt-border-hairline);
-  transition: opacity 140ms var(--pt-ease);
-  pointer-events: none;
-}
-
-.pt-row:last-child::after,
-.pt-row:hover::after,
-.pt-row.is-swipeable::after {
-  opacity: 0;
+  display: none;
 }
 
 .pt-row[draggable="true"] {
@@ -1293,7 +1294,13 @@ body.is-mobile .pt-nav-add-btn svg {
 }
 
 .pt-row:hover {
-  background: var(--pt-surface-hover);
+  background: var(--pt-surface-elevated);
+  box-shadow: 0 3px 10px -2px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.045);
+  transform: translateY(-0.5px);
+}
+
+.theme-dark .pt-row:hover {
+  box-shadow: 0 5px 14px -4px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .pt-row.is-done {
@@ -3888,15 +3895,16 @@ body.is-mobile .pt-fl-row {
 .pt-swipe-wrap {
   position: relative;
   overflow: hidden;
-  border-bottom: 1px solid var(--pt-border-hairline);
+  border-bottom: none;
+  border-radius: var(--pt-radius-md);
 }
 
 .pt-row.is-swipeable {
   position: relative;
   z-index: 1;
   margin: 0;
-  border-radius: 0;
-  background: var(--pt-surface-canvas);
+  border-radius: var(--pt-radius-md);
+  background: var(--pt-surface-elevated);
   border-bottom: none;
   transition: transform 220ms var(--pt-ease);
   will-change: transform;
