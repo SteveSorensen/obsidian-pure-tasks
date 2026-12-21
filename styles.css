@@ -781,9 +781,21 @@ body.is-mobile .pt-nav-add-btn svg {
 .pt-row.is-card .pt-row-props {
   flex-direction: row;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 5px 10px;
   margin-top: 6px;
 }
+
+.pt-row.is-card .pt-card-prop.pt-prop-priority,
+.pt-row.is-card .pt-card-prop.pt-prop-status,
+.pt-row.is-card .pt-card-prop.pt-prop-tags {
+  flex-basis: 100%;
+}
+
+.pt-row.is-card .pt-card-prop.pt-prop-priority { order: 1; }
+.pt-row.is-card .pt-card-prop.pt-prop-status { order: 2; }
+.pt-row.is-card .pt-card-prop.pt-prop-project { order: 3; }
+.pt-row.is-card .pt-card-prop.pt-prop-type { order: 4; }
+.pt-row.is-card .pt-card-prop.pt-prop-tags { order: 5; }
 
 .pt-card-prop {
   display: inline-flex;

@@ -4567,6 +4567,7 @@ export class PureTasksView extends ItemView {
     const visibleProps = this.plugin.settings.visibleProperties || [];
     if (visibleProps.length > 0) {
       const propRows: Array<{
+        key: string;
         title: string;
         val: string;
         icon?: string;
@@ -4576,6 +4577,7 @@ export class PureTasksView extends ItemView {
       for (const propKey of visibleProps) {
         if (propKey === "priority") {
           propRows.push({
+            key: "priority",
             title: "Priority",
             val: PRIORITY_LABELS[task.priority],
             icon: "flag",
@@ -4583,12 +4585,14 @@ export class PureTasksView extends ItemView {
           });
         } else if (propKey === "status") {
           propRows.push({
+            key: "status",
             title: "Status",
             val: task.status,
             dotColor: STATUS_COLORS[task.status],
           });
         } else if (propKey === "section" && task.section) {
           propRows.push({
+            key: "type",
             title: "Type",
             val: task.section,
             icon: "layers",
@@ -4596,12 +4600,14 @@ export class PureTasksView extends ItemView {
         } else if (propKey === "project") {
           const proj = this.projects.find((p) => p.folderPath === task.projectFolder);
           propRows.push({
+            key: "project",
             title: "Project",
             val: task.projectName,
             icon: proj?.icon || (proj?.isInbox ? "inbox" : "hash"),
           });
         } else if (propKey === "tags" && task.tags.length > 0) {
           propRows.push({
+            key: "tags",
             title: "Tags",
             val: task.tags.map((tg) => `#${tg}`).join(" "),
             icon: "tag",
@@ -4612,7 +4618,7 @@ export class PureTasksView extends ItemView {
         const propsEl = content.createDiv({ cls: "pt-row-props" });
         for (const pr of propRows) {
           const pItem = propsEl.createSpan({
-            cls: "pt-card-prop",
+            cls: `pt-card-prop pt-prop-${pr.key}`,
             attr: { title: `${pr.title}: ${pr.val}` },
           });
           if (pr.dotColor) {
