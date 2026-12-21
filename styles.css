@@ -822,15 +822,20 @@ body.is-mobile .pt-nav-add-btn svg {
   height: 12px;
 }
 
-.pt-card-prop-ico.is-prio-4 { color: var(--pt-prio-4, #d1453b); }
-.pt-card-prop-ico.is-prio-3 { color: var(--pt-prio-3, #eb8909); }
-.pt-card-prop-ico.is-prio-2 { color: var(--pt-prio-2, #246fe0); }
-.pt-card-prop-ico.is-prio-1 { color: var(--pt-prio-1, #808080); }
-.pt-card-prop-ico.is-prio-0 { color: var(--pt-prio-0, #b5b5b5); }
-
 .pt-card-prop-val {
   color: var(--text-muted);
   font-weight: 450;
+}
+
+.pt-card-prop.is-prio-4 .pt-card-prop-val { color: var(--pt-prio-4, #d1453b); font-weight: 500; }
+.pt-card-prop.is-prio-3 .pt-card-prop-val { color: var(--pt-prio-3, #eb8909); font-weight: 500; }
+.pt-card-prop.is-prio-2 .pt-card-prop-val { color: var(--pt-prio-2, #246fe0); font-weight: 500; }
+.pt-card-prop.is-prio-1 .pt-card-prop-val { color: var(--pt-prio-1, #808080); font-weight: 500; }
+.pt-card-prop.is-prio-0 .pt-card-prop-val { color: var(--pt-prio-0, #b5b5b5); font-weight: 500; }
+
+.pt-card-prop.pt-prop-status .pt-card-prop-val {
+  color: var(--pt-prop-color, var(--text-muted));
+  font-weight: 500;
 }
 
 .pt-pop-reset-wrap {

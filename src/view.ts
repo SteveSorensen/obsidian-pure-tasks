@@ -4571,7 +4571,7 @@ export class PureTasksView extends ItemView {
         title: string;
         val: string;
         icon?: string;
-        dotColor?: string;
+        textColor?: string;
         prioLevel?: PriorityLevel;
       }> = [];
       for (const propKey of visibleProps) {
@@ -4580,7 +4580,6 @@ export class PureTasksView extends ItemView {
             key: "priority",
             title: "Priority",
             val: PRIORITY_LABELS[task.priority],
-            icon: "flag",
             prioLevel: task.priority,
           });
         } else if (propKey === "status") {
@@ -4588,7 +4587,7 @@ export class PureTasksView extends ItemView {
             key: "status",
             title: "Status",
             val: task.status,
-            dotColor: STATUS_COLORS[task.status],
+            textColor: STATUS_COLORS[task.status],
           });
         } else if (propKey === "section" && task.section) {
           propRows.push({
@@ -4618,16 +4617,14 @@ export class PureTasksView extends ItemView {
         const propsEl = content.createDiv({ cls: "pt-row-props" });
         for (const pr of propRows) {
           const pItem = propsEl.createSpan({
-            cls: `pt-card-prop pt-prop-${pr.key}`,
+            cls: `pt-card-prop pt-prop-${pr.key} ${pr.prioLevel !== undefined ? `is-prio-${pr.prioLevel}` : ""}`,
             attr: { title: `${pr.title}: ${pr.val}` },
           });
-          if (pr.dotColor) {
-            const dot = pItem.createSpan({ cls: "pt-status-dot" });
-            dot.setCssProps({ "--pt-dot-bg": pr.dotColor });
-          } else if (pr.icon) {
-            const ico = pItem.createSpan({
-              cls: `pt-card-prop-ico ${pr.prioLevel !== undefined ? `is-prio-${pr.prioLevel}` : ""}`,
-            });
+          if (pr.textColor) {
+            pItem.setCssProps({ "--pt-prop-color": pr.textColor });
+          }
+          if (pr.icon) {
+            const ico = pItem.createSpan({ cls: "pt-card-prop-ico" });
             setIcon(ico, pr.icon);
           }
           pItem.createSpan({ cls: "pt-card-prop-val", text: pr.val });
