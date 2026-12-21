@@ -4674,7 +4674,8 @@ export class PureTasksView extends ItemView {
       const showTags = visibleProps.includes("tags") && task.tags.length > 0;
 
       if (showPriority || showStatus || showProject || showType || showTags) {
-        const propsEl = content.createDiv({ cls: "pt-row-props" });
+        const propsTarget = compact ? content : rowMain;
+        const propsEl = propsTarget.createDiv({ cls: "pt-row-props" });
 
         if (showPriority) {
           const prioBtn = propsEl.createEl("button", {

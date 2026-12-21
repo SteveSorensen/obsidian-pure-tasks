@@ -777,18 +777,39 @@ body.is-mobile .pt-nav-add-btn svg {
 }
 
 .pt-row-props {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px 12px;
-  margin-top: 5px;
+  gap: 5px 10px;
+  margin-top: 0;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.pt-row:not(.is-card) .pt-row-meta {
+  margin-left: 0;
+}
+
+.pt-row:not(.is-card) .pt-row-main {
+  align-items: center;
+  gap: 6px 12px;
 }
 
 .pt-row.is-card .pt-row-props {
+  display: flex;
   flex-direction: row;
   flex-wrap: wrap;
   gap: 5px 10px;
   margin-top: 6px;
+  margin-left: 0;
+}
+
+@media (max-width: 760px) {
+  .pt-row:not(.is-card) .pt-row-props {
+    flex-basis: 100%;
+    margin-left: 0;
+    margin-top: 3px;
+  }
 }
 
 .pt-row.is-card .pt-card-prop.pt-prop-priority,
@@ -838,9 +859,9 @@ body.is-mobile .pt-nav-add-btn svg {
   padding: 2px 8px;
   height: auto;
   min-height: 0;
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 35%, transparent);
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--pt-surface-subtle) 82%, var(--pt-surface-canvas));
+  background: color-mix(in srgb, var(--pt-surface-subtle) 78%, var(--pt-surface-canvas));
   box-shadow: none;
   cursor: pointer;
   transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease);
@@ -1268,7 +1289,7 @@ body.is-mobile .pt-nav-add-btn svg {
   margin-bottom: 16px;
   padding: 12px 14px 10px;
   background: var(--pt-surface-tray);
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 50%, transparent);
+  border: 1px solid transparent;
   border-radius: var(--pt-radius-lg);
   transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease), outline-color 140ms var(--pt-ease);
 }
@@ -1361,7 +1382,7 @@ body.is-mobile .pt-nav-add-btn svg {
   display: flex;
   align-items: flex-start;
   gap: 11px;
-  padding: 9px 13px;
+  padding: 8px 13px;
   margin: 0;
   background: var(--pt-surface-elevated);
   border: 1px solid transparent;
@@ -1729,7 +1750,7 @@ body.is-mobile .pt-nav-add-btn svg {
   min-width: var(--pt-board-col-w, 280px);
   flex: 0 0 auto;
   background: var(--pt-surface-tray);
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 50%, transparent);
+  border: 1px solid transparent;
   border-radius: var(--pt-radius-lg);
   padding: 12px 11px 10px;
   transition: border-color 140ms var(--pt-ease), background-color 140ms var(--pt-ease);
@@ -2349,7 +2370,7 @@ body.is-mobile .pt-nav-add-btn svg {
   gap: 12px;
   padding: 14px;
   background: var(--pt-surface-tray);
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 50%, transparent);
+  border: 1px solid transparent;
   border-radius: var(--pt-radius-lg);
 }
 
@@ -3216,7 +3237,7 @@ body.is-mobile .pt-nav-add-btn svg {
   margin-bottom: 18px;
   padding: 14px 16px 12px;
   background: var(--pt-surface-tray);
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 50%, transparent);
+  border: 1px solid transparent;
   border-radius: var(--pt-radius-lg);
 }
 
