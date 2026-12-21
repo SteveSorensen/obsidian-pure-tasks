@@ -1263,8 +1263,8 @@ body.is-mobile .pt-nav-add-btn svg {
 .pt-section {
   margin-bottom: 16px;
   padding: 12px 14px 10px;
-  background: color-mix(in srgb, var(--pt-surface-subtle) 45%, var(--pt-surface-canvas));
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 24%, transparent);
+  background: color-mix(in srgb, var(--pt-surface-subtle) 72%, var(--pt-surface-canvas));
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 48%, transparent);
   border-radius: var(--pt-radius-lg);
   transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease), outline-color 140ms var(--pt-ease);
 }
@@ -1724,8 +1724,8 @@ body.is-mobile .pt-nav-add-btn svg {
   width: var(--pt-board-col-w, 280px);
   min-width: var(--pt-board-col-w, 280px);
   flex: 0 0 auto;
-  background: color-mix(in srgb, var(--pt-surface-subtle) 45%, var(--pt-surface-canvas));
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 24%, transparent);
+  background: color-mix(in srgb, var(--pt-surface-subtle) 72%, var(--pt-surface-canvas));
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 48%, transparent);
   border-radius: var(--pt-radius-lg);
   padding: 12px 11px 10px;
   transition: border-color 140ms var(--pt-ease), background-color 140ms var(--pt-ease);
@@ -2344,8 +2344,8 @@ body.is-mobile .pt-nav-add-btn svg {
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 12px;
   padding: 14px;
-  background: color-mix(in srgb, var(--pt-surface-subtle) 45%, var(--pt-surface-canvas));
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 24%, transparent);
+  background: color-mix(in srgb, var(--pt-surface-subtle) 72%, var(--pt-surface-canvas));
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 48%, transparent);
   border-radius: var(--pt-radius-lg);
 }
 
@@ -3211,8 +3211,8 @@ body.is-mobile .pt-nav-add-btn svg {
 .pt-fl-section {
   margin-bottom: 18px;
   padding: 14px 16px 12px;
-  background: color-mix(in srgb, var(--pt-surface-subtle) 45%, var(--pt-surface-canvas));
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 24%, transparent);
+  background: color-mix(in srgb, var(--pt-surface-subtle) 72%, var(--pt-surface-canvas));
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 48%, transparent);
   border-radius: var(--pt-radius-lg);
 }
 
