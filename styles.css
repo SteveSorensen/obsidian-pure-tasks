@@ -1704,6 +1704,10 @@ body.is-mobile .pt-nav-add-btn svg {
   color: var(--text-normal);
 }
 
+:is(.pure-tasks-root, .modal-container .modal) button.pt-col-menu-btn.pt-sec-menu-btn {
+  margin-left: auto;
+}
+
 .pt-board-cards {
   display: flex;
   flex-direction: column;
@@ -2250,24 +2254,36 @@ body.is-mobile .pt-nav-add-btn svg {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 12px;
+  padding: 14px;
+  background: color-mix(in srgb, var(--pt-surface-subtle) 45%, var(--pt-surface-canvas));
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 24%, transparent);
+  border-radius: var(--pt-radius-lg);
 }
 
 .pt-template-card {
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 12px;
+  background: var(--pt-surface-elevated);
+  border: 1px solid transparent;
+  border-radius: var(--pt-radius-md);
   padding: 14px 16px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 3px 10px -2px rgba(0, 0, 0, 0.035);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 14px;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
+  transition: box-shadow 160ms var(--pt-ease), transform 140ms var(--pt-ease);
+}
+
+.theme-dark .pt-template-card {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .pt-template-card:hover {
-  border-color: color-mix(in srgb, var(--pt-accent) 42%, var(--background-modifier-border));
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 4px 12px -2px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05);
   transform: translateY(-1px);
+}
+
+.theme-dark .pt-template-card:hover {
+  box-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
 .pt-template-top {
@@ -3099,48 +3115,67 @@ body.is-mobile .pt-nav-add-btn svg {
   }
 }
 
-/* Filters & Tags Home View */
+/* Filters & Tags Home View — Unified Tonal Trays & Floating Row Cards */
 .pt-fl-section {
-  margin-bottom: 28px;
+  margin-bottom: 18px;
+  padding: 14px 16px 12px;
+  background: color-mix(in srgb, var(--pt-surface-subtle) 45%, var(--pt-surface-canvas));
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 24%, transparent);
+  border-radius: var(--pt-radius-lg);
 }
 
 .pt-fl-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--background-modifier-border);
-  margin-bottom: 4px;
+  padding: 2px 4px 10px;
+  border-bottom: none;
+  margin-bottom: 2px;
 }
 
 .pt-fl-title {
-  font-size: calc(var(--pt-base) * 0.933);
-  font-weight: 700;
+  font-size: var(--pt-text-heading);
+  font-weight: 650;
+  letter-spacing: -0.012em;
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-fl-add-btn{
   height: 28px;
-  font-size: calc(var(--pt-base) * 0.8);
+  font-size: var(--pt-text-sm);
 }
 
 .pt-fl-list {
   display: flex;
   flex-direction: column;
+  gap: 6px;
 }
 
 .pt-fl-row {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 9px 8px;
-  border-bottom: 1px solid var(--background-modifier-border);
+  padding: 10px 14px;
+  background: var(--pt-surface-elevated);
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--pt-radius-md);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.045), 0 2px 6px -2px rgba(0, 0, 0, 0.03);
   cursor: pointer;
-  border-radius: 6px;
-  transition: background 0.1s ease;
+  transition: box-shadow 160ms var(--pt-ease), transform 140ms var(--pt-ease);
+}
+
+.theme-dark .pt-fl-row {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .pt-fl-row:hover {
-  background: var(--background-modifier-hover);
+  background: var(--pt-surface-elevated);
+  box-shadow: 0 3px 10px -2px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.045);
+  transform: translateY(-0.5px);
+}
+
+.theme-dark .pt-fl-row:hover {
+  box-shadow: 0 5px 14px -4px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .pt-fl-ico {
@@ -4952,16 +4987,6 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
 .pt-dash-card {
   background: var(--pt-surface-subtle);
   border-radius: var(--pt-radius-lg);
-}
-
-.pt-fl-row {
-  border-radius: 9px;
-  border-bottom-color: var(--pt-border-hairline);
-  transition: background-color 140ms var(--pt-ease);
-}
-
-.pt-fl-row:hover {
-  background: var(--pt-surface-hover);
 }
 
 .pt-tpl-card {

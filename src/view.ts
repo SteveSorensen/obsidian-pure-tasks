@@ -3167,6 +3167,26 @@ export class PureTasksView extends ItemView {
         }
         secHead.createSpan({ text: bucket.label });
         secHead.createSpan({ cls: "pt-section-count", text: String(bucket.items.length) });
+        if (
+          this.filter.kind === "project" &&
+          this.groupMode === "default" &&
+          bucket.targetSection &&
+          bucket.targetSection !== "General"
+        ) {
+          const secMenuBtn = secHead.createEl("button", {
+            cls: "pt-col-menu-btn pt-sec-menu-btn",
+            attr: {
+              type: "button",
+              title: "Group actions",
+              "aria-label": `${bucket.label} group actions`,
+            },
+          });
+          setIcon(secMenuBtn, "more-horizontal");
+          secMenuBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            this.showColumnMenu(e, bucket.targetProjectFolder, bucket.targetSection);
+          });
+        }
         secHead.addEventListener("click", () => {
           if (this.collapsedSections.has(secKey)) this.collapsedSections.delete(secKey);
           else this.collapsedSections.add(secKey);
