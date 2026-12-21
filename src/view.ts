@@ -56,7 +56,7 @@ import { AiFilterPromptModal, BrainDumpModal } from "./aiModals";
 import { describeFilter, evaluateFilter } from "./filters";
 import { FilterEditorModal } from "./filterModal";
 import { ProjectStyleModal } from "./projectStyleModal";
-import { QuickAddModal } from "./quickAddModal";
+import { QuickAddModal, openProjectTypePopover } from "./quickAddModal";
 import { PureSearchModal, RecentViewEntry } from "./searchModal";
 import { TaskDetailModal } from "./taskDetailModal";
 
@@ -3503,10 +3503,8 @@ export class PureTasksView extends ItemView {
         cls: "pt-inline-editor-input",
         attr: {
           type: "text",
-          placeholder:
-            this.filter.kind === "active"
-              ? "Checklist item..."
-              : 'Task name... (e.g. "Call Bob tomorrow p3")',
+          placeholder: "",
+          "aria-label": this.filter.kind === "active" ? "Checklist item" : "Task name",
         },
       });
 
@@ -3607,7 +3605,7 @@ export class PureTasksView extends ItemView {
           menu.showAtMouseEvent(e);
         });
 
-        // Project / Section pill
+        // Project / Type pill
         const projObj = this.projects.find((p) => p.folderPath === pickedFolder);
         const projLabel = projObj
           ? pickedSection
@@ -3621,35 +3619,25 @@ export class PureTasksView extends ItemView {
         const prIco = projBtn.createSpan({ cls: "pt-pill-ico" });
         setIcon(prIco, projObj?.icon || "inbox");
         projBtn.createSpan({ text: projLabel });
+        const prChev = projBtn.createSpan({ cls: "pt-pill-ico pt-pill-chev" });
+        setIcon(prChev, "chevron-down");
         projBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          const menu = new Menu();
-          for (const p of this.projects) {
-            menu.addItem((item) =>
-              item
-                .setTitle(p.name)
-                .setIcon(p.icon || "hash")
-                .setChecked(pickedFolder === p.folderPath && !pickedSection)
-                .onClick(() => {
-                  pickedFolder = p.folderPath;
-                  pickedSection = "";
-                  renderPills();
-                })
-            );
-            for (const sec of p.sections) {
-              menu.addItem((item) =>
-                item
-                  .setTitle(`  ${p.name} / ${sec}`)
-                  .setChecked(pickedFolder === p.folderPath && pickedSection === sec)
-                  .onClick(() => {
-                    pickedFolder = p.folderPath;
-                    pickedSection = sec;
-                    renderPills();
-                  })
-              );
-            }
-          }
-          menu.showAtMouseEvent(e);
+          this.closeColumnMenu();
+          this.activeColumnMenuCleanup = openProjectTypePopover({
+            triggerEl: projBtn,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+            projects: this.projects,
+            selectedFolder: pickedFolder,
+            selectedType: pickedSection,
+            onSelect: (p, sec) => {
+              pickedFolder = p.folderPath;
+              pickedSection = sec;
+              renderPills();
+            },
+          });
         });
       };
       renderPills();

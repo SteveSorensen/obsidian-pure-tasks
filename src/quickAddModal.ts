@@ -4,6 +4,133 @@ import { createOrMergeTaskNote, loadVaultData } from "./parser";
 import { addDays, formatDateISO, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
 import { PRIORITY_LABELS, PriorityLevel, PureProject } from "./types";
 
+export function openProjectTypePopover(opts: {
+  triggerEl: HTMLElement | null;
+  clientX: number;
+  clientY: number;
+  accentColor: string;
+  projects: PureProject[];
+  selectedFolder: string;
+  selectedType: string;
+  onSelect: (project: PureProject, typeName: string) => void;
+}): () => void {
+  const rect = opts.triggerEl?.getBoundingClientRect();
+  const pop = document.body.createDiv({ cls: "pt-col-popover pt-proj-picker-pop" });
+  pop.setCssProps({
+    "--pt-accent": opts.accentColor || "#3f4a5a",
+    "--pt-col-pop-left": `${Math.round(rect ? rect.left : opts.clientX)}px`,
+    "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : opts.clientY + 6)}px`,
+  });
+
+  const searchWrap = pop.createDiv({ cls: "pt-pp-search-wrap" });
+  const searchIco = searchWrap.createSpan({ cls: "pt-pp-search-ico" });
+  setIcon(searchIco, "search");
+  const filterInput = searchWrap.createEl("input", {
+    cls: "pt-pp-search",
+    attr: { type: "text", placeholder: "Filter projects & types…", "aria-label": "Filter projects and types" },
+  });
+
+  const listEl = pop.createDiv({ cls: "pt-pp-list" });
+
+  let closed = false;
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("mousedown", onOutside);
+    document.removeEventListener("keydown", onKey);
+    pop.remove();
+  };
+
+  const renderList = () => {
+    listEl.empty();
+    const q = filterInput.value.trim().toLowerCase();
+    let renderedGroups = 0;
+
+    for (const p of opts.projects) {
+      const projMatches = !q || p.name.toLowerCase().includes(q);
+      const matchingTypes = p.sections.filter(
+        (sec) => !q || sec.toLowerCase().includes(q) || projMatches
+      );
+      if (!projMatches && matchingTypes.length === 0) continue;
+
+      if (renderedGroups > 0) {
+        listEl.createDiv({ cls: "pt-col-pop-sep" });
+      }
+      renderedGroups++;
+
+      const projSelected = opts.selectedFolder === p.folderPath && !opts.selectedType;
+      const projBtn = listEl.createEl("button", {
+        cls: `pt-col-pop-item pt-pp-proj-item ${projSelected ? "is-selected" : ""}`,
+        attr: { type: "button" },
+      });
+      const pIco = projBtn.createSpan({ cls: "pt-col-pop-ico" });
+      setIcon(pIco, p.icon || (p.isInbox ? "inbox" : "hash"));
+      projBtn.createSpan({ cls: "pt-col-pop-lbl", text: p.name });
+      if (projSelected) {
+        const chk = projBtn.createSpan({ cls: "pt-pp-check" });
+        setIcon(chk, "check");
+      }
+      projBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        cleanup();
+        opts.onSelect(p, "");
+      });
+
+      for (const sec of matchingTypes) {
+        const typeSelected = opts.selectedFolder === p.folderPath && opts.selectedType === sec;
+        const typeBtn = listEl.createEl("button", {
+          cls: `pt-col-pop-item pt-pp-type-item ${typeSelected ? "is-selected" : ""}`,
+          attr: { type: "button" },
+        });
+        const tIco = typeBtn.createSpan({ cls: "pt-col-pop-ico pt-pp-type-ico" });
+        setIcon(tIco, "layers");
+        typeBtn.createSpan({ cls: "pt-col-pop-lbl", text: sec });
+        if (typeSelected) {
+          const chk = typeBtn.createSpan({ cls: "pt-pp-check" });
+          setIcon(chk, "check");
+        }
+        typeBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          cleanup();
+          opts.onSelect(p, sec);
+        });
+      }
+    }
+
+    if (renderedGroups === 0) {
+      listEl.createDiv({ cls: "pt-pp-empty", text: "No matching projects or types" });
+    }
+  };
+
+  filterInput.addEventListener("input", renderList);
+  renderList();
+
+  const popRect = pop.getBoundingClientRect();
+  const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+  const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+  pop.setCssProps({
+    "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+    "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+  });
+
+  const onOutside = (ev: MouseEvent) => {
+    if (!pop.contains(ev.target as Node)) cleanup();
+  };
+  const onKey = (ev: KeyboardEvent) => {
+    if (ev.key === "Escape") {
+      ev.stopPropagation();
+      cleanup();
+    }
+  };
+  window.setTimeout(() => {
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKey);
+    filterInput.focus();
+  }, 0);
+
+  return cleanup;
+}
+
 function nextWeekdayISO(targetDow: number): string {
   const base = parseDateISO(todayISO());
   for (let i = 1; i <= 14; i++) {
@@ -52,7 +179,8 @@ export class QuickAddModal extends Modal {
       cls: "pt-quick-input pt-modal-input",
       attr: {
         type: "text",
-        placeholder: 'e.g. "Change air filter next Friday every 6 months #Home /Property p2"',
+        placeholder: "",
+        "aria-label": "Task name",
       },
     });
 
@@ -157,51 +285,40 @@ export class QuickAddModal extends Modal {
         menu.showAtMouseEvent(e);
       });
 
-      // Project / Section pill
+      // Project / Type pill
+      const projObj = this.projects.find((p) => p.folderPath === this.pickedProjectFolder);
       const projBtn = pillBar.createEl("button", {
         cls: `pt-qp-pill ${this.pickedProjectFolder ? "is-active" : ""}`,
         attr: { type: "button" },
       });
       const prIco = projBtn.createSpan({ cls: "pt-qp-ico" });
-      setIcon(prIco, "hash");
+      setIcon(prIco, projObj?.icon || "inbox");
       const projLabel = this.pickedProjectName
         ? this.pickedSection
           ? `${this.pickedProjectName} / ${this.pickedSection}`
           : this.pickedProjectName
         : "Inbox";
       projBtn.createSpan({ text: projLabel });
+      const chev = projBtn.createSpan({ cls: "pt-qp-chev" });
+      setIcon(chev, "chevron-down");
       projBtn.addEventListener("click", (e) => {
-        const menu = new Menu();
-        for (const p of this.projects) {
-          menu.addItem((item) =>
-            item
-              .setTitle(p.name)
-              .setIcon(p.icon || (p.isInbox ? "inbox" : "hash"))
-              .setChecked(this.pickedProjectFolder === p.folderPath && !this.pickedSection)
-              .onClick(() => {
-                this.pickedProjectFolder = p.folderPath;
-                this.pickedProjectName = p.name;
-                this.pickedSection = "";
-                renderPills();
-                updatePreview();
-              })
-          );
-          for (const sec of p.sections) {
-            menu.addItem((item) =>
-              item
-                .setTitle(`  ${p.name} / ${sec}`)
-                .setChecked(this.pickedProjectFolder === p.folderPath && this.pickedSection === sec)
-                .onClick(() => {
-                  this.pickedProjectFolder = p.folderPath;
-                  this.pickedProjectName = p.name;
-                  this.pickedSection = sec;
-                  renderPills();
-                  updatePreview();
-                })
-            );
-          }
-        }
-        menu.showAtMouseEvent(e);
+        e.stopPropagation();
+        openProjectTypePopover({
+          triggerEl: projBtn,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+          projects: this.projects,
+          selectedFolder: this.pickedProjectFolder || "",
+          selectedType: this.pickedSection,
+          onSelect: (p, sec) => {
+            this.pickedProjectFolder = p.folderPath;
+            this.pickedProjectName = p.name;
+            this.pickedSection = sec;
+            renderPills();
+            updatePreview();
+          },
+        });
       });
     };
 
