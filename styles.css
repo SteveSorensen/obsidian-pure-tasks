@@ -144,7 +144,7 @@
 .pt-sidebar {
   width: 248px;
   min-width: 228px;
-  background: var(--pt-surface-subtle);
+  background: color-mix(in srgb, var(--pt-surface-subtle) 56%, var(--pt-surface-canvas));
   border-top: 1px solid var(--pt-border-hairline);
   border-right: 1px solid var(--pt-border-hairline);
   border-top-right-radius: var(--pt-radius-lg);
@@ -1628,8 +1628,8 @@ body.is-mobile .pt-nav-add-btn svg {
   width: var(--pt-board-col-w, 280px);
   min-width: var(--pt-board-col-w, 280px);
   flex: 0 0 auto;
-  background: color-mix(in srgb, var(--pt-surface-subtle) 68%, var(--pt-surface-canvas));
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 32%, transparent);
+  background: color-mix(in srgb, var(--pt-surface-subtle) 45%, var(--pt-surface-canvas));
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 24%, transparent);
   border-radius: var(--pt-radius-lg);
   padding: 12px 11px 10px;
   transition: border-color 140ms var(--pt-ease), background-color 140ms var(--pt-ease);
@@ -1738,8 +1738,9 @@ body.is-mobile .pt-nav-add-btn svg {
   position: fixed;
   left: var(--pt-col-pop-left, 0px);
   top: var(--pt-col-pop-top, 0px);
-  min-width: 224px;
-  max-width: 280px;
+  width: max-content;
+  min-width: 210px;
+  max-width: min(340px, calc(100vw - 24px));
   padding: 6px;
   border-radius: 12px;
   background: var(--background-primary);
@@ -1810,9 +1811,6 @@ body.is-mobile .pt-nav-add-btn svg {
 
 .pt-col-pop-lbl {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

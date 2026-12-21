@@ -594,7 +594,7 @@ export class PureTasksView extends ItemView {
       });
     };
 
-    addAction("folder-plus", `Convert "${sectionName}" to Project`, async () => {
+    addAction("arrow-up-right", "Convert to Project", async () => {
       const res = await convertSectionToProject(
         this.app,
         this.plugin.settings.tasksFolder,
@@ -606,7 +606,7 @@ export class PureTasksView extends ItemView {
       await this.refresh();
     });
 
-    addAction("copy-plus", `Convert "${sectionName}" to Template`, async () => {
+    addAction("copy", "Convert to Template", async () => {
       const res = await convertSectionToTemplate(
         this.app,
         this.plugin.settings.templatesFolder,
@@ -625,7 +625,7 @@ export class PureTasksView extends ItemView {
       pop.createDiv({ cls: "pt-col-pop-sep" });
       pop.createDiv({ cls: "pt-col-pop-heading", text: "Move to project" });
       for (const target of otherProjects) {
-        addAction("folder-input", target.name, async () => {
+        addAction(target.icon || "hash", target.name, async () => {
           const moved = await moveSectionToProject(
             this.app,
             sourceProjectFolder,
@@ -722,22 +722,19 @@ export class PureTasksView extends ItemView {
   }
 
   private renderSidebar(sidebar: HTMLElement): void {
-    // Spotlight Search trigger at top of sidebar
-    const searchRow = sidebar.createEl("button", {
-      cls: "pt-sidebar-search",
-      attr: { type: "button", title: "Search Pure Tasks (/)", "aria-label": "Search Pure Tasks" },
+    // Todoist-style vertical Smart Views (Search blends seamlessly at top)
+    const smartList = sidebar.createDiv({ cls: "pt-nav-list pt-smart-list" });
+    const searchRow = smartList.createDiv({
+      cls: "pt-nav-item",
+      attr: { title: "Search Pure Tasks (/)", "aria-label": "Search Pure Tasks" },
     });
     const searchIco = searchRow.createSpan({ cls: "pt-nav-ico" });
     setIcon(searchIco, "search");
     searchRow.createSpan({ cls: "pt-nav-name", text: "Search" });
-    searchRow.createSpan({ cls: "pt-sidebar-search-kbd", text: "/" });
     searchRow.addEventListener("click", () => {
       this.sidebarOpenMobile = false;
       this.openSearchModal();
     });
-
-    // Todoist-style vertical Smart Views
-    const smartList = sidebar.createDiv({ cls: "pt-nav-list pt-smart-list" });
     const smartItems: Array<{
       key: "inbox" | "today" | "scheduled" | "all";
       label: string;
@@ -1015,17 +1012,6 @@ export class PureTasksView extends ItemView {
       setIcon(editFltBtn, "pencil");
       editFltBtn.addEventListener("click", () => this.openFilterEditor(activeSavedFilter));
     }
-
-    // Global Spotlight Search trigger in header toolbar
-    const searchTriggerBtn = actions.createEl("button", {
-      cls: "pt-icon-btn pt-header-icon-btn",
-      attr: { type: "button", title: "Search & Jump (/)", "aria-label": "Search Pure Tasks" },
-    });
-    setIcon(searchTriggerBtn, "search");
-    searchTriggerBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.openSearchModal();
-    });
 
     if (isTaskView) {
 
