@@ -5517,13 +5517,13 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
   height: 12px;
 }
 
-/* ── Random Task Wheel Picker Modal ── */
+/* ── Random Task Wheel Picker Modal — Decide Now! Style ── */
 .pt-picker-modal-shell {
   --pt-base: var(--font-text-size, 16px);
   --pt-text-sm: calc(var(--pt-base) * 0.8125);
   --pt-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  width: min(560px, 94vw);
-  max-width: 560px;
+  width: min(680px, 94vw);
+  max-width: 680px;
   padding: 0;
   border-radius: 16px;
   border: 1px solid color-mix(in srgb, var(--background-modifier-border) 68%, transparent);
@@ -5733,73 +5733,45 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
   flex-direction: column;
   align-items: center;
   gap: 14px;
-  padding: 16px 18px 8px;
+  padding: 18px 20px 10px;
 }
 
 .pt-wheel-frame {
   position: relative;
-  width: 296px;
-  height: 296px;
+  width: 400px;
+  height: 400px;
+  max-width: calc(100vw - 64px);
+  max-height: calc(100vw - 64px);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.pt-wheel-pointer {
-  position: absolute;
-  top: -12px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 30px;
-  height: 36px;
-  z-index: 4;
-  pointer-events: none;
-  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.18));
-}
-
-.pt-wheel-pointer-svg {
+.pt-wheel-rotator {
   width: 100%;
   height: 100%;
-  display: block;
-}
-
-.pt-wheel-pointer-body {
-  fill: var(--pt-accent);
-  stroke: var(--background-primary);
-  stroke-width: 2.5;
-  stroke-linejoin: round;
-}
-
-.pt-wheel-pointer-pin {
-  fill: var(--background-primary);
-}
-
-.pt-wheel-rotator {
-  width: 296px;
-  height: 296px;
   border-radius: 50%;
   transform: rotate(var(--pt-wheel-deg, 0deg));
   will-change: transform;
 }
 
 .pt-wheel-rotator.is-spinning {
-  transition: transform 3.1s cubic-bezier(0.12, 0.88, 0.18, 1);
+  transition: transform 3.4s cubic-bezier(0.1, 0.88, 0.16, 1);
 }
 
 .pt-wheel-svg {
   width: 100%;
   height: 100%;
   display: block;
-  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.08));
+  filter: drop-shadow(0 10px 28px rgba(0, 0, 0, 0.14));
 }
 
 .theme-dark .pt-wheel-svg {
-  filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.45));
+  filter: drop-shadow(0 14px 36px rgba(0, 0, 0, 0.55));
 }
 
 .pt-wheel-slice {
-  stroke: var(--background-primary);
-  stroke-width: 1.75;
+  stroke: none;
 }
 
 .pt-wheel-empty-circle {
@@ -5809,9 +5781,10 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
 }
 
 .pt-wheel-label {
-  fill: var(--text-normal);
-  font-size: 10.5px;
-  font-weight: 600;
+  fill: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
   pointer-events: none;
   user-select: none;
 }
@@ -5826,40 +5799,106 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
 
 .pt-wheel-empty-label {
   fill: var(--text-muted);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
 }
 
+/* Decide Now! dark translucent center collar with 12-o'clock notch */
+.pt-wheel-collar {
+  position: absolute;
+  width: 162px;
+  height: 162px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.pt-wheel-collar-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.pt-wheel-collar-shape {
+  fill: rgba(15, 20, 30, 0.42);
+}
+
+/* Chunky double-ringed center Spin button */
 .pt-wheel-hub {
   position: absolute;
-  width: 62px;
-  height: 62px;
+  width: 96px;
+  height: 96px;
   border-radius: 50%;
-  border: 2.5px solid color-mix(in srgb, var(--pt-accent) 40%, var(--background-modifier-border));
-  background: var(--background-primary);
-  color: var(--pt-accent);
-  font-size: 13.5px;
-  font-weight: 700;
+  padding: 6px;
+  box-sizing: border-box;
+  background: var(--pt-accent);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
   display: flex;
   align-items: center;
   justify-content: center;
   user-select: none;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
   cursor: pointer;
   z-index: 3;
-  transition: transform 130ms var(--pt-ease), background-color 140ms var(--pt-ease), color 140ms var(--pt-ease);
+  transition: transform 140ms var(--pt-ease), filter 140ms var(--pt-ease);
+}
+
+.pt-wheel-hub-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: 3px solid rgba(15, 20, 30, 0.45);
+  background: var(--pt-accent);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
 }
 
 .pt-wheel-hub:hover:not(.is-disabled) {
-  background: var(--pt-accent);
-  color: #ffffff;
   transform: scale(1.06);
+  filter: brightness(1.08);
+}
+
+.pt-wheel-hub:active:not(.is-disabled) {
+  transform: scale(0.96);
 }
 
 .pt-wheel-hub.is-disabled {
-  opacity: 0.45;
+  opacity: 0.5;
   cursor: not-allowed;
   pointer-events: none;
+}
+
+.pt-picker-palette-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.pt-picker-palette-ico {
+  display: inline-flex;
+  color: var(--text-faint);
+}
+
+.pt-picker-palette-ico svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pt-picker-palette-sel {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 70%, transparent);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
 }
 
 .pt-picker-actions {

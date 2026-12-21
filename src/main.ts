@@ -111,8 +111,8 @@ export default class PureTasksPlugin extends Plugin {
       DEFAULT_SETTINGS.dateColors,
       saved?.dateColors ?? {}
     );
-    if (!saved?.wheelPalette) {
-      this.settings.wheelPalette = "pastel";
+    if (!saved?.wheelPalette || (saved.wheelPalette as string) === "vibrant") {
+      this.settings.wheelPalette = "decide";
     }
     if (!Array.isArray(saved?.savedFilters)) {
       this.settings.savedFilters = DEFAULT_SETTINGS.savedFilters.map((f) => ({

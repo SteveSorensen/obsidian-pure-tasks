@@ -24,8 +24,6 @@ import {
   TASK_STATUSES,
   TaskStatus,
   ViewFilter,
-  WHEEL_PALETTES,
-  WheelPaletteId,
 } from "./types";
 import {
   addChecklistItem,
@@ -1523,7 +1521,7 @@ export class PureTasksView extends ItemView {
     });
 
     if (this.viewMenuTab === "colors") {
-      // Clean Obsidian-native Appearance controls
+      // Clean Obsidian-native Appearance controls (Priority & Date colors + Monochrome sidebar)
       pop.createDiv({ cls: "pt-pop-heading", text: "Appearance" });
 
       const monoRow = pop.createDiv({ cls: "pt-pop-row" });
@@ -1532,26 +1530,6 @@ export class PureTasksView extends ItemView {
       monoToggle.checked = Boolean(this.plugin.settings.monochromeSidebar);
       monoToggle.addEventListener("change", () => { void (async () => {
         this.plugin.settings.monochromeSidebar = monoToggle.checked;
-        await this.plugin.saveSettings();
-      })(); });
-
-      const wheelRow = pop.createDiv({ cls: "pt-pop-row" });
-      wheelRow.createSpan({ cls: "pt-pop-label", text: "Task Wheel" });
-      const wheelSel = wheelRow.createEl("select", { cls: "pt-pop-select" });
-      const currentPalette: WheelPaletteId = this.plugin.settings.wheelPalette || "pastel";
-      const wheelOpts: Array<{ id: WheelPaletteId; label: string }> = [
-        { id: "accent", label: "Obsidian Accent" },
-        ...Object.entries(WHEEL_PALETTES).map(([id, p]) => ({
-          id: id as WheelPaletteId,
-          label: p.label,
-        })),
-      ];
-      for (const opt of wheelOpts) {
-        const o = wheelSel.createEl("option", { text: opt.label, attr: { value: opt.id } });
-        if (opt.id === currentPalette) o.selected = true;
-      }
-      wheelSel.addEventListener("change", () => { void (async () => {
-        this.plugin.settings.wheelPalette = wheelSel.value as WheelPaletteId;
         await this.plugin.saveSettings();
       })(); });
 

@@ -117,33 +117,30 @@ export class RandomTaskPickerModal extends Modal {
     // Filter Controls Tray
     this.filtersEl = shell.createDiv({ cls: "pt-picker-filters" });
 
-    // Wheel Stage
+    // Wheel Stage — Decide Now! style (large wheel, center collar pointer, chunky double-ring hub)
     const stage = shell.createDiv({ cls: "pt-picker-stage" });
     const wheelFrame = stage.createDiv({ cls: "pt-wheel-frame" });
-    const pointerWrap = wheelFrame.createDiv({ cls: "pt-wheel-pointer" });
-    const ptrSvg = document.createElementNS(SVG_NS, "svg");
-    ptrSvg.setAttribute("viewBox", "0 0 36 42");
-    ptrSvg.setAttribute("class", "pt-wheel-pointer-svg");
-    const ptrBody = document.createElementNS(SVG_NS, "path");
-    ptrBody.setAttribute(
-      "d",
-      "M18 40 C18 40 4 23.5 4 14.5 C4 6.8 10.3 1.5 18 1.5 C25.7 1.5 32 6.8 32 14.5 C32 23.5 18 40 18 40 Z"
-    );
-    ptrBody.setAttribute("class", "pt-wheel-pointer-body");
-    ptrSvg.appendChild(ptrBody);
-    const ptrPin = document.createElementNS(SVG_NS, "circle");
-    ptrPin.setAttribute("cx", "18");
-    ptrPin.setAttribute("cy", "14.5");
-    ptrPin.setAttribute("r", "4.5");
-    ptrPin.setAttribute("class", "pt-wheel-pointer-pin");
-    ptrSvg.appendChild(ptrPin);
-    pointerWrap.appendChild(ptrSvg);
-
     this.wheelRotatorEl = wheelFrame.createDiv({ cls: "pt-wheel-rotator" });
+
+    // Decide Now! dark translucent center collar with upward 12-o'clock pointer notch
+    const collarWrap = wheelFrame.createDiv({ cls: "pt-wheel-collar" });
+    const collarSvg = document.createElementNS(SVG_NS, "svg");
+    collarSvg.setAttribute("viewBox", "0 0 180 180");
+    collarSvg.setAttribute("class", "pt-wheel-collar-svg");
+    const collarRing = document.createElementNS(SVG_NS, "circle");
+    collarRing.setAttribute("cx", "90");
+    collarRing.setAttribute("cy", "90");
+    collarRing.setAttribute("r", "64");
+    collarRing.setAttribute("class", "pt-wheel-collar-shape");
+    collarSvg.appendChild(collarRing);
+    const collarNotch = document.createElementNS(SVG_NS, "path");
+    collarNotch.setAttribute("d", "M 70 32 L 90 4 L 110 32 Z");
+    collarNotch.setAttribute("class", "pt-wheel-collar-shape");
+    collarSvg.appendChild(collarNotch);
+    collarWrap.appendChild(collarSvg);
 
     this.hubBtn = wheelFrame.createDiv({
       cls: "pt-wheel-hub",
-      text: "Spin",
       attr: {
         role: "button",
         tabindex: "0",
@@ -151,6 +148,7 @@ export class RandomTaskPickerModal extends Modal {
         "aria-label": "Spin the wheel",
       },
     });
+    this.hubBtn.createDiv({ cls: "pt-wheel-hub-inner", text: "Spin" });
     this.hubBtn.addEventListener("click", () => this.spin());
     this.hubBtn.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
@@ -270,7 +268,7 @@ export class RandomTaskPickerModal extends Modal {
       this.openProjectsDropdown(projDropBtn);
     });
 
-    // Row 3: Quick scope toggle
+    // Row 3: Quick scope toggle + Wheel Colors palette selector
     const scopeRow = this.filtersEl.createDiv({ cls: "pt-picker-filter-row" });
     scopeRow.createSpan({ cls: "pt-picker-filter-lbl", text: "Schedule" });
     const scopePills = scopeRow.createDiv({ cls: "pt-picker-pills" });
@@ -293,6 +291,31 @@ export class RandomTaskPickerModal extends Modal {
       if (this.isSpinning || this.todayOnly) return;
       this.todayOnly = true;
       this.onFiltersChanged();
+    });
+
+    const palWrap = scopeRow.createDiv({ cls: "pt-picker-palette-wrap" });
+    const palIco = palWrap.createSpan({ cls: "pt-picker-palette-ico" });
+    setIcon(palIco, "palette");
+    const palSel = palWrap.createEl("select", {
+      cls: "pt-picker-palette-sel",
+      attr: { "aria-label": "Wheel color palette", title: "Wheel color palette" },
+    });
+    const currentPal: WheelPaletteId = this.plugin.settings.wheelPalette || "decide";
+    const palOpts: Array<{ id: WheelPaletteId; label: string }> = [
+      ...Object.entries(WHEEL_PALETTES).map(([id, p]) => ({
+        id: id as WheelPaletteId,
+        label: p.label,
+      })),
+      { id: "accent", label: "Obsidian Accent" },
+    ];
+    for (const opt of palOpts) {
+      const o = palSel.createEl("option", { text: opt.label, attr: { value: opt.id } });
+      if (opt.id === currentPal) o.selected = true;
+    }
+    palSel.addEventListener("change", () => {
+      this.plugin.settings.wheelPalette = palSel.value as WheelPaletteId;
+      void this.plugin.saveData(this.plugin.settings);
+      this.renderWheelSvg();
     });
   }
 
@@ -440,12 +463,12 @@ export class RandomTaskPickerModal extends Modal {
   private renderWheelSvg(): void {
     this.wheelRotatorEl.empty();
     const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("viewBox", "0 0 300 300");
+    svg.setAttribute("viewBox", "0 0 420 420");
     svg.setAttribute("class", "pt-wheel-svg");
 
-    const cx = 150;
-    const cy = 150;
-    const r = 144;
+    const cx = 210;
+    const cy = 210;
+    const r = 204;
     const count = this.wheelTasks.length;
 
     if (count === 0) {
@@ -458,7 +481,7 @@ export class RandomTaskPickerModal extends Modal {
 
       const txt = document.createElementNS(SVG_NS, "text");
       txt.setAttribute("x", String(cx));
-      txt.setAttribute("y", String(cy - 44));
+      txt.setAttribute("y", String(cy - 96));
       txt.setAttribute("text-anchor", "middle");
       txt.setAttribute("class", "pt-wheel-empty-label");
       txt.textContent = "No matching tasks";
@@ -467,7 +490,7 @@ export class RandomTaskPickerModal extends Modal {
       return;
     }
 
-    const paletteId: WheelPaletteId = this.plugin.settings.wheelPalette || "pastel";
+    const paletteId: WheelPaletteId = this.plugin.settings.wheelPalette || "decide";
     let palette: string[];
     if (paletteId === "accent") {
       const resolved = getComputedStyle(document.body).getPropertyValue("--interactive-accent").trim() || "#4f46e5";
@@ -480,7 +503,7 @@ export class RandomTaskPickerModal extends Modal {
         `color-mix(in srgb, ${resolved} 50%, #ffffff)`,
       ];
     } else {
-      palette = (WHEEL_PALETTES[paletteId] ?? WHEEL_PALETTES.pastel).colors;
+      palette = (WHEEL_PALETTES[paletteId] ?? WHEEL_PALETTES.decide).colors;
     }
 
     if (count === 1) {
@@ -490,13 +513,12 @@ export class RandomTaskPickerModal extends Modal {
       circle.setAttribute("cy", String(cy));
       circle.setAttribute("r", String(r));
       circle.setAttribute("fill", sliceColor);
-      circle.setAttribute("fill-opacity", "0.88");
       circle.setAttribute("class", "pt-wheel-slice");
       svg.appendChild(circle);
 
       const label = document.createElementNS(SVG_NS, "text");
       label.setAttribute("x", String(cx));
-      label.setAttribute("y", String(cy - 64));
+      label.setAttribute("y", String(cy - 110));
       label.setAttribute("text-anchor", "middle");
       label.setAttribute("class", `pt-wheel-label ${isLightHex(sliceColor) ? "is-dark-ink" : "is-light-ink"}`);
       label.textContent = truncateSliceLabel(this.wheelTasks[0].title, 22);
@@ -524,20 +546,19 @@ export class RandomTaskPickerModal extends Modal {
       const path = document.createElementNS(SVG_NS, "path");
       path.setAttribute("d", d);
       path.setAttribute("fill", sliceColor);
-      path.setAttribute("fill-opacity", "0.88");
       path.setAttribute("class", "pt-wheel-slice");
       svg.appendChild(path);
 
-      // Radial label running cleanly from hub toward rim down the center of the slice
+      // Bold radial label centered cleanly between inner collar and outer rim
       const midDeg = startDeg + sliceDeg / 2;
       const text = document.createElementNS(SVG_NS, "text");
-      text.setAttribute("x", String(cx + r - 12));
+      text.setAttribute("x", String(cx + r - 20));
       text.setAttribute("y", String(cy));
       text.setAttribute("text-anchor", "end");
       text.setAttribute("dominant-baseline", "central");
       text.setAttribute("transform", `rotate(${midDeg.toFixed(2)} ${cx} ${cy})`);
       text.setAttribute("class", `pt-wheel-label ${isLightHex(sliceColor) ? "is-dark-ink" : "is-light-ink"}`);
-      text.textContent = truncateSliceLabel(this.wheelTasks[i].title, count >= 9 ? 15 : 18);
+      text.textContent = truncateSliceLabel(this.wheelTasks[i].title, count >= 9 ? 16 : 20);
       svg.appendChild(text);
     }
 
@@ -583,7 +604,8 @@ export class RandomTaskPickerModal extends Modal {
     this.isSpinning = true;
     this.winner = null;
     this.hubBtn.addClass("is-disabled");
-    this.hubBtn.setText("…");
+    const hubInner = this.hubBtn.querySelector(".pt-wheel-hub-inner");
+    if (hubInner) hubInner.setText("…");
     this.renderResult();
 
     this.wheelRotatorEl.toggleClass("is-spinning", !reducedMotion);
@@ -593,7 +615,7 @@ export class RandomTaskPickerModal extends Modal {
       this.isSpinning = false;
       this.winner = chosen;
       this.hubBtn.removeClass("is-disabled");
-      this.hubBtn.setText("Spin");
+      if (hubInner) hubInner.setText("Spin");
       this.renderResult();
     };
 

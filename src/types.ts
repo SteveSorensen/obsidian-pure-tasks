@@ -47,20 +47,20 @@ export const DEFAULT_DATE_COLORS: DateColors = {
   upcoming: "#692fc2",
 };
 
-export type WheelPaletteId = "accent" | "pastel" | "vibrant" | "ocean" | "sunset" | "mono";
+export type WheelPaletteId = "decide" | "pastel" | "ocean" | "sunset" | "accent" | "mono";
 
 export const WHEEL_PALETTES: Record<Exclude<WheelPaletteId, "accent">, { label: string; colors: string[] }> = {
+  decide: {
+    label: "Decide Now",
+    colors: ["#0086c9", "#0055d4", "#7c2ae8", "#c400b8", "#e6175c", "#e6192e", "#f26419", "#65a30d"],
+  },
   pastel: {
     label: "Pastel",
     colors: ["#5b7cfa", "#3aa675", "#e08a3c", "#8b6ce8", "#d95d67", "#3898b8", "#c4932b", "#6b7a90"],
   },
-  vibrant: {
-    label: "Vibrant",
-    colors: ["#e5484d", "#f76b15", "#f5a623", "#30a46c", "#0090ff", "#6e56cf", "#e93d82", "#12a594"],
-  },
   ocean: {
     label: "Ocean",
-    colors: ["#1d4ed8", "#0284c7", "#0d9488", "#0891b2", "#2563eb", "#0f766e", "#3b82f6", "#06b6d4"],
+    colors: ["#0972c8", "#0914c8", "#5f09c8", "#0284c7", "#0d9488", "#2563eb", "#0891b2", "#4f46e5"],
   },
   sunset: {
     label: "Sunset",
@@ -68,11 +68,11 @@ export const WHEEL_PALETTES: Record<Exclude<WheelPaletteId, "accent">, { label: 
   },
   mono: {
     label: "Monochrome",
-    colors: ["#334155", "#64748b", "#475569", "#94a3b8", "#1e293b", "#6b7280", "#52525b", "#9ca3af"],
+    colors: ["#1e293b", "#334155", "#475569", "#64748b", "#27272a", "#3f3f46", "#52525b", "#71717a"],
   },
 };
 
-export const DEFAULT_WHEEL_COLORS: string[] = [...WHEEL_PALETTES.pastel.colors];
+export const DEFAULT_WHEEL_COLORS: string[] = [...WHEEL_PALETTES.decide.colors];
 
 export interface PureSubtask {
   lineNumber: number;
@@ -370,7 +370,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   projectStyles: {},
   priorityColors: { ...DEFAULT_PRIORITY_COLORS },
   dateColors: { ...DEFAULT_DATE_COLORS },
-  wheelPalette: "pastel",
+  wheelPalette: "decide",
   visibleProperties: [],
   boardColWidth: 280,
   boardStretchToFill: false,
