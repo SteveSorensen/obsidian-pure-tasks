@@ -1,6 +1,6 @@
 # Pure Tasks
 
-A calm, plain-text YAML task manager for Obsidian. Organize Markdown task notes into projects, types, recurring schedules, reusable saved filters, and multiple layouts, with optional desktop-only AI tools and macOS Apple Reminders sync.
+A calm, plain-text YAML task manager for Obsidian. Organize Markdown task notes into projects, types, recurring schedules, saved filters, multiple layouts, a random task picker wheel, and bulk overdue rescheduling—with optional desktop-only AI tools and macOS Apple Reminders sync.
 
 <!-- Demo walkthrough video/GIF goes here -->
 
@@ -14,18 +14,31 @@ A calm, plain-text YAML task manager for Obsidian. Organize Markdown task notes 
 
 ## Built on Plain-Text YAML Notes
 
-Every task is a standard Markdown note with clean YAML frontmatter inside your vault (`Pure Tasks/<Project>/<Task>.md`). There is no proprietary database and no lock-in. Your tasks stay searchable, linkable, and compatible with Obsidian Properties, Bases, and Dataview.
+Every task is a standard Markdown note with clean YAML frontmatter inside your vault (`Pure Tasks/<Project>/<Task>.md`). There is no proprietary database and no lock-in—your tasks stay searchable, linkable, and compatible with Obsidian Properties, Bases, and Dataview.
 
-- **Folders are Projects:** Create a folder under `Pure Tasks/` to add a project. Rename projects, customize icons and colors from nearly 2,000 searchable Obsidian icons, pin favorites, or move a project into another project as a `type` group.
+- **Folders are Projects:** Create a folder under `Pure Tasks/` to add a project. Right-click (or use `···`) on any project in the sidebar to **Rename**, customize its icon and color from nearly 2,000 searchable Obsidian icons, pin favorites, or convert/move it into another project as a `type` group.
 - **Types organize every project:** Standardize task grouping with the `type` YAML property (`section` is still read as a legacy fallback), with collapsible group trays in List view and matching columns in Board view.
 - **Inline task creation:** Add tasks directly inside any List group or Board column using `+ Add task`, with quick-pick popovers for Date, Priority, Tags, and a searchable Project/Type picker, plus optional smart **Title Case** formatting and automatic **duplicate merging**.
 - **Interactive task cards & rows:** Click Priority, Status, or the coupled Project/Type capsule directly on any task card or row to update it in place through a popover, or click a date to reschedule.
+
+## Today View & Bulk Reschedule Overdue
+
+- **Overdue & Today at a glance:** See overdue items alongside tasks due today, with color-coded dates, recurrence indicators, and sub-task progress.
+- **One-click Bulk Reschedule:** Whenever open overdue tasks are present in **Today**, a **Reschedule (N)** button appears in the top-right toolbar. Click it to move all overdue tasks at once to **Today**, **Tomorrow**, **Next week**, **Next weekend**, any **custom date**, or **Clear due dates**.
+
+## Pick a Task (Random Task Wheel)
+
+Stuck choosing between equal-priority tasks? Click **Pick a Task** under **Dashboard** in the sidebar (or run **Pure Tasks: Pick a random task** from the Command Palette or Spotlight Search).
+
+- **Clean geometric wheel:** Tap the center **Spin** hub to spin a vibrant 6-color wheel and reveal your selected task in a clickable result card at the bottom.
+- **Collapsible filter drawer:** Click the sliders icon in the top-right corner of the modal to filter the pool by **Priority** (`All`, `Critical`, `High`, `Medium`, `Low`, `Someday`), **Projects** (multi-select dropdown with circular checkboxes), and **Schedule** (`Any date`, `Today & Overdue`, plus an **Exclude recurring** toggle).
+- **Act immediately:** Click the winning task card to open it directly in the **Task Detail Modal**, or spin again.
 
 ## Global Spotlight Search
 
 Open **Search** from the left sidebar, press `/` anywhere inside Pure Tasks, or bind a custom hotkey to **Pure Tasks: Search & jump**.
 
-- **Zero-state navigation:** Jump straight to **Recently viewed** projects and views, core **Navigation** (`Inbox`, `Today`, `Upcoming`, `All Tasks`, `Filters & Tags`, `Dashboard`, `Templates`), or **Quick actions** (`Add new task`, switch layouts).
+- **Zero-state navigation:** Jump straight to **Recently viewed** projects and views, core **Navigation** (`Inbox`, `Today`, `Upcoming`, `All Tasks`, `Filters & Tags`, `Dashboard`, `Templates`), or **Quick actions** (`Add new task`, `Pick a random task`, switch layouts).
 - **Full-vault matching:** Search across task titles, types, projects, tags, sub-tasks, note bodies, saved filters, and templates with matched-term highlights and inline snippets.
 - **Smart query tokens:** Combine multi-word search with `p0` through `p4`, `today`, `overdue`, `nodate`, `is:done`, `#Project`, `/Type`, and `@tag`, plus a one-click **Done** toggle in the search bar.
 - **Act without leaving search:** Check off a task directly from its search result row, or press `Enter` to open the **Task Detail Modal**.
@@ -34,10 +47,10 @@ Open **Search** from the left sidebar, press `/` anywhere inside Pure Tasks, or 
 
 Open the **View & Layout** popover in the top-right toolbar to switch between **List**, **Board**, **Calendar**, and **Table** layouts.
 
-- **Unified List & Board design:** Both layouts share soft tonal group trays, borderless floating task cards, color-coded circular priority checkboxes, and a `···` group action menu (**Convert to Project**, **Convert to Template**, or **Move to project**).
+- **Unified List & Board design:** Both layouts share borderless tonal group trays, floating task cards, color-coded circular priority checkboxes, and a `···` group action menu (**Convert to Project**, **Convert to Template**, or **Move to project**). On wide screens, List rows align metadata cleanly on a single line.
 - **Flexible grouping & Board swimlanes:** Group by **Type**, **Status** (`Todo`, `In Progress`, `Done`, `Canceled`), **Project**, **Priority**, **Due Date**, or **Tag** with drag-and-drop updates. In **Board** layout, add horizontal swimlanes across columns and customize column width or stretch-to-fill.
 - **Calendar sub-views:** Switch between **Month**, **Week**, **Agenda**, and **Year** views with drag-and-drop rescheduling.
-- **Compact Visible Properties:** Toggle **Priority**, **Status**, **Type**, **Project**, or **Tags** on cards and rows. Priority (`Critical`, `High`, `Medium`, `Low`, `Someday` in the UI; `4 - Critical` through `0 - Someday` in YAML for sorting) and Status render as clean color-coded text, with Project and Type paired in a light capsule.
+- **Compact Visible Properties:** Toggle **Priority**, **Status**, **Type**, **Project**, or **Tags** on cards and rows. Priority (`Critical`, `High`, `Medium`, `Low`, `Someday` in the UI; `4 - Critical` through `0 - Someday` in YAML for sorting) and Status render as clean color-coded text, with Project and Type paired in a soft capsule.
 - **Multi-level sorting:** Pair primary **Sorting** with a **Then by** tie-breaker (`Priority`, `Due Date`, `Name A-Z`, or `Default`).
 
 ## Rich Task Detail Modal
@@ -59,7 +72,7 @@ Toggle **Select Mode** from the checkbox icon in the header (or use `Cmd/Ctrl+Cl
 
 ## Themes, Dark Mode & Mobile
 
-- **Obsidian-native light & dark themes:** Adapts to your active Obsidian theme with dedicated dark-mode surface elevation, plus 9 accent presets, custom accent color, **Monochrome sidebar**, and customizable **Priority** and **Date** colors.
+- **Obsidian-native light & dark themes:** Automatically follows your active Obsidian theme and accent color with calibrated light and dark surface depth (sidebar, group trays, and floating cards), plus a **Monochrome sidebar** toggle and customizable **Priority** and **Date** colors.
 - **Desktop, iPad & Mobile ready:** Collapsible sidebar with a circular edge toggle, responsive touch targets, iOS-style swipe-left quick actions (**Date**, **Priority**, **Delete**) on List rows, and `prefers-reduced-motion` support.
 
 ## Desktop-Only AI Tools (BYO API Key)
