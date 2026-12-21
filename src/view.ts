@@ -578,6 +578,28 @@ export class PureTasksView extends ItemView {
     const sidebar = shell.createDiv({ cls: "pt-sidebar" });
     this.renderSidebar(sidebar);
 
+    // Simplifi-style circular edge toggle straddling the sidebar seam
+    const isCollapsedNow =
+      window.innerWidth <= 720 ? !this.sidebarOpenMobile : Boolean(this.plugin.settings.sidebarCollapsed);
+    const edgeBtn = shell.createEl("button", {
+      cls: "pt-sidebar-edge-toggle",
+      attr: {
+        type: "button",
+        "aria-label": isCollapsedNow ? "Show sidebar" : "Hide sidebar",
+        title: isCollapsedNow ? "Show sidebar" : "Hide sidebar",
+      },
+    });
+    setIcon(edgeBtn, isCollapsedNow ? "chevron-right" : "chevron-left");
+    edgeBtn.addEventListener("click", () => { void (async () => {
+      if (window.innerWidth <= 720) {
+        this.sidebarOpenMobile = !this.sidebarOpenMobile;
+        this.render();
+      } else {
+        this.plugin.settings.sidebarCollapsed = !this.plugin.settings.sidebarCollapsed;
+        await this.plugin.saveSettings();
+      }
+    })(); });
+
     // --- MAIN PANE ---
     const main = shell.createDiv({ cls: "pt-main" });
     this.renderMain(main);
@@ -796,24 +818,6 @@ export class PureTasksView extends ItemView {
     // Header bar
     const header = main.createDiv({ cls: "pt-header" });
     const left = header.createDiv({ cls: "pt-header-left" });
-
-    const menuBtn = left.createEl("button", {
-      cls: "pt-icon-btn pt-sidebar-toggle",
-      attr: {
-        "aria-label": "Toggle sidebar",
-        title: this.plugin.settings.sidebarCollapsed ? "Show sidebar" : "Hide sidebar",
-      },
-    });
-    setIcon(menuBtn, "panel-left");
-    menuBtn.addEventListener("click", () => { void (async () => {
-      if (window.innerWidth <= 720) {
-        this.sidebarOpenMobile = !this.sidebarOpenMobile;
-        this.render();
-      } else {
-        this.plugin.settings.sidebarCollapsed = !this.plugin.settings.sidebarCollapsed;
-        await this.plugin.saveSettings();
-      }
-    })(); });
 
     if (this.filter.kind === "completedDrilldown") {
       const backBtn = left.createEl("button", {

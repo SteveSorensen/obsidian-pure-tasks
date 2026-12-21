@@ -73,11 +73,71 @@
 }
 
 .pt-shell {
+  position: relative;
   display: flex;
   height: 100%;
   width: 100%;
   background: var(--background-primary);
   color: var(--text-normal);
+}
+
+/* Simplifi-style circular sidebar edge toggle */
+.pure-tasks-root button.pt-sidebar-edge-toggle {
+  position: absolute;
+  top: 20px;
+  left: 235px;
+  z-index: 35;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  max-width: 26px;
+  min-height: 26px;
+  max-height: 26px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--pt-border-subtle);
+  background: var(--pt-surface-elevated);
+  color: var(--text-muted);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: left 180ms var(--pt-ease), background-color 140ms var(--pt-ease), color 140ms var(--pt-ease), border-color 140ms var(--pt-ease), transform 120ms var(--pt-ease);
+}
+
+.pure-tasks-root button.pt-sidebar-edge-toggle:hover {
+  background: var(--pt-surface-canvas);
+  border-color: color-mix(in srgb, var(--pt-accent) 45%, var(--pt-border-subtle));
+  color: var(--text-normal);
+  transform: scale(1.06);
+}
+
+.pure-tasks-root button.pt-sidebar-edge-toggle svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.25;
+}
+
+.pure-tasks-root .pt-shell.is-sidebar-collapsed button.pt-sidebar-edge-toggle {
+  left: 12px;
+}
+
+.pure-tasks-root .pt-shell.is-sidebar-collapsed .pt-header {
+  padding-left: 50px;
+}
+
+@media (max-width: 720px) {
+  .pure-tasks-root button.pt-sidebar-edge-toggle {
+    left: 10px;
+    top: 18px;
+  }
+  .pure-tasks-root .pt-shell.pt-sidebar-open button.pt-sidebar-edge-toggle {
+    left: 235px;
+  }
+  .pure-tasks-root .pt-header {
+    padding-left: 46px;
+  }
 }
 
 /* Collapsible Sidebar */
@@ -437,9 +497,13 @@ body.is-mobile .pt-nav-add-btn svg {
 }
 
 .pt-sidebar-toggle svg,
-.pt-header-icon-btn svg {
-  width: 16px;
-  height: 16px;
+.pt-header-icon-btn svg,
+.pure-tasks-root .pt-header-actions button.pt-header-icon-btn svg {
+  width: 17px;
+  height: 17px;
+  min-width: 17px;
+  min-height: 17px;
+  stroke-width: 1.75;
 }
 
 .pt-btn-ico {
@@ -1262,22 +1326,22 @@ body.is-mobile .pt-nav-add-btn svg {
   transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease), transform 120ms var(--pt-ease);
 }
 
-:is(.pure-tasks-root, .modal-container .modal) .pt-check:active{
+:is(.pure-tasks-root, .modal-container .modal) button.pt-check:active{
   transform: scale(0.9);
 }
 
-:is(.pure-tasks-root, .modal-container .modal) .pt-check-p4{ border-color: var(--pt-prio-4, #d1453b); background: color-mix(in srgb, var(--pt-prio-4, #d1453b) 12%, transparent); }
-:is(.pure-tasks-root, .modal-container .modal) .pt-check-p3{ border-color: var(--pt-prio-3, #eb8909); background: color-mix(in srgb, var(--pt-prio-3, #eb8909) 12%, transparent); }
-:is(.pure-tasks-root, .modal-container .modal) .pt-check-p2{ border-color: var(--pt-prio-2, #246fe0); background: color-mix(in srgb, var(--pt-prio-2, #246fe0) 12%, transparent); }
-:is(.pure-tasks-root, .modal-container .modal) .pt-check-p1{ border-color: var(--pt-prio-1, #808080); background: color-mix(in srgb, var(--pt-prio-1, #808080) 9%, transparent); }
-:is(.pure-tasks-root, .modal-container .modal) .pt-check-p0{ border-color: var(--pt-prio-0, #b5b5b5); background: transparent; }
+:is(.pure-tasks-root, .modal-container .modal) button.pt-check.pt-check-p4{ border-color: var(--pt-prio-4, #d1453b); background: color-mix(in srgb, var(--pt-prio-4, #d1453b) 12%, transparent); }
+:is(.pure-tasks-root, .modal-container .modal) button.pt-check.pt-check-p3{ border-color: var(--pt-prio-3, #eb8909); background: color-mix(in srgb, var(--pt-prio-3, #eb8909) 12%, transparent); }
+:is(.pure-tasks-root, .modal-container .modal) button.pt-check.pt-check-p2{ border-color: var(--pt-prio-2, #246fe0); background: color-mix(in srgb, var(--pt-prio-2, #246fe0) 12%, transparent); }
+:is(.pure-tasks-root, .modal-container .modal) button.pt-check.pt-check-p1{ border-color: var(--pt-prio-1, #808080); background: color-mix(in srgb, var(--pt-prio-1, #808080) 9%, transparent); }
+:is(.pure-tasks-root, .modal-container .modal) button.pt-check.pt-check-p0{ border-color: var(--pt-prio-0, #b5b5b5); background: transparent; }
 
-:is(.pure-tasks-root, .modal-container .modal) .pt-check:hover{
+:is(.pure-tasks-root, .modal-container .modal) button.pt-check:hover{
   border-color: #299438;
   background: rgba(41, 148, 56, 0.14);
 }
 
-:is(.pure-tasks-root, .modal-container .modal) .pt-check.is-checked{
+:is(.pure-tasks-root, .modal-container .modal) button.pt-check.is-checked{
   border-color: #299438;
   background: #299438;
 }
@@ -1497,11 +1561,11 @@ body.is-mobile .pt-nav-add-btn svg {
   transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease);
 }
 
-:is(.pure-tasks-root, .modal-container .modal) .pt-subtask-check:hover{
+:is(.pure-tasks-root, .modal-container .modal) button.pt-subtask-check:hover{
   border-color: #299438;
 }
 
-:is(.pure-tasks-root, .modal-container .modal) .pt-subtask-check.is-checked{
+:is(.pure-tasks-root, .modal-container .modal) button.pt-subtask-check.is-checked{
   border-color: #299438;
   background: #299438;
 }
@@ -2047,7 +2111,7 @@ body.is-mobile .pt-nav-add-btn svg {
   box-shadow: none;
 }
 
-:is(.pure-tasks-root, .modal-container .modal) .pt-cal-check.is-checked{
+:is(.pure-tasks-root, .modal-container .modal) button.pt-cal-check.is-checked{
   background: #299438;
   border-color: #299438;
 }
