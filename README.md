@@ -2,7 +2,7 @@
 
 A calm, plain-text YAML task manager for Obsidian. Organize Markdown task notes into projects, types, recurring schedules, saved filters, multiple layouts, a random task picker wheel, and bulk overdue rescheduling—with optional desktop-only AI tools and macOS Apple Reminders sync.
 
-<!-- Demo walkthrough video/GIF goes here -->
+![Pure Tasks Upcoming List View](assets/upcoming-list-view.png)
 
 ## Installation
 
@@ -34,6 +34,8 @@ Stuck choosing between equal-priority tasks? Click **Pick a Task** under **Dashb
 - **Collapsible filter drawer:** Click the sliders icon in the top-right corner of the modal to filter the pool by **Priority** (`All`, `Critical`, `High`, `Medium`, `Low`, `Someday`), **Projects** (multi-select dropdown with circular checkboxes), and **Schedule** (`Any date`, `Today & Overdue`, plus an **Exclude recurring** toggle).
 - **Act immediately:** Click the winning task card to open it directly in the **Task Detail Modal**, or spin again.
 
+![Pick a Task Random Wheel](assets/pick-a-task-wheel.png)
+
 ## Global Spotlight Search
 
 Open **Search** from the left sidebar, press `/` anywhere inside Pure Tasks, or bind a custom hotkey to **Pure Tasks: Search & jump**.
@@ -42,6 +44,8 @@ Open **Search** from the left sidebar, press `/` anywhere inside Pure Tasks, or 
 - **Full-vault matching:** Search across task titles, types, projects, tags, sub-tasks, note bodies, saved filters, and templates with matched-term highlights and inline snippets.
 - **Smart query tokens:** Combine multi-word search with `p0` through `p4`, `today`, `overdue`, `nodate`, `is:done`, `#Project`, `/Type`, and `@tag`, plus a one-click **Done** toggle in the search bar.
 - **Act without leaving search:** Check off a task directly from its search result row, or press `Enter` to open the **Task Detail Modal**.
+
+<img src="assets/spotlight-search.png" alt="Global Spotlight Search" width="540" />
 
 ## Layouts, Grouping & Views
 
@@ -52,6 +56,12 @@ Open the **View & Layout** popover in the top-right toolbar to switch between **
 - **Calendar sub-views:** Switch between **Month**, **Week**, **Agenda**, and **Year** views with drag-and-drop rescheduling.
 - **Compact Visible Properties:** Toggle **Priority**, **Status**, **Type**, **Project**, or **Tags** on cards and rows. Priority (`Critical`, `High`, `Medium`, `Low`, `Someday` in the UI; `4 - Critical` through `0 - Someday` in YAML for sorting) and Status render as clean color-coded text, with Project and Type paired in a soft capsule.
 - **Multi-level sorting:** Pair primary **Sorting** with a **Then by** tie-breaker (`Priority`, `Due Date`, `Name A-Z`, or `Default`).
+
+![Today View and Layout Options](assets/today-view-options.png)
+
+![Board View](assets/board-view.png)
+
+![Calendar View](assets/calendar-view.png)
 
 ## Rich Task Detail Modal
 
@@ -69,6 +79,12 @@ Toggle **Select Mode** from the checkbox icon in the header (or use `Cmd/Ctrl+Cl
 - **Saved YAML Filters & Tags:** Build reusable filters across `Title`, `Status`, `Due Date`, `Priority`, `Project`, `Type`, `Recurrence`, `Tags`, `Sub-tasks`, and any custom YAML frontmatter key, with optional saved layout, grouping, swimlane, and sort defaults.
 - **Checklists & Templates:** Maintain reusable checklist templates (packing lists, trip prep, routines), spawn throwaway active checklists when needed, and convert any Project or Type group into a template in one click.
 - **Productivity Dashboard:** Review daily, weekly, monthly, and yearly completions, active and best streaks, a 52-week activity heatmap, and project/priority breakdowns with drill-down views.
+
+![Filters and Tags](assets/filters-and-tags.png)
+
+![Productivity Dashboard](assets/dashboard.png)
+
+![Checklist Templates](assets/templates.png)
 
 ## Themes, Dark Mode & Mobile
 
