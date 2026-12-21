@@ -1499,26 +1499,31 @@ export class PureTasksView extends ItemView {
   private renderQuickAdd(container: HTMLElement): void {
     const wrap = container.createDiv({ cls: "pt-quick-add-wrap" });
     const bar = wrap.createDiv({ cls: "pt-quick-add" });
+    const placeholder =
+      this.filter.kind === "active"
+        ? "Add checklist item…"
+        : "Add a task…  (e.g. tomorrow p3 #Home /Cleaning)";
     const input = bar.createEl("input", {
       cls: "pt-quick-input",
       attr: {
         type: "text",
-        placeholder: "",
+        placeholder,
         "aria-label": "Add task",
       },
     });
     this.quickAddInputEl = input;
 
-    const addBtn = bar.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Add" });
+    const addBtn = bar.createEl("button", { cls: "pt-btn pt-btn-primary pt-quick-add-btn", text: "Add" });
     const preview = wrap.createDiv({ cls: "pt-qa-preview" });
 
     const updatePreview = () => {
       preview.empty();
+      const raw = input.value.trim();
+      bar.toggleClass("has-value", raw.length > 0);
       if (this.filter.kind === "active") {
         preview.setCssStyles({ display: "none" });
         return;
       }
-      const raw = input.value.trim();
       if (!raw) {
         preview.setCssStyles({ display: "none" });
         return;

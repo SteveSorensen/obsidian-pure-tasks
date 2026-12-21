@@ -1,4 +1,4 @@
-/* Pure Tasks — Clean Todoist-Inspired Obsidian UI */
+/* Pure Tasks — Calm Architectural Precision (Things 3 × Apple HIG) */
 
 .pure-tasks-root,
 .pt-detail-modal-shell,
@@ -7,13 +7,47 @@
 .pt-custom-repeat-shell,
 .pt-modal {
   --pt-base: var(--font-text-size, 16px);
+  --pt-text-title: calc(var(--pt-base) * 1.375);
+  --pt-text-heading: calc(var(--pt-base) * 0.9375);
+  --pt-text-body: calc(var(--pt-base) * 0.9375);
+  --pt-text-sm: calc(var(--pt-base) * 0.8125);
+  --pt-surface-canvas: var(--background-primary);
+  --pt-surface-subtle: var(--background-secondary);
+  --pt-surface-elevated: var(--background-primary);
+  --pt-surface-hover: color-mix(in srgb, var(--text-normal) 4.5%, transparent);
+  --pt-surface-active: color-mix(in srgb, var(--pt-accent, #3f4a5a) 11%, transparent);
+  --pt-border-hairline: color-mix(in srgb, var(--background-modifier-border) 62%, transparent);
+  --pt-border-subtle: var(--background-modifier-border);
+  --pt-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 1px color-mix(in srgb, var(--text-normal) 5%, transparent);
+  --pt-shadow-popover: 0 14px 36px -6px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.05), 0 0 0 1px color-mix(in srgb, var(--text-normal) 7%, transparent);
+  --pt-shadow-modal: 0 24px 60px -12px rgba(0, 0, 0, 0.24), 0 0 0 1px color-mix(in srgb, var(--text-normal) 8%, transparent);
+  --pt-radius-sm: 6px;
+  --pt-radius-md: 10px;
+  --pt-radius-lg: 14px;
+  --pt-ease: cubic-bezier(0.22, 1, 0.36, 1);
   font-size: var(--pt-base);
+  -webkit-font-smoothing: antialiased;
+}
+
+.theme-dark .pure-tasks-root,
+.theme-dark .pt-detail-modal-shell,
+.theme-dark .pt-filter-modal-shell,
+.theme-dark .pt-ai-modal-shell,
+.theme-dark .pt-custom-repeat-shell,
+.theme-dark .pt-modal {
+  --pt-surface-elevated: color-mix(in srgb, var(--background-primary) 92%, #ffffff 8%);
+  --pt-surface-hover: color-mix(in srgb, var(--text-normal) 6%, transparent);
+  --pt-surface-active: color-mix(in srgb, var(--pt-accent, #3f4a5a) 18%, transparent);
+  --pt-border-hairline: color-mix(in srgb, var(--background-modifier-border) 75%, transparent);
+  --pt-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --pt-shadow-popover: 0 18px 44px -6px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --pt-shadow-modal: 0 28px 68px -12px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.09);
 }
 
 .workspace-leaf-content .view-content.pure-tasks-root{
   --pt-accent: #3f4a5a;
-  --pt-accent-soft: rgba(63, 74, 90, 0.11);
-  --pt-add-bg: #2c2299;
+  --pt-accent-soft: color-mix(in srgb, var(--pt-accent) 11%, transparent);
+  --pt-add-bg: var(--pt-accent);
   padding: 0;
   height: 100%;
   overflow: hidden;
@@ -46,18 +80,18 @@
   color: var(--text-normal);
 }
 
-/* Todoist-style Collapsible Sidebar */
+/* Collapsible Sidebar */
 .pt-sidebar {
-  width: 250px;
-  min-width: 230px;
-  background: var(--background-secondary);
-  border-right: 1px solid var(--background-modifier-border);
-  padding: 14px 10px;
+  width: 248px;
+  min-width: 228px;
+  background: var(--pt-surface-subtle);
+  border-right: 1px solid var(--pt-border-hairline);
+  padding: 16px 10px 18px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  transition: width 0.16s ease, min-width 0.16s ease, padding 0.16s ease, opacity 0.14s ease;
+  gap: 4px;
+  transition: width 180ms var(--pt-ease), min-width 180ms var(--pt-ease), padding 180ms var(--pt-ease), opacity 140ms var(--pt-ease);
 }
 
 .pt-shell.is-sidebar-collapsed .pt-sidebar {
@@ -74,13 +108,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px 8px;
+  padding: 4px 10px 8px;
   font-weight: 700;
-  font-size: calc(var(--pt-base) * 1);
+  font-size: var(--pt-text-body);
+  letter-spacing: -0.015em;
 }
 
 .pt-brand-icon {
-  color: #d1453b;
+  color: var(--pt-accent);
   display: flex;
 }
 
@@ -90,21 +125,21 @@
   gap: 9px;
   padding: 7px 10px;
   margin-bottom: 4px;
-  border-radius: 7px;
+  border-radius: 8px;
   cursor: pointer;
-  font-size: calc(var(--pt-base) * 0.9);
+  font-size: var(--pt-text-body);
   font-weight: 600;
-  color: #2c2299;
-  transition: background 0.12s ease;
+  color: var(--pt-accent);
+  transition: background-color 140ms var(--pt-ease);
 }
 
 .pt-sidebar-add:hover {
-  background: rgba(44, 34, 153, 0.08);
+  background: var(--pt-surface-active);
 }
 
 .pt-sidebar-add-ico {
   display: inline-flex;
-  color: #2c2299;
+  color: var(--pt-accent);
 }
 
 .pt-sidebar-add-ico svg {
@@ -114,10 +149,11 @@
 
 /* Sidebar Nav Lists */
 .pt-nav-heading {
-  font-size: calc(var(--pt-base) * 0.767);
-  font-weight: 700;
-  color: var(--text-muted);
-  margin: 14px 10px 4px;
+  font-size: var(--pt-text-sm);
+  font-weight: 600;
+  color: var(--text-faint);
+  margin: 16px 10px 5px;
+  letter-spacing: -0.005em;
 }
 
 .pt-nav-heading-row {
@@ -165,7 +201,7 @@ body.is-mobile .pt-nav-add-btn svg {
 .pt-nav-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .pt-nav-item {
@@ -173,18 +209,20 @@ body.is-mobile .pt-nav-add-btn svg {
   align-items: center;
   gap: 10px;
   padding: 6px 10px;
-  border-radius: 7px;
+  border-radius: 8px;
   cursor: pointer;
-  font-size: calc(var(--pt-base) * 0.9);
-  transition: background 0.1s ease;
+  font-size: var(--pt-text-body);
+  font-weight: 450;
+  color: var(--text-normal);
+  transition: background-color 140ms var(--pt-ease), color 140ms var(--pt-ease);
 }
 
 .pt-nav-item:hover {
-  background: var(--background-modifier-hover);
+  background: var(--pt-surface-hover);
 }
 
 .pt-nav-item.is-active {
-  background: var(--pt-accent-soft);
+  background: var(--pt-surface-active);
   color: var(--pt-accent);
   font-weight: 600;
 }
@@ -217,7 +255,8 @@ body.is-mobile .pt-nav-add-btn svg {
 }
 
 .pt-nav-count {
-  font-size: calc(var(--pt-base) * 0.8);
+  font-size: var(--pt-text-sm);
+  font-variant-numeric: tabular-nums;
   color: var(--text-faint);
 }
 
@@ -260,6 +299,7 @@ body.is-mobile .pt-nav-add-btn svg {
   min-width: 0;
   overflow: hidden;
   position: relative;
+  background: var(--pt-surface-canvas);
 }
 
 .pt-header {
@@ -267,45 +307,55 @@ body.is-mobile .pt-nav-add-btn svg {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 28px 12px;
-  border-bottom: 1px solid var(--background-modifier-border);
+  padding: 18px 28px 12px;
+  border-bottom: none;
   flex-wrap: wrap;
 }
 
 .pt-header-left {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
+  min-width: 0;
 }
 
 .pt-title-ico {
   display: inline-flex;
   cursor: pointer;
+  opacity: 0.9;
+  transition: transform 140ms var(--pt-ease), opacity 140ms var(--pt-ease);
+}
+
+.pt-title-ico:hover {
+  opacity: 1;
+  transform: scale(1.05);
 }
 
 .pt-title-ico svg {
-  width: 22px;
-  height: 22px;
+  width: 21px;
+  height: 21px;
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-title{
   margin: 0;
-  font-size: calc(var(--pt-base) * 1.467);
+  font-size: var(--pt-text-title);
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.028em;
+  line-height: 1.2;
 }
 
 .pt-result-count {
-  font-size: calc(var(--pt-base) * 0.867);
+  font-size: var(--pt-text-sm);
   font-weight: 500;
-  color: var(--text-muted);
-  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+  margin-left: 2px;
 }
 
 .pt-status-dot {
-  width: 9px;
-  height: 9px;
-  min-width: 9px;
+  width: 8px;
+  height: 8px;
+  min-width: 8px;
   border-radius: 50%;
   display: inline-block;
   flex-shrink: 0;
@@ -314,18 +364,27 @@ body.is-mobile .pt-nav-add-btn svg {
 .pt-header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   flex-wrap: wrap;
 }
 
 .pt-search {
-  width: 165px;
-  height: 30px;
-  border-radius: 7px;
-  font-size: calc(var(--pt-base) * 0.867);
+  width: 180px;
+  height: 32px;
+  border-radius: 8px;
+  font-size: var(--pt-text-sm);
+  background: var(--pt-surface-subtle);
+  border: 1px solid transparent;
+  transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease), box-shadow 140ms var(--pt-ease);
 }
 
-/* Todoist-style View/Layout Popover */
+.pt-search:focus {
+  background: var(--pt-surface-canvas);
+  border-color: color-mix(in srgb, var(--pt-accent) 45%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pt-accent) 12%, transparent);
+}
+
+/* View/Layout Popover & Borderless Apple-style Toolbar */
 .pt-view-wrap {
   position: relative;
 }
@@ -334,43 +393,53 @@ body.is-mobile .pt-nav-add-btn svg {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: var(--background-secondary);
-  border: 1px solid var(--background-modifier-border);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text-muted);
+  transition: background-color 140ms var(--pt-ease), color 140ms var(--pt-ease);
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-view-btn:hover{
+  background: var(--pt-surface-hover);
+  color: var(--text-normal);
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-view-btn.is-open,
 :is(.pure-tasks-root, .modal-container .modal) .pt-view-btn.has-active{
-  border-color: var(--pt-accent);
+  background: var(--pt-surface-active);
+  border-color: transparent;
   color: var(--pt-accent);
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-sidebar-toggle,
 :is(.pure-tasks-root, .modal-container .modal) .pt-header-icon-btn{
   width: 32px;
-  height: 30px;
+  height: 32px;
   padding: 0;
-  border-radius: 7px;
-  background: var(--background-secondary);
-  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid transparent;
   box-shadow: none;
-  color: var(--text-normal);
+  color: var(--text-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background-color 140ms var(--pt-ease), color 140ms var(--pt-ease);
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-sidebar-toggle:hover,
 :is(.pure-tasks-root, .modal-container .modal) .pt-header-icon-btn:hover{
-  background: var(--background-modifier-hover);
-  border-color: var(--background-modifier-border);
+  background: var(--pt-surface-hover);
+  border-color: transparent;
   color: var(--text-normal);
 }
 
 .pt-sidebar-toggle svg,
 .pt-header-icon-btn svg {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 
 .pt-btn-ico {
@@ -385,14 +454,14 @@ body.is-mobile .pt-nav-add-btn svg {
 
 .pt-view-popover {
   position: absolute;
-  top: 38px;
+  top: 40px;
   right: 0;
-  width: 290px;
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 12px;
+  width: 296px;
+  background: var(--pt-surface-elevated);
+  border: 1px solid var(--pt-border-hairline);
+  border-radius: var(--pt-radius-lg);
   padding: 14px;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--pt-shadow-popover);
   z-index: 60;
   display: flex;
   flex-direction: column;
@@ -682,24 +751,71 @@ body.is-mobile .pt-nav-add-btn svg {
   color: #d1453b;
 }
 
-/* Quick Add Bar + Live Preview */
+/* Quiet Recessed Quick Add Bar + Live Preview */
 .pt-quick-add-wrap {
-  border-bottom: 1px solid var(--background-modifier-border);
-  background: var(--background-primary);
-  padding: 10px 28px;
+  border-bottom: 1px solid var(--pt-border-hairline);
+  background: var(--pt-surface-canvas);
+  padding: 2px 28px 14px;
 }
 
 .pt-quick-add {
   display: flex;
+  align-items: center;
   gap: 8px;
+  background: var(--pt-surface-subtle);
+  border: 1px solid var(--pt-border-hairline);
+  border-radius: var(--pt-radius-md);
+  padding: 4px 5px 4px 12px;
+  transition: background-color 160ms var(--pt-ease), border-color 160ms var(--pt-ease), box-shadow 160ms var(--pt-ease);
 }
 
-.pt-quick-input {
+.pt-quick-add:focus-within {
+  background: var(--pt-surface-canvas);
+  border-color: color-mix(in srgb, var(--pt-accent) 45%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pt-accent) 12%, transparent);
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-quick-input {
   flex: 1;
-  height: 34px;
-  border-radius: 8px;
-  font-size: calc(var(--pt-base) * 0.9);
-  padding: 0 12px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  font-size: var(--pt-text-body);
+  padding: 0;
+  color: var(--text-normal);
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-quick-input:focus {
+  border: none;
+  box-shadow: none;
+  outline: none;
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-quick-input::placeholder {
+  color: var(--text-faint);
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-quick-add-btn {
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 7px;
+  font-size: var(--pt-text-sm);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--text-normal) 8%, transparent);
+  color: var(--text-muted);
+  border: none;
+  transition: background-color 160ms var(--pt-ease), color 160ms var(--pt-ease), transform 120ms var(--pt-ease);
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-quick-add.has-value .pt-quick-add-btn {
+  background: var(--pt-accent);
+  color: #ffffff;
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-quick-add.has-value .pt-quick-add-btn:hover {
+  filter: brightness(1.08);
 }
 
 .pt-qa-preview {
@@ -711,7 +827,7 @@ body.is-mobile .pt-nav-add-btn svg {
 }
 
 .pt-qa-hint {
-  font-size: calc(var(--pt-base) * 0.8);
+  font-size: var(--pt-text-sm);
   color: var(--text-muted);
 }
 
@@ -3536,11 +3652,21 @@ body.is-mobile .pt-fl-row {
 }
 
 .pure-tasks-root .pt-search-wrap input[type="text"].pt-search {
-  width: 175px;
-  height: 30px;
-  padding: 0 26px 0 10px;
-  border-radius: 7px;
-  font-size: calc(var(--pt-base) * 0.95);
+  width: 184px;
+  height: 32px;
+  padding: 0 28px 0 11px;
+  border-radius: 8px;
+  font-size: var(--pt-text-sm);
+  background: var(--pt-surface-subtle);
+  border: 1px solid transparent;
+  box-shadow: none;
+  transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease), box-shadow 140ms var(--pt-ease);
+}
+
+.pure-tasks-root .pt-search-wrap input[type="text"].pt-search:focus {
+  background: var(--pt-surface-canvas);
+  border-color: color-mix(in srgb, var(--pt-accent) 45%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pt-accent) 12%, transparent);
 }
 
 .pure-tasks-root .pt-search-wrap button.pt-search-clear {
@@ -3599,10 +3725,18 @@ body.is-mobile .pt-fl-row {
 
 /* Larger, readable Add Task & Search inputs */
 .pure-tasks-root .pt-inline-editor input[type="text"].pt-inline-editor-input,
-.pure-tasks-root .pt-quick-add input[type="text"].pt-quick-input,
 .pt-modal input[type="text"].pt-quick-input {
-  font-size: calc(var(--pt-base) * 0.95);
+  font-size: var(--pt-text-body);
   line-height: 1.4;
+}
+
+.pure-tasks-root .pt-quick-add input[type="text"].pt-quick-input {
+  font-size: var(--pt-text-body);
+  line-height: 1.4;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
 }
 
 /* Todoist-style Quick-Pick Pills in Add Task */
