@@ -1241,23 +1241,26 @@ body.is-mobile .pt-nav-add-btn svg {
 :is(.pure-tasks-root, .modal-container .modal) .pt-subtask-toggle{
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  height: 20px;
-  padding: 0 6px;
+  gap: 4px;
+  height: auto;
+  padding: 1px 5px;
+  margin-left: -4px;
   border-radius: 5px;
-  font-size: calc(var(--pt-base) * 0.767);
+  font-size: calc(var(--pt-base) * 0.78);
   font-weight: 500;
+  line-height: 1.3;
   color: var(--text-muted);
   background: transparent;
-  border: 1px solid var(--background-modifier-border);
+  border: none;
   cursor: pointer;
   box-shadow: none;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-subtask-toggle:hover,
 :is(.pure-tasks-root, .modal-container .modal) .pt-subtask-toggle.is-open{
-  border-color: var(--interactive-accent);
-  color: var(--interactive-accent);
+  background: var(--background-modifier-hover);
+  color: var(--pt-accent);
 }
 
 .pt-subtasks {
@@ -1357,13 +1360,19 @@ body.is-mobile .pt-nav-add-btn svg {
 }
 
 .pt-board-col {
-  width: 280px;
-  min-width: 280px;
+  width: var(--pt-board-col-w, 280px);
+  min-width: var(--pt-board-col-w, 280px);
+  flex: 0 0 auto;
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
   border-radius: 10px;
   padding: 12px;
   transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.pt-board.is-stretch .pt-board-col {
+  width: auto;
+  flex: 1 1 var(--pt-board-col-w, 280px);
 }
 
 .pt-board-col.is-drag-over {
@@ -3853,18 +3862,34 @@ body.is-mobile .pt-fl-row {
   padding-bottom: 4px;
 }
 
+.pt-dash-heat-months {
+  display: grid;
+  grid-template-columns: repeat(var(--pt-heat-weeks, 53), minmax(10px, 1fr));
+  gap: 3px;
+  width: 100%;
+  margin-bottom: 5px;
+}
+
+.pt-dash-heat-month {
+  font-size: calc(var(--pt-base) * 0.68);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: visible;
+  line-height: 1.1;
+}
+
 .pt-dash-heatmap {
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(7, 12px);
-  grid-auto-columns: 12px;
+  grid-template-columns: repeat(var(--pt-heat-weeks, 53), minmax(10px, 1fr));
+  grid-template-rows: repeat(7, auto);
   gap: 3px;
-  width: max-content;
+  width: 100%;
 }
 
 .pt-heat-cell {
-  width: 12px;
-  height: 12px;
+  width: 100%;
+  aspect-ratio: 1;
   border-radius: 3px;
   background: var(--background-modifier-border);
 }
@@ -4239,4 +4264,122 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
   height: 22px;
   min-width: 22px;
   min-height: 22px;
+}
+
+/* Board column width popover */
+.pt-board-width-wrap {
+  position: relative;
+}
+
+.pt-board-width-popover {
+  width: 240px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pt-bw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pt-bw-title {
+  font-size: calc(var(--pt-base) * 0.85);
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-bw-reset {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 2px 4px;
+  font-size: calc(var(--pt-base) * 0.78);
+  color: var(--pt-accent);
+  cursor: pointer;
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-bw-reset:hover {
+  text-decoration: underline;
+}
+
+.pt-bw-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pt-bw-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: calc(var(--pt-base) * 0.8);
+  color: var(--text-muted);
+}
+
+.pt-bw-val {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.pt-bw-slider {
+  width: 100%;
+  accent-color: var(--pt-accent);
+  cursor: pointer;
+}
+
+.pt-bw-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: calc(var(--pt-base) * 0.82);
+  color: var(--text-normal);
+  cursor: pointer;
+  padding-top: 4px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.pt-bw-checkbox {
+  cursor: pointer;
+  accent-color: var(--pt-accent);
+}
+
+/* Clickable Dashboard KPI cards & Drilldown back button */
+.pt-dash-kpi.is-clickable {
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+
+.pt-dash-kpi.is-clickable:hover {
+  border-color: var(--pt-accent);
+  background: var(--background-modifier-hover);
+}
+
+.pt-dash-kpi.is-clickable:active {
+  transform: scale(0.99);
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-dash-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: calc(var(--pt-base) * 0.82);
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-dash-back-btn:hover {
+  color: var(--text-normal);
+  border-color: var(--pt-accent);
+  background: var(--background-modifier-hover);
 }

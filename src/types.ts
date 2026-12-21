@@ -307,6 +307,8 @@ export interface PureTasksSettings {
   priorityColors: Record<PriorityLevel, string>;
   dateColors: DateColors;
   visibleProperties: string[];
+  boardColWidth?: number;
+  boardStretchToFill?: boolean;
   savedFilters: SavedFilter[];
   favoriteTags: string[];
   favoriteProjects: string[];
@@ -333,6 +335,8 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   priorityColors: { ...DEFAULT_PRIORITY_COLORS },
   dateColors: { ...DEFAULT_DATE_COLORS },
   visibleProperties: [],
+  boardColWidth: 280,
+  boardStretchToFill: false,
   savedFilters: DEFAULT_SAVED_FILTERS.map((f) => ({ ...f, rules: f.rules.map((r) => ({ ...r })) })),
   favoriteTags: [],
   favoriteProjects: [],
@@ -349,4 +353,5 @@ export type ViewFilter =
   | { kind: "tag"; tag: string }
   | { kind: "templates" }
   | { kind: "dashboard" }
+  | { kind: "completedDrilldown"; scope: "today" | "week" | "month" | "year" | "streak"; label: string }
   | { kind: "active"; filePath: string; name: string };

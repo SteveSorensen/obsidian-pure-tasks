@@ -97,6 +97,7 @@ export class PureTasksView extends ItemView {
   private priorityFilter: PriorityFilterMode = "all";
   private viewMenuOpen = false;
   private viewMenuTab: "view" | "colors" = "view";
+  private boardWidthMenuOpen = false;
   private searchQuery = "";
   private searchShowCompleted = false;
   private sidebarOpenMobile = false;
@@ -756,6 +757,20 @@ export class PureTasksView extends ItemView {
       }
     })(); });
 
+    if (this.filter.kind === "completedDrilldown") {
+      const backBtn = left.createEl("button", {
+        cls: "pt-dash-back-btn",
+        attr: { title: "Back to Dashboard", "aria-label": "Back to Dashboard" },
+      });
+      const backIco = backBtn.createSpan({ cls: "pt-pill-ico" });
+      setIcon(backIco, "arrow-left");
+      backBtn.createSpan({ text: "Dashboard" });
+      backBtn.addEventListener("click", () => {
+        this.filter = { kind: "dashboard" };
+        this.render();
+      });
+    }
+
     if (this.filter.kind === "project") {
       const currentProj = this.projects.find((p) => p.folderPath === (this.filter as { folderPath: string }).folderPath);
       if (currentProj) {
@@ -784,14 +799,20 @@ export class PureTasksView extends ItemView {
         ? activeSavedFilter?.name || "Filter"
         : this.filter.kind === "tag"
         ? `#${this.filter.tag}`
+        : this.filter.kind === "completedDrilldown"
+        ? this.filter.label
         : this.filter.name;
 
     left.createEl("h1", { cls: "pt-title", text: titleText });
     const isTaskView =
       this.filter.kind !== "templates" &&
       this.filter.kind !== "filtersHome" &&
-      this.filter.kind !== "dashboard";
-    this.resultCountEl = isTaskView ? left.createSpan({ cls: "pt-result-count" }) : null;
+      this.filter.kind !== "dashboard" &&
+      this.filter.kind !== "completedDrilldown";
+    this.resultCountEl =
+      isTaskView || this.filter.kind === "completedDrilldown"
+        ? left.createSpan({ cls: "pt-result-count" })
+        : null;
 
     const actions = header.createDiv({ cls: "pt-header-actions" });
 
@@ -850,6 +871,28 @@ export class PureTasksView extends ItemView {
         this.renderTaskArea(bodyEl);
       });
 
+      // Board column width popover (Board layout only)
+      if (this.layout === "board") {
+        const bwWrap = actions.createDiv({ cls: "pt-board-width-wrap" });
+        const bwModified =
+          (this.plugin.settings.boardColWidth ?? 280) !== 280 ||
+          Boolean(this.plugin.settings.boardStretchToFill);
+        const bwBtn = bwWrap.createEl("button", {
+          cls: `pt-icon-btn pt-header-icon-btn pt-board-width-btn ${this.boardWidthMenuOpen ? "is-open" : ""} ${bwModified ? "has-active" : ""}`,
+          attr: { title: "Board column width", "aria-label": "Board column width" },
+        });
+        setIcon(bwBtn, "columns-2");
+        bwBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.viewMenuOpen = false;
+          this.boardWidthMenuOpen = !this.boardWidthMenuOpen;
+          this.render();
+        });
+        if (this.boardWidthMenuOpen) {
+          this.renderBoardWidthPopover(bwWrap);
+        }
+      }
+
       // Todoist-style "View" button with Layout / Sort / Filter / Properties popover
       const viewWrap = actions.createDiv({ cls: "pt-view-wrap" });
       const hasActiveFilters =
@@ -868,6 +911,7 @@ export class PureTasksView extends ItemView {
 
       viewBtn.addEventListener("click", (e) => {
         e.stopPropagation();
+        this.boardWidthMenuOpen = false;
         this.viewMenuOpen = !this.viewMenuOpen;
         this.render();
       });
@@ -878,7 +922,7 @@ export class PureTasksView extends ItemView {
     }
 
     // Multi-select toggle button (for bulk editing rows on desktop & iPad)
-    if (this.filter.kind !== "active") {
+    if (isTaskView && this.filter.kind !== "active") {
       const selActive = this.selectMode || this.selectedTaskIds.size > 0;
       const selectBtn = actions.createEl("button", {
         cls: `pt-icon-btn pt-header-icon-btn pt-select-toggle-btn ${selActive ? "is-active" : ""}`,
@@ -951,10 +995,11 @@ export class PureTasksView extends ItemView {
       });
     }
 
-    // Close popover when clicking main area
+    // Close popovers when clicking main area
     main.addEventListener("click", () => {
-      if (this.viewMenuOpen) {
+      if (this.viewMenuOpen || this.boardWidthMenuOpen) {
         this.viewMenuOpen = false;
+        this.boardWidthMenuOpen = false;
         this.render();
       }
     });
@@ -972,9 +1017,88 @@ export class PureTasksView extends ItemView {
       this.renderFiltersHomeView(bodyEl);
     } else if (this.filter.kind === "dashboard") {
       this.renderDashboardView(bodyEl);
+    } else if (this.filter.kind === "completedDrilldown") {
+      this.renderCompletedDrilldownView(bodyEl);
     } else {
       this.renderTaskArea(bodyEl);
     }
+  }
+
+  private renderBoardWidthPopover(anchor: HTMLElement): void {
+    const pop = anchor.createDiv({ cls: "pt-view-popover pt-board-width-popover" });
+    pop.addEventListener("click", (e) => e.stopPropagation());
+
+    const head = pop.createDiv({ cls: "pt-bw-head" });
+    head.createSpan({ cls: "pt-bw-title", text: "Board columns" });
+    const resetBtn = head.createEl("button", { cls: "pt-bw-reset", text: "Reset" });
+
+    const currentW = this.plugin.settings.boardColWidth ?? 280;
+    const stretchOn = Boolean(this.plugin.settings.boardStretchToFill);
+
+    const sliderRow = pop.createDiv({ cls: "pt-bw-row" });
+    const sliderHead = sliderRow.createDiv({ cls: "pt-bw-label-row" });
+    sliderHead.createSpan({ text: "Column width" });
+    const valEl = sliderHead.createSpan({ cls: "pt-bw-val", text: `${currentW}px` });
+
+    const slider = sliderRow.createEl("input", {
+      cls: "pt-bw-slider",
+      attr: {
+        type: "range",
+        min: "220",
+        max: "480",
+        step: "10",
+        value: String(currentW),
+        "aria-label": "Board column width",
+      },
+    });
+    slider.value = String(currentW);
+
+    slider.addEventListener("input", () => {
+      const val = Number(slider.value);
+      valEl.setText(`${val}px`);
+      const boardEl = this.contentEl.querySelector<HTMLElement>(".pt-board");
+      if (boardEl) boardEl.setCssProps({ "--pt-board-col-w": `${val}px` });
+    });
+
+    slider.addEventListener("change", () => {
+      void (async () => {
+        const val = Number(slider.value);
+        this.plugin.settings.boardColWidth = val;
+        await this.plugin.saveSettings();
+      })();
+    });
+
+    const toggleRow = pop.createEl("label", { cls: "pt-bw-toggle-row" });
+    toggleRow.createSpan({ text: "Stretch to fill" });
+    const stretchCb = toggleRow.createEl("input", {
+      cls: "pt-bw-checkbox",
+      attr: { type: "checkbox" },
+    });
+    stretchCb.checked = stretchOn;
+    stretchCb.addEventListener("change", () => {
+      void (async () => {
+        this.plugin.settings.boardStretchToFill = stretchCb.checked;
+        const boardEl = this.contentEl.querySelector<HTMLElement>(".pt-board");
+        if (boardEl) boardEl.toggleClass("is-stretch", stretchCb.checked);
+        await this.plugin.saveSettings();
+      })();
+    });
+
+    resetBtn.addEventListener("click", () => {
+      void (async () => {
+        this.plugin.settings.boardColWidth = 280;
+        this.plugin.settings.boardStretchToFill = false;
+        slider.value = "280";
+        valEl.setText("280px");
+        stretchCb.checked = false;
+        const boardEl = this.contentEl.querySelector<HTMLElement>(".pt-board");
+        if (boardEl) {
+          boardEl.setCssProps({ "--pt-board-col-w": "280px" });
+          boardEl.toggleClass("is-stretch", false);
+        }
+        await this.plugin.saveSettings();
+      })();
+    });
   }
 
   private renderViewPopover(anchor: HTMLElement): void {
@@ -1785,6 +1909,116 @@ export class PureTasksView extends ItemView {
     }
   }
 
+  private renderCompletedDrilldownView(bodyEl: HTMLElement): void {
+    bodyEl.empty();
+    if (this.filter.kind !== "completedDrilldown") return;
+    const scope = this.filter.scope;
+
+    const today = todayISO();
+    const todayDate = parseDateISO(today);
+
+    // Combine persisted history + backfill from existing Done tasks not yet in history
+    const loggedPaths = new Set(this.completionHistory.map((e) => e.filePath).filter(Boolean));
+    const allEntries: CompletionLogEntry[] = [...this.completionHistory];
+    for (const t of this.tasks) {
+      if (t.isActiveChecklist || t.status !== "Done") continue;
+      if (loggedPaths.has(t.filePath)) continue;
+      const d = t.completedDate || (t.mtime ? formatDateISO(new Date(t.mtime)) : null);
+      if (!d) continue;
+      allEntries.push({
+        date: d,
+        title: t.title,
+        project: t.projectName,
+        section: t.section,
+        priority: t.priority,
+        filePath: t.filePath,
+        recurring: Boolean(t.recurrence),
+      });
+    }
+
+    const weekStartIso = formatDateISO(addDays(todayDate, -todayDate.getDay()));
+    const monthPrefix = today.slice(0, 7);
+    const yearPrefix = today.slice(0, 4);
+
+    // Build streak date set
+    const streakDates = new Set<string>();
+    if (scope === "streak") {
+      const byDay = new Map<string, number>();
+      for (const e of allEntries) byDay.set(e.date, (byDay.get(e.date) || 0) + 1);
+      let cursor = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate());
+      if (!byDay.get(formatDateISO(cursor))) cursor = addDays(cursor, -1);
+      while ((byDay.get(formatDateISO(cursor)) || 0) > 0) {
+        streakDates.add(formatDateISO(cursor));
+        cursor = addDays(cursor, -1);
+      }
+    }
+
+    const filtered = allEntries
+      .filter((e) => {
+        if (scope === "today") return e.date === today;
+        if (scope === "week") return e.date >= weekStartIso && e.date <= today;
+        if (scope === "month") return e.date.startsWith(monthPrefix);
+        if (scope === "year") return e.date.startsWith(yearPrefix);
+        return streakDates.has(e.date);
+      })
+      .sort((a, b) => b.date.localeCompare(a.date));
+
+    if (this.resultCountEl) {
+      this.resultCountEl.setText(`${filtered.length} completed`);
+    }
+
+    if (filtered.length === 0) {
+      bodyEl.createDiv({ cls: "pt-empty", text: "No completed tasks for this period." });
+      return;
+    }
+
+    const taskByPath = new Map<string, PureTask>();
+    for (const t of this.tasks) {
+      if (t.filePath) taskByPath.set(t.filePath, t);
+    }
+
+    // Group by completion date (newest first)
+    const grouped = new Map<string, CompletionLogEntry[]>();
+    for (const e of filtered) {
+      const arr = grouped.get(e.date) || [];
+      arr.push(e);
+      grouped.set(e.date, arr);
+    }
+
+    for (const [dateIso, entries] of grouped.entries()) {
+      const sec = bodyEl.createDiv({ cls: "pt-section" });
+      const head = sec.createDiv({ cls: "pt-section-head" });
+      head.createSpan({ cls: "pt-section-title", text: formatHumanDate(dateIso) });
+      head.createSpan({ cls: "pt-section-count", text: String(entries.length) });
+      const ul = sec.createEl("ul", { cls: "pt-list" });
+
+      for (const entry of entries) {
+        const matched = entry.filePath ? taskByPath.get(entry.filePath) : undefined;
+        if (matched) {
+          const displayTask: PureTask = matched.completed
+            ? matched
+            : { ...matched, completed: true, status: "Done" };
+          this.renderTaskRow(ul, displayTask, false, bodyEl);
+        } else {
+          // Read-only fallback row for historical entries whose note no longer exists
+          const li = ul.createEl("li", { cls: "pt-row is-completed pt-drilldown-archived" });
+          const cb = li.createEl("button", {
+            cls: `pt-check p-${entry.priority ?? 0} is-checked`,
+            attr: { disabled: "true", "aria-label": "Completed task" },
+          });
+          setIcon(cb, "check");
+          const content = li.createDiv({ cls: "pt-row-content" });
+          content.createDiv({ cls: "pt-row-title", text: entry.title });
+          if (entry.project || entry.section) {
+            const meta = content.createDiv({ cls: "pt-row-meta" });
+            const label = entry.section ? `${entry.project} / ${entry.section}` : entry.project;
+            meta.createSpan({ cls: "pt-meta-chip pt-meta-date", text: label });
+          }
+        }
+      }
+    }
+  }
+
   private renderDashboardView(bodyEl: HTMLElement): void {
     bodyEl.empty();
     const today = todayISO();
@@ -1844,34 +2078,90 @@ export class PureTasksView extends ItemView {
 
     const dash = bodyEl.createDiv({ cls: "pt-dash" });
 
-    // KPI Cards
+    // KPI Cards (clickable drill-downs)
     const kpiGrid = dash.createDiv({ cls: "pt-dash-kpis" });
-    const kpis: Array<{ label: string; value: string; sub?: string }> = [
-      { label: "Today", value: String(countToday) },
-      { label: "This Week", value: String(countWeek) },
-      { label: "This Month", value: String(countMonth) },
-      { label: "This Year", value: String(countYear) },
-      { label: "Streak", value: `${streak}d` },
-      { label: "Open Tasks", value: String(openTasks) },
+    const kpis: Array<{ label: string; value: string; target: ViewFilter }> = [
+      {
+        label: "Today",
+        value: String(countToday),
+        target: { kind: "completedDrilldown", scope: "today", label: "Completed Today" },
+      },
+      {
+        label: "This Week",
+        value: String(countWeek),
+        target: { kind: "completedDrilldown", scope: "week", label: "Completed This Week" },
+      },
+      {
+        label: "This Month",
+        value: String(countMonth),
+        target: { kind: "completedDrilldown", scope: "month", label: "Completed This Month" },
+      },
+      {
+        label: "This Year",
+        value: String(countYear),
+        target: { kind: "completedDrilldown", scope: "year", label: "Completed This Year" },
+      },
+      {
+        label: "Streak",
+        value: `${streak}d`,
+        target: { kind: "completedDrilldown", scope: "streak", label: "Completed (Current Streak)" },
+      },
+      {
+        label: "Open Tasks",
+        value: String(openTasks),
+        target: { kind: "smart", smart: "all" },
+      },
     ];
     for (const k of kpis) {
-      const card = kpiGrid.createDiv({ cls: "pt-dash-kpi" });
+      const card = kpiGrid.createDiv({
+        cls: "pt-dash-kpi is-clickable",
+        attr: { role: "button", tabindex: "0", title: `View ${k.label}` },
+      });
       card.createDiv({ cls: "pt-dash-kpi-val", text: k.value });
       card.createDiv({ cls: "pt-dash-kpi-lbl", text: k.label });
+      const activate = () => {
+        this.filter = k.target;
+        this.render();
+      };
+      card.addEventListener("click", activate);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          activate();
+        }
+      });
     }
 
-    // 52-Week Activity Heatmap
+    // 52-Week Activity Heatmap (full-width fluid grid + month labels)
     const heatSec = dash.createDiv({ cls: "pt-dash-card" });
     const heatHead = heatSec.createDiv({ cls: "pt-dash-card-head" });
     heatHead.createSpan({ cls: "pt-dash-card-title", text: "52-Week Activity" });
     heatHead.createSpan({ cls: "pt-dash-card-sub", text: `${allEntries.length} total completed` });
 
     const heatWrap = heatSec.createDiv({ cls: "pt-dash-heat-wrap" });
-    const heatGrid = heatWrap.createDiv({ cls: "pt-dash-heatmap" });
     const endDay = todayDate;
     const startSunday = addDays(endDay, -endDay.getDay() - 51 * 7);
     const totalHeatDays = Math.round((endDay.getTime() - startSunday.getTime()) / 86400000) + 1;
+    const totalWeeks = Math.ceil(totalHeatDays / 7);
+    heatWrap.setCssProps({ "--pt-heat-weeks": String(totalWeeks) });
 
+    // Month labels aligned above the first week column of each month
+    const heatShortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const monthsRow = heatWrap.createDiv({ cls: "pt-dash-heat-months" });
+    let lastLabeledMonth = -1;
+    for (let w = 0; w < totalWeeks; w++) {
+      const weekStart = addDays(startSunday, w * 7);
+      const m = weekStart.getMonth();
+      const nextWeekM = w + 1 < totalWeeks ? addDays(startSunday, (w + 1) * 7).getMonth() : m;
+      const showLabel = m !== lastLabeledMonth && !(w === 0 && nextWeekM !== m);
+      if (showLabel) lastLabeledMonth = m;
+      monthsRow.createSpan({
+        cls: "pt-dash-heat-month",
+        text: showLabel ? heatShortMonths[m] : "",
+      });
+    }
+
+    const heatGrid = heatWrap.createDiv({ cls: "pt-dash-heatmap" });
     for (let i = 0; i < totalHeatDays; i++) {
       const d = addDays(startSunday, i);
       const iso = formatDateISO(d);
@@ -2539,7 +2829,10 @@ export class PureTasksView extends ItemView {
         this.renderSwimlaneBoard(bodyEl, boardBuckets);
         return;
       }
-      const board = bodyEl.createDiv({ cls: "pt-board" });
+      const board = bodyEl.createDiv({
+        cls: `pt-board ${this.plugin.settings.boardStretchToFill ? "is-stretch" : ""}`,
+      });
+      board.setCssProps({ "--pt-board-col-w": `${this.plugin.settings.boardColWidth ?? 280}px` });
       for (const bucket of boardBuckets) {
         const col = board.createDiv({ cls: "pt-board-col" });
         const colHead = col.createDiv({ cls: "pt-board-head" });
@@ -3205,14 +3498,20 @@ export class PureTasksView extends ItemView {
     const expanded = this.expandedSubtasks.has(task.id);
     const btn = container.createEl("button", {
       cls: `pt-subtask-toggle ${expanded ? "is-open" : ""}`,
-      text: `${doneCount}/${task.subtasks.length}`,
       attr: { title: expanded ? "Hide subtasks" : "Show subtasks" },
     });
+    const subIco = btn.createSpan({ cls: "pt-pill-ico" });
+    setIcon(subIco, "list-checks");
+    btn.createSpan({ text: `${doneCount}/${task.subtasks.length}` });
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (expanded) this.expandedSubtasks.delete(task.id);
       else this.expandedSubtasks.add(task.id);
-      this.renderTaskArea(bodyEl);
+      if (this.filter.kind === "completedDrilldown") {
+        this.renderCompletedDrilldownView(bodyEl);
+      } else {
+        this.renderTaskArea(bodyEl);
+      }
     });
   }
 
@@ -3972,8 +4271,8 @@ export class PureTasksView extends ItemView {
       this.openTaskEditor(task);
     });
 
-    // Clean inline metadata row (dates/recurrence only; 0/5 lives in hover actions)
-    const hasMeta = Boolean(task.dueDate || task.recurrence);
+    // Clean inline metadata row (dates, recurrence, and subtask counter)
+    const hasMeta = Boolean(task.dueDate || task.recurrence || task.subtasks.length > 0);
     if (hasMeta) {
       const meta = content.createDiv({ cls: "pt-row-meta" });
 
@@ -3998,6 +4297,10 @@ export class PureTasksView extends ItemView {
         const recIco = recSpan.createSpan({ cls: "pt-pill-ico" });
         setIcon(recIco, "repeat-2");
         recSpan.createSpan({ text: task.recurrence });
+      }
+
+      if (task.subtasks.length > 0) {
+        this.renderSubtaskToggle(meta, task, bodyEl);
       }
     }
 
@@ -4035,11 +4338,5 @@ export class PureTasksView extends ItemView {
 
     // Collapsible inline subtasks
     this.renderSubtaskList(content, task);
-
-    // Subtask counter toggle only (task properties are edited in the detail modal)
-    if (task.subtasks.length > 0) {
-      const rowActions = row.createDiv({ cls: "pt-row-actions" });
-      this.renderSubtaskToggle(rowActions, task, bodyEl);
-    }
   }
 }
