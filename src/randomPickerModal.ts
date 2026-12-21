@@ -73,8 +73,7 @@ export class RandomTaskPickerModal extends Modal {
   private poolCountEl!: HTMLElement;
   private filtersEl!: HTMLElement;
   private wheelRotatorEl!: HTMLElement;
-  private spinBtn!: HTMLButtonElement;
-  private hubBtn!: HTMLButtonElement;
+  private hubBtn!: HTMLElement;
   private resultWrapEl!: HTMLElement;
 
   constructor(app: App, plugin: PureTasksPlugin, cb: RandomPickerCallbacks) {
@@ -126,26 +125,44 @@ export class RandomTaskPickerModal extends Modal {
     // Wheel Stage
     const stage = shell.createDiv({ cls: "pt-picker-stage" });
     const wheelFrame = stage.createDiv({ cls: "pt-wheel-frame" });
-    wheelFrame.createDiv({ cls: "pt-wheel-pointer" });
+    const pointerWrap = wheelFrame.createDiv({ cls: "pt-wheel-pointer" });
+    const ptrSvg = document.createElementNS(SVG_NS, "svg");
+    ptrSvg.setAttribute("viewBox", "0 0 36 42");
+    ptrSvg.setAttribute("class", "pt-wheel-pointer-svg");
+    const ptrBody = document.createElementNS(SVG_NS, "path");
+    ptrBody.setAttribute(
+      "d",
+      "M18 40 C18 40 4 23.5 4 14.5 C4 6.8 10.3 1.5 18 1.5 C25.7 1.5 32 6.8 32 14.5 C32 23.5 18 40 18 40 Z"
+    );
+    ptrBody.setAttribute("class", "pt-wheel-pointer-body");
+    ptrSvg.appendChild(ptrBody);
+    const ptrPin = document.createElementNS(SVG_NS, "circle");
+    ptrPin.setAttribute("cx", "18");
+    ptrPin.setAttribute("cy", "14.5");
+    ptrPin.setAttribute("r", "4.5");
+    ptrPin.setAttribute("class", "pt-wheel-pointer-pin");
+    ptrSvg.appendChild(ptrPin);
+    pointerWrap.appendChild(ptrSvg);
+
     this.wheelRotatorEl = wheelFrame.createDiv({ cls: "pt-wheel-rotator" });
 
-    this.hubBtn = wheelFrame.createEl("button", {
+    this.hubBtn = wheelFrame.createDiv({
       cls: "pt-wheel-hub",
       text: "Spin",
-      attr: { type: "button", title: "Spin the wheel", "aria-label": "Spin the wheel" },
+      attr: {
+        role: "button",
+        tabindex: "0",
+        title: "Spin the wheel",
+        "aria-label": "Spin the wheel",
+      },
     });
     this.hubBtn.addEventListener("click", () => this.spin());
-
-    // Action Bar + Result Card
-    const actions = stage.createDiv({ cls: "pt-picker-actions" });
-    this.spinBtn = actions.createEl("button", {
-      cls: "pt-btn pt-btn-primary pt-picker-spin-btn",
-      attr: { type: "button" },
+    this.hubBtn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        this.spin();
+      }
     });
-    const spinIco = this.spinBtn.createSpan({ cls: "pt-btn-ico" });
-    setIcon(spinIco, "dices");
-    this.spinBtn.createSpan({ cls: "pt-picker-spin-lbl", text: "Spin the Wheel" });
-    this.spinBtn.addEventListener("click", () => this.spin());
 
     this.resultWrapEl = shell.createDiv({ cls: "pt-picker-result-wrap" });
 
@@ -285,8 +302,7 @@ export class RandomTaskPickerModal extends Modal {
   private rebuildWheelPreview(forcedSlices?: PureTask[]): void {
     const pool = this.getPool();
     this.poolCountEl.setText(`${pool.length} ${pool.length === 1 ? "task" : "tasks"}`);
-    this.spinBtn.disabled = pool.length === 0 || this.isSpinning;
-    this.hubBtn.disabled = pool.length === 0 || this.isSpinning;
+    this.hubBtn.toggleClass("is-disabled", pool.length === 0 || this.isSpinning);
 
     if (forcedSlices) {
       this.wheelTasks = forcedSlices;
@@ -428,10 +444,8 @@ export class RandomTaskPickerModal extends Modal {
     const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     this.isSpinning = true;
     this.winner = null;
-    this.spinBtn.disabled = true;
-    this.hubBtn.disabled = true;
-    const lblEl = this.spinBtn.querySelector(".pt-picker-spin-lbl");
-    if (lblEl) lblEl.setText("Spinning…");
+    this.hubBtn.addClass("is-disabled");
+    this.hubBtn.setText("…");
     this.renderResult();
 
     this.wheelRotatorEl.toggleClass("is-spinning", !reducedMotion);
@@ -440,9 +454,8 @@ export class RandomTaskPickerModal extends Modal {
     const finish = () => {
       this.isSpinning = false;
       this.winner = chosen;
-      this.spinBtn.disabled = false;
-      this.hubBtn.disabled = false;
-      if (lblEl) lblEl.setText("Spin Again");
+      this.hubBtn.removeClass("is-disabled");
+      this.hubBtn.setText("Spin");
       this.renderResult();
     };
 
