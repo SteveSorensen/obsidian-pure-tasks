@@ -35,6 +35,18 @@ function truncateSliceLabel(title: string, maxLen = 17): string {
   return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
+function isLightHex(hex: string): boolean {
+  const clean = hex.replace(/^#/, "");
+  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean;
+  const num = parseInt(full, 16);
+  if (isNaN(num)) return true;
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  // Perceived luminance
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.64;
+}
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 export interface RandomPickerCallbacks {
@@ -452,12 +464,13 @@ export class RandomTaskPickerModal extends Modal {
         : DEFAULT_WHEEL_COLORS;
 
     if (count === 1) {
+      const sliceColor = palette[0];
       const circle = document.createElementNS(SVG_NS, "circle");
       circle.setAttribute("cx", String(cx));
       circle.setAttribute("cy", String(cy));
       circle.setAttribute("r", String(r));
-      circle.setAttribute("fill", palette[0]);
-      circle.setAttribute("fill-opacity", "0.22");
+      circle.setAttribute("fill", sliceColor);
+      circle.setAttribute("fill-opacity", "0.88");
       circle.setAttribute("class", "pt-wheel-slice");
       svg.appendChild(circle);
 
@@ -465,7 +478,7 @@ export class RandomTaskPickerModal extends Modal {
       label.setAttribute("x", String(cx));
       label.setAttribute("y", String(cy - 64));
       label.setAttribute("text-anchor", "middle");
-      label.setAttribute("class", "pt-wheel-label");
+      label.setAttribute("class", `pt-wheel-label ${isLightHex(sliceColor) ? "is-dark-ink" : "is-light-ink"}`);
       label.textContent = truncateSliceLabel(this.wheelTasks[0].title, 22);
       svg.appendChild(label);
       this.wheelRotatorEl.appendChild(svg);
@@ -486,11 +499,12 @@ export class RandomTaskPickerModal extends Modal {
       const y2 = cy + r * Math.sin(endRad);
       const largeArc = sliceDeg > 180 ? 1 : 0;
 
+      const sliceColor = palette[i % palette.length];
       const d = `M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
       const path = document.createElementNS(SVG_NS, "path");
       path.setAttribute("d", d);
-      path.setAttribute("fill", palette[i % palette.length]);
-      path.setAttribute("fill-opacity", i % 2 === 0 ? "0.22" : "0.13");
+      path.setAttribute("fill", sliceColor);
+      path.setAttribute("fill-opacity", "0.88");
       path.setAttribute("class", "pt-wheel-slice");
       svg.appendChild(path);
 
@@ -502,7 +516,7 @@ export class RandomTaskPickerModal extends Modal {
       text.setAttribute("text-anchor", "end");
       text.setAttribute("dominant-baseline", "central");
       text.setAttribute("transform", `rotate(${midDeg.toFixed(2)} ${cx} ${cy})`);
-      text.setAttribute("class", "pt-wheel-label");
+      text.setAttribute("class", `pt-wheel-label ${isLightHex(sliceColor) ? "is-dark-ink" : "is-light-ink"}`);
       text.textContent = truncateSliceLabel(this.wheelTasks[i].title, count >= 9 ? 15 : 18);
       svg.appendChild(text);
     }

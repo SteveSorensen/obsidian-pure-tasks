@@ -5799,6 +5799,14 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
   user-select: none;
 }
 
+.pt-wheel-label.is-light-ink {
+  fill: #ffffff;
+}
+
+.pt-wheel-label.is-dark-ink {
+  fill: #1b1f24;
+}
+
 .pt-wheel-empty-label {
   fill: var(--text-muted);
   font-size: 12px;

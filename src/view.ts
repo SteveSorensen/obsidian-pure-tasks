@@ -1548,8 +1548,10 @@ export class PureTasksView extends ItemView {
         onModeChange: (applyAccent) => {
           this.colorWheelApplyAccent = applyAccent;
         },
-        onPreview: (baseHex, _palette, applyAccent) => {
+        onPreview: (baseHex, palette, applyAccent) => {
+          this.plugin.settings.wheelColors = palette;
           if (applyAccent) {
+            this.plugin.settings.accentColor = baseHex;
             this.contentEl.setCssProps({
               "--pt-accent": baseHex,
               "--pt-accent-soft": `color-mix(in srgb, ${baseHex} 12%, transparent)`,
@@ -1560,9 +1562,13 @@ export class PureTasksView extends ItemView {
           void (async () => {
             if (applyAccent) {
               this.plugin.settings.accentColor = baseHex;
+              this.contentEl.setCssProps({
+                "--pt-accent": baseHex,
+                "--pt-accent-soft": `color-mix(in srgb, ${baseHex} 12%, transparent)`,
+              });
             }
             this.plugin.settings.wheelColors = palette;
-            await this.plugin.saveSettings();
+            await this.plugin.saveData(this.plugin.settings);
           })();
         },
       });
