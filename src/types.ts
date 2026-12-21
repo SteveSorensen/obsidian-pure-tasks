@@ -1,6 +1,14 @@
 export type PriorityLevel = 0 | 1 | 2 | 3 | 4;
 
 export const PRIORITY_LABELS: Record<PriorityLevel, string> = {
+  4: "Critical",
+  3: "High",
+  2: "Medium",
+  1: "Low",
+  0: "Someday",
+};
+
+export const PRIORITY_YAML_LABELS: Record<PriorityLevel, string> = {
   4: "4 - Critical",
   3: "3 - High",
   2: "2 - Medium",

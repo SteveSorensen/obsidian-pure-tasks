@@ -1719,11 +1719,11 @@ export class PureTasksView extends ItemView {
       this.priorityFilter,
       [
         { val: "all", text: "All" },
-        { val: "4", text: "4 - Critical" },
-        { val: "3", text: "3 - High" },
-        { val: "2", text: "2 - Medium" },
-        { val: "1", text: "1 - Low" },
-        { val: "0", text: "0 - Someday" },
+        { val: "4", text: "Critical" },
+        { val: "3", text: "High" },
+        { val: "2", text: "Medium" },
+        { val: "1", text: "Low" },
+        { val: "0", text: "Someday" },
       ],
       (v) => (this.priorityFilter = v as PriorityFilterMode)
     );
