@@ -1192,6 +1192,108 @@ export class PureTasksView extends ItemView {
     });
   }
 
+  private showRescheduleOverdueMenu(e: MouseEvent, overdueTasks: PureTask[]): void {
+    e.stopPropagation();
+    if (overdueTasks.length === 0) return;
+    this.closeColumnMenu();
+
+    const trigger = e.currentTarget as HTMLElement | null;
+    const rect = trigger?.getBoundingClientRect();
+    const pop = document.body.createDiv({ cls: "pt-col-popover pt-resched-popover" });
+    pop.setCssProps({
+      "--pt-accent": "var(--interactive-accent)",
+      "--pt-col-pop-left": `${Math.round(rect ? rect.right - 220 : e.clientX)}px`,
+      "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : e.clientY + 6)}px`,
+    });
+
+    const today = todayISO();
+    const todayDate = parseDateISO(today);
+    const tomorrow = formatDateISO(addDays(todayDate, 1));
+    const nextMonDelta = (8 - todayDate.getDay()) % 7 || 7;
+    const nextMon = formatDateISO(addDays(todayDate, nextMonDelta));
+    const nextSatDelta = (6 - todayDate.getDay() + 7) % 7 || 7;
+    const nextSat = formatDateISO(addDays(todayDate, nextSatDelta));
+
+    const applyBulkDue = async (targetDate: string | null, label: string) => {
+      for (const t of overdueTasks) {
+        await updateTaskDue(this.app, t, targetDate);
+      }
+      const n = overdueTasks.length;
+      new Notice(
+        targetDate
+          ? `Rescheduled ${n} overdue ${n === 1 ? "task" : "tasks"} to ${label}`
+          : `Cleared due dates on ${n} overdue ${n === 1 ? "task" : "tasks"}`
+      );
+      await this.refresh();
+    };
+
+    const addOption = (iconName: string, label: string, rightText: string, targetDate: string | null) => {
+      const btn = pop.createEl("button", {
+        cls: "pt-col-pop-item",
+        attr: { type: "button" },
+      });
+      const ico = btn.createSpan({ cls: "pt-col-pop-ico" });
+      setIcon(ico, iconName);
+      btn.createSpan({ cls: "pt-col-pop-lbl", text: label });
+      if (rightText) {
+        btn.createSpan({ cls: "pt-resched-sub", text: rightText });
+      }
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.closeColumnMenu();
+        void applyBulkDue(targetDate, label);
+      });
+    };
+
+    addOption("calendar-check-2", "Today", formatHumanDate(today), today);
+    addOption("sun", "Tomorrow", formatHumanDate(tomorrow), tomorrow);
+    addOption("calendar-days", "Next week", formatHumanDate(nextMon), nextMon);
+    addOption("sofa", "Next weekend", formatHumanDate(nextSat), nextSat);
+
+    pop.createDiv({ cls: "pt-col-pop-sep" });
+    const pickRow = pop.createDiv({ cls: "pt-resched-pick-row" });
+    const pickLbl = pickRow.createSpan({ cls: "pt-resched-pick-lbl", text: "Pick date" });
+    pickLbl.setAttr("aria-hidden", "true");
+    const dateInput = pickRow.createEl("input", {
+      cls: "pt-resched-date-input",
+      attr: { type: "date", value: today, "aria-label": "Pick reschedule date" },
+    });
+    dateInput.addEventListener("change", () => {
+      if (!dateInput.value) return;
+      const chosen = dateInput.value;
+      this.closeColumnMenu();
+      void applyBulkDue(chosen, formatHumanDate(chosen));
+    });
+
+    pop.createDiv({ cls: "pt-col-pop-sep" });
+    addOption("x", "Clear due dates", "", null);
+
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+
+    const onOutside = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node)) this.closeColumnMenu();
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") this.closeColumnMenu();
+    };
+    window.setTimeout(() => {
+      document.addEventListener("mousedown", onOutside);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+
+    this.activeColumnMenuCleanup = () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      pop.remove();
+    };
+  }
+
   private renderMain(main: HTMLElement): void {
     // Header bar
     const header = main.createDiv({ cls: "pt-header" });
@@ -1255,6 +1357,36 @@ export class PureTasksView extends ItemView {
         : null;
 
     const actions = header.createDiv({ cls: "pt-header-actions" });
+
+    // Bulk "Reschedule overdue" action in Today view when overdue tasks exist
+    if (this.filter.kind === "smart" && this.filter.smart === "today") {
+      const today = todayISO();
+      const overdueTasks = this.tasks.filter(
+        (t) =>
+          t.isYamlNote &&
+          !t.completed &&
+          t.status !== "Done" &&
+          t.status !== "Canceled" &&
+          t.dueDate !== null &&
+          t.dueDate < today
+      );
+      if (overdueTasks.length > 0) {
+        const reschedBtn = actions.createEl("button", {
+          cls: "pt-resched-btn",
+          attr: {
+            type: "button",
+            title: `Reschedule ${overdueTasks.length} overdue ${overdueTasks.length === 1 ? "task" : "tasks"}`,
+            "aria-label": `Reschedule ${overdueTasks.length} overdue tasks`,
+          },
+        });
+        const rIco = reschedBtn.createSpan({ cls: "pt-resched-ico" });
+        setIcon(rIco, "calendar-clock");
+        reschedBtn.createSpan({ text: `Reschedule (${overdueTasks.length})` });
+        reschedBtn.addEventListener("click", (e) => {
+          this.showRescheduleOverdueMenu(e, overdueTasks);
+        });
+      }
+    }
 
     if (activeSavedFilter) {
       const editFltBtn = actions.createEl("button", {

@@ -6218,6 +6218,77 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
   margin-left: auto;
 }
 
+/* ── Bulk Reschedule Overdue Button & Popover (Today view) ── */
+.pure-tasks-root .pt-header-actions button.pt-resched-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  margin-right: 4px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--pt-date-overdue, #d1453b) 28%, transparent);
+  background: color-mix(in srgb, var(--pt-date-overdue, #d1453b) 8%, transparent);
+  box-shadow: none;
+  color: var(--pt-date-overdue, #d1453b);
+  font-size: var(--pt-text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease);
+}
+
+.pure-tasks-root .pt-header-actions button.pt-resched-btn:hover {
+  background: color-mix(in srgb, var(--pt-date-overdue, #d1453b) 15%, transparent);
+  border-color: color-mix(in srgb, var(--pt-date-overdue, #d1453b) 45%, transparent);
+}
+
+.pt-resched-ico {
+  display: inline-flex;
+  align-items: center;
+}
+
+.pt-resched-ico svg {
+  width: 15px;
+  height: 15px;
+}
+
+.pt-col-popover.pt-resched-popover {
+  min-width: 230px;
+}
+
+.pt-resched-sub {
+  font-size: 12px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+
+.pt-resched-pick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+}
+
+.pt-resched-pick-lbl {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.pt-col-popover input.pt-resched-date-input {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 75%, transparent);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: 12.5px;
+}
+
 /* ── Interactive Color Wheel Harmony Picker in Theme & Colors ── */
 .pt-cw-wrap {
   display: flex;
