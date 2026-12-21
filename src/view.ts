@@ -55,7 +55,7 @@ import {
 import { addDays, formatDateISO, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
 import { isAiEnabled } from "./ai";
 import { AiFilterPromptModal, BrainDumpModal } from "./aiModals";
-import { renderColorWheelPicker } from "./colorWheel";
+import { ColorHarmony, renderColorWheelPicker } from "./colorWheel";
 import { describeFilter, evaluateFilter } from "./filters";
 import { FilterEditorModal } from "./filterModal";
 import { ProjectStyleModal } from "./projectStyleModal";
@@ -104,6 +104,8 @@ export class PureTasksView extends ItemView {
   private priorityFilter: PriorityFilterMode = "all";
   private viewMenuOpen = false;
   private viewMenuTab: "view" | "colors" = "view";
+  private colorWheelHarmony: ColorHarmony = "analogous";
+  private colorWheelApplyAccent = true;
   private boardWidthMenuOpen = false;
   private searchQuery = "";
   private searchShowCompleted = false;
@@ -1533,9 +1535,19 @@ export class PureTasksView extends ItemView {
         await this.plugin.saveSettings();
       })(); });
 
-      const currentAccent = this.plugin.settings.accentColor || "#3f4a5a";
+      const currentAccent = this.colorWheelApplyAccent
+        ? this.plugin.settings.accentColor || "#3f4a5a"
+        : this.plugin.settings.wheelColors?.[0] || DEFAULT_WHEEL_COLORS[0];
       renderColorWheelPicker(pop, {
         initialHex: currentAccent,
+        initialHarmony: this.colorWheelHarmony,
+        initialApplyAccent: this.colorWheelApplyAccent,
+        onHarmonyChange: (h) => {
+          this.colorWheelHarmony = h;
+        },
+        onModeChange: (applyAccent) => {
+          this.colorWheelApplyAccent = applyAccent;
+        },
         onPreview: (baseHex, _palette, applyAccent) => {
           if (applyAccent) {
             this.contentEl.setCssProps({

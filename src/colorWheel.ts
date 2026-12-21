@@ -143,6 +143,9 @@ export function renderColorWheelPicker(
   opts: {
     initialHex: string;
     initialHarmony?: ColorHarmony;
+    initialApplyAccent?: boolean;
+    onHarmonyChange?: (harmony: ColorHarmony) => void;
+    onModeChange?: (applyAccent: boolean) => void;
     onPreview: (baseHex: string, palette: string[], applyAccent: boolean) => void;
     onCommit: (baseHex: string, palette: string[], applyAccent: boolean) => void;
   }
@@ -152,7 +155,7 @@ export function renderColorWheelPicker(
   let curS = Math.max(25, Math.min(92, init.s || 65));
   const curL = 52;
   let harmony: ColorHarmony = opts.initialHarmony || "analogous";
-  let applyAccent = true;
+  let applyAccent = opts.initialApplyAccent !== false;
 
   const wrap = container.createDiv({ cls: "pt-cw-wrap" });
 
@@ -229,28 +232,30 @@ export function renderColorWheelPicker(
   // Target mode row (Accent + Wheel vs Wheel only)
   const modeRow = wrap.createDiv({ cls: "pt-cw-mode-row" });
   const bothBtn = modeRow.createEl("button", {
-    cls: "pt-cw-mode-btn is-active",
+    cls: `pt-cw-mode-btn ${applyAccent ? "is-active" : ""}`,
     text: "Theme + Wheel",
     attr: { type: "button" },
   });
   const wheelOnlyBtn = modeRow.createEl("button", {
-    cls: "pt-cw-mode-btn",
+    cls: `pt-cw-mode-btn ${!applyAccent ? "is-active" : ""}`,
     text: "Wheel only",
     attr: { type: "button" },
   });
   const hexReadout = modeRow.createSpan({ cls: "pt-cw-hex" });
 
-  bothBtn.addEventListener("click", () => {
+  bothBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
     applyAccent = true;
     bothBtn.addClass("is-active");
     wheelOnlyBtn.removeClass("is-active");
-    sync(true);
+    opts.onModeChange?.(true);
   });
-  wheelOnlyBtn.addEventListener("click", () => {
+  wheelOnlyBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
     applyAccent = false;
     wheelOnlyBtn.addClass("is-active");
     bothBtn.removeClass("is-active");
-    sync(true);
+    opts.onModeChange?.(false);
   });
 
   const sync = (commit: boolean) => {
@@ -331,6 +336,7 @@ export function renderColorWheelPicker(
 
   harmSel.addEventListener("change", () => {
     harmony = harmSel.value as ColorHarmony;
+    opts.onHarmonyChange?.(harmony);
     sync(true);
   });
 
@@ -341,6 +347,7 @@ export function renderColorWheelPicker(
     const hOpts: ColorHarmony[] = ["analogous", "triadic", "complementary", "split", "tetradic"];
     harmony = hOpts[Math.floor(Math.random() * hOpts.length)];
     harmSel.value = harmony;
+    opts.onHarmonyChange?.(harmony);
     sync(true);
   });
 
