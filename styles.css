@@ -144,9 +144,9 @@
 .pt-sidebar {
   width: 248px;
   min-width: 228px;
-  background: color-mix(in srgb, var(--pt-surface-subtle) 56%, var(--pt-surface-canvas));
-  border-top: 1px solid var(--pt-border-hairline);
-  border-right: 1px solid var(--pt-border-hairline);
+  background: color-mix(in srgb, var(--pt-surface-subtle) 72%, var(--pt-surface-canvas));
+  border-top: 1px solid color-mix(in srgb, var(--background-modifier-border) 48%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--background-modifier-border) 48%, transparent);
   border-top-right-radius: var(--pt-radius-lg);
   padding: 16px 18px 18px 12px;
   overflow-y: auto;
