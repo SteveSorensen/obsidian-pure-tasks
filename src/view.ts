@@ -101,7 +101,6 @@ export class PureTasksView extends ItemView {
   private priorityFilter: PriorityFilterMode = "all";
   private viewMenuOpen = false;
   private viewMenuTab: "view" | "colors" = "view";
-  private boardWidthMenuOpen = false;
   private searchQuery = "";
   private searchShowCompleted = false;
   private recentViews: RecentViewEntry[] = [];
@@ -1398,29 +1397,6 @@ export class PureTasksView extends ItemView {
     }
 
     if (isTaskView) {
-
-      // Board column width popover (Board layout only)
-      if (this.layout === "board") {
-        const bwWrap = actions.createDiv({ cls: "pt-board-width-wrap" });
-        const bwModified =
-          (this.plugin.settings.boardColWidth ?? 280) !== 280 ||
-          Boolean(this.plugin.settings.boardStretchToFill);
-        const bwBtn = bwWrap.createEl("button", {
-          cls: `pt-icon-btn pt-header-icon-btn pt-board-width-btn ${this.boardWidthMenuOpen ? "is-open" : ""} ${bwModified ? "has-active" : ""}`,
-          attr: { title: "Board column width", "aria-label": "Board column width" },
-        });
-        setIcon(bwBtn, "columns-2");
-        bwBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          this.viewMenuOpen = false;
-          this.boardWidthMenuOpen = !this.boardWidthMenuOpen;
-          this.render();
-        });
-        if (this.boardWidthMenuOpen) {
-          this.renderBoardWidthPopover(bwWrap);
-        }
-      }
-
       // Todoist-style "View" button with Layout / Sort / Filter / Properties popover
       const viewWrap = actions.createDiv({ cls: "pt-view-wrap" });
       const hasActiveFilters =
@@ -1439,7 +1415,6 @@ export class PureTasksView extends ItemView {
 
       viewBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.boardWidthMenuOpen = false;
         this.viewMenuOpen = !this.viewMenuOpen;
         this.render();
       });
@@ -1525,9 +1500,8 @@ export class PureTasksView extends ItemView {
 
     // Close popovers when clicking main area
     main.addEventListener("click", () => {
-      if (this.viewMenuOpen || this.boardWidthMenuOpen) {
+      if (this.viewMenuOpen) {
         this.viewMenuOpen = false;
-        this.boardWidthMenuOpen = false;
         this.render();
       }
     });
@@ -1552,80 +1526,56 @@ export class PureTasksView extends ItemView {
     }
   }
 
-  private renderBoardWidthPopover(anchor: HTMLElement): void {
-    const pop = anchor.createDiv({ cls: "pt-view-popover pt-board-width-popover" });
-    pop.addEventListener("click", (e) => e.stopPropagation());
-
-    const head = pop.createDiv({ cls: "pt-bw-head" });
-    head.createSpan({ cls: "pt-bw-title", text: "Board columns" });
-    const resetBtn = head.createEl("button", { cls: "pt-bw-reset", text: "Reset" });
-
-    const currentW = this.plugin.settings.boardColWidth ?? 280;
-    const stretchOn = Boolean(this.plugin.settings.boardStretchToFill);
-
-    const sliderRow = pop.createDiv({ cls: "pt-bw-row" });
-    const sliderHead = sliderRow.createDiv({ cls: "pt-bw-label-row" });
-    sliderHead.createSpan({ text: "Column width" });
-    const valEl = sliderHead.createSpan({ cls: "pt-bw-val", text: `${currentW}px` });
-
-    const slider = sliderRow.createEl("input", {
-      cls: "pt-bw-slider",
+  private attachBoardColumnResizer(col: HTMLElement, board: HTMLElement): void {
+    const handle = col.createDiv({
+      cls: "pt-board-col-resizer",
       attr: {
-        type: "range",
-        min: "220",
-        max: "480",
-        step: "10",
-        value: String(currentW),
-        "aria-label": "Board column width",
+        title: "Drag to resize all columns • Double-click to reset",
+        "aria-label": "Resize board columns",
       },
     });
-    slider.value = String(currentW);
 
-    slider.addEventListener("input", () => {
-      const val = Number(slider.value);
-      valEl.setText(`${val}px`);
-      const boardEl = this.contentEl.querySelector<HTMLElement>(".pt-board");
-      if (boardEl) boardEl.setCssProps({ "--pt-board-col-w": `${val}px` });
-    });
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
 
-    slider.addEventListener("change", () => {
-      void (async () => {
-        const val = Number(slider.value);
-        this.plugin.settings.boardColWidth = val;
-        await this.plugin.saveSettings();
-      })();
-    });
+      const startX = e.clientX;
+      const startW = this.plugin.settings.boardColWidth ?? 280;
+      let latestW = startW;
 
-    const toggleRow = pop.createEl("label", { cls: "pt-bw-toggle-row" });
-    toggleRow.createSpan({ text: "Stretch to fill" });
-    const stretchCb = toggleRow.createEl("input", {
-      cls: "pt-bw-checkbox",
-      attr: { type: "checkbox" },
-    });
-    stretchCb.checked = stretchOn;
-    stretchCb.addEventListener("change", () => {
-      void (async () => {
-        this.plugin.settings.boardStretchToFill = stretchCb.checked;
-        const boardEl = this.contentEl.querySelector<HTMLElement>(".pt-board");
-        if (boardEl) boardEl.toggleClass("is-stretch", stretchCb.checked);
-        await this.plugin.saveSettings();
-      })();
-    });
+      handle.addClass("is-resizing");
+      board.addClass("is-col-resizing");
 
-    resetBtn.addEventListener("click", () => {
-      void (async () => {
-        this.plugin.settings.boardColWidth = 280;
-        this.plugin.settings.boardStretchToFill = false;
-        slider.value = "280";
-        valEl.setText("280px");
-        stretchCb.checked = false;
-        const boardEl = this.contentEl.querySelector<HTMLElement>(".pt-board");
-        if (boardEl) {
-          boardEl.setCssProps({ "--pt-board-col-w": "280px" });
-          boardEl.toggleClass("is-stretch", false);
+      const onMove = (ev: PointerEvent) => {
+        const delta = ev.clientX - startX;
+        latestW = Math.round(Math.max(200, Math.min(520, startW + delta)));
+        board.setCssProps({ "--pt-board-col-w": `${latestW}px` });
+      };
+
+      const onEnd = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onEnd);
+        window.removeEventListener("pointercancel", onEnd);
+        handle.removeClass("is-resizing");
+        board.removeClass("is-col-resizing");
+        if (latestW !== startW) {
+          this.plugin.settings.boardColWidth = latestW;
+          void this.plugin.saveData(this.plugin.settings);
         }
-        await this.plugin.saveSettings();
-      })();
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onEnd);
+      window.addEventListener("pointercancel", onEnd);
+    });
+
+    handle.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.plugin.settings.boardColWidth = 280;
+      board.setCssProps({ "--pt-board-col-w": "280px" });
+      void this.plugin.saveData(this.plugin.settings);
     });
   }
 
@@ -3319,12 +3269,11 @@ export class PureTasksView extends ItemView {
         this.renderSwimlaneBoard(bodyEl, boardBuckets);
         return;
       }
-      const board = bodyEl.createDiv({
-        cls: `pt-board ${this.plugin.settings.boardStretchToFill ? "is-stretch" : ""}`,
-      });
+      const board = bodyEl.createDiv({ cls: "pt-board" });
       board.setCssProps({ "--pt-board-col-w": `${this.plugin.settings.boardColWidth ?? 280}px` });
       for (const bucket of boardBuckets) {
         const col = board.createDiv({ cls: "pt-board-col" });
+        this.attachBoardColumnResizer(col, board);
         const colHead = col.createDiv({ cls: "pt-board-head" });
         const headLeft = colHead.createSpan({ cls: "pt-board-head-left" });
         if (bucket.targetStatus) {
