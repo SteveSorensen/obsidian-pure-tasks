@@ -4251,7 +4251,8 @@ export class PureTasksView extends ItemView {
     });
 
     const content = row.createDiv({ cls: "pt-row-content" });
-    const titleEl = content.createDiv({ cls: "pt-row-title is-clickable", text: task.title });
+    const rowMain = content.createDiv({ cls: "pt-row-main" });
+    const titleEl = rowMain.createDiv({ cls: "pt-row-title is-clickable", text: task.title });
     titleEl.addEventListener("click", (e) => {
       if (
         task.isYamlNote &&
@@ -4279,7 +4280,7 @@ export class PureTasksView extends ItemView {
     // Clean inline metadata row (dates, recurrence, and subtask counter)
     const hasMeta = Boolean(task.dueDate || task.recurrence || task.subtasks.length > 0);
     if (hasMeta) {
-      const meta = content.createDiv({ cls: "pt-row-meta" });
+      const meta = rowMain.createDiv({ cls: "pt-row-meta" });
 
       if (task.dueDate) {
         const dateCls = isOverdue ? "pt-meta-overdue" : isToday ? "pt-meta-today" : "pt-meta-date";
