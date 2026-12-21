@@ -8,8 +8,6 @@ import {
   PureProject,
   PureTask,
   STATUS_COLORS,
-  WHEEL_PALETTES,
-  WheelPaletteId,
 } from "./types";
 import { toggleTaskComplete } from "./parser";
 import { parseDateISO, todayISO } from "./recurrence";
@@ -48,6 +46,18 @@ function isLightHex(hex: string): boolean {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.64;
 }
 
+// Curated 6-color Decide Now! palette (teal, royal blue, violet, red, orange, green)
+const WHEEL_COLORS = [
+  "#0086c9",
+  "#0055d4",
+  "#7c2ae8",
+  "#e6192e",
+  "#f26419",
+  "#65a30d",
+];
+
+const MAX_WHEEL_SLICES = 6;
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 export interface RandomPickerCallbacks {
@@ -64,6 +74,7 @@ export class RandomTaskPickerModal extends Modal {
   private selectedPriorities = new Set<PriorityLevel>(); // empty = All
   private excludedProjects = new Set<string>(); // empty = All projects included
   private todayOnly = false;
+  private excludeRecurring = false;
   private activeProjMenuCleanup: (() => void) | null = null;
 
   private wheelTasks: PureTask[] = [];
@@ -199,6 +210,9 @@ export class RandomTaskPickerModal extends Modal {
       if (this.todayOnly && !(t.dueDate && t.dueDate <= today)) {
         return false;
       }
+      if (this.excludeRecurring && Boolean(t.recurrence)) {
+        return false;
+      }
       return true;
     });
   }
@@ -268,7 +282,7 @@ export class RandomTaskPickerModal extends Modal {
       this.openProjectsDropdown(projDropBtn);
     });
 
-    // Row 3: Quick scope toggle + Wheel Colors palette selector
+    // Row 3: Quick scope toggles (Schedule + Exclude recurring)
     const scopeRow = this.filtersEl.createDiv({ cls: "pt-picker-filter-row" });
     scopeRow.createSpan({ cls: "pt-picker-filter-lbl", text: "Schedule" });
     const scopePills = scopeRow.createDiv({ cls: "pt-picker-pills" });
@@ -292,30 +306,15 @@ export class RandomTaskPickerModal extends Modal {
       this.todayOnly = true;
       this.onFiltersChanged();
     });
-
-    const palWrap = scopeRow.createDiv({ cls: "pt-picker-palette-wrap" });
-    const palIco = palWrap.createSpan({ cls: "pt-picker-palette-ico" });
-    setIcon(palIco, "palette");
-    const palSel = palWrap.createEl("select", {
-      cls: "pt-picker-palette-sel",
-      attr: { "aria-label": "Wheel color palette", title: "Wheel color palette" },
+    const noRecBtn = scopePills.createEl("button", {
+      cls: `pt-picker-pill ${this.excludeRecurring ? "is-active" : ""}`,
+      text: "Exclude recurring",
+      attr: { type: "button" },
     });
-    const currentPal: WheelPaletteId = this.plugin.settings.wheelPalette || "decide";
-    const palOpts: Array<{ id: WheelPaletteId; label: string }> = [
-      ...Object.entries(WHEEL_PALETTES).map(([id, p]) => ({
-        id: id as WheelPaletteId,
-        label: p.label,
-      })),
-      { id: "accent", label: "Obsidian Accent" },
-    ];
-    for (const opt of palOpts) {
-      const o = palSel.createEl("option", { text: opt.label, attr: { value: opt.id } });
-      if (opt.id === currentPal) o.selected = true;
-    }
-    palSel.addEventListener("change", () => {
-      this.plugin.settings.wheelPalette = palSel.value as WheelPaletteId;
-      void this.plugin.saveData(this.plugin.settings);
-      this.renderWheelSvg();
+    noRecBtn.addEventListener("click", () => {
+      if (this.isSpinning) return;
+      this.excludeRecurring = !this.excludeRecurring;
+      this.onFiltersChanged();
     });
   }
 
@@ -449,12 +448,11 @@ export class RandomTaskPickerModal extends Modal {
 
     if (forcedSlices) {
       this.wheelTasks = forcedSlices;
-    } else if (pool.length <= 10) {
+    } else if (pool.length <= MAX_WHEEL_SLICES) {
       this.wheelTasks = [...pool];
     } else {
-      // Sample 10 representative tasks for a clean, legible wheel
       const shuffled = [...pool].sort(() => Math.random() - 0.5);
-      this.wheelTasks = shuffled.slice(0, 10);
+      this.wheelTasks = shuffled.slice(0, MAX_WHEEL_SLICES);
     }
 
     this.renderWheelSvg();
@@ -490,21 +488,7 @@ export class RandomTaskPickerModal extends Modal {
       return;
     }
 
-    const paletteId: WheelPaletteId = this.plugin.settings.wheelPalette || "decide";
-    let palette: string[];
-    if (paletteId === "accent") {
-      const resolved = getComputedStyle(document.body).getPropertyValue("--interactive-accent").trim() || "#4f46e5";
-      palette = [
-        resolved,
-        `color-mix(in srgb, ${resolved} 78%, #ffffff)`,
-        `color-mix(in srgb, ${resolved} 84%, #000000)`,
-        `color-mix(in srgb, ${resolved} 64%, #ffffff)`,
-        `color-mix(in srgb, ${resolved} 72%, #000000)`,
-        `color-mix(in srgb, ${resolved} 50%, #ffffff)`,
-      ];
-    } else {
-      palette = (WHEEL_PALETTES[paletteId] ?? WHEEL_PALETTES.decide).colors;
-    }
+    const palette = WHEEL_COLORS;
 
     if (count === 1) {
       const sliceColor = palette[0];
@@ -582,7 +566,7 @@ export class RandomTaskPickerModal extends Modal {
     let slices = [...this.wheelTasks];
     let winnerIdx = slices.findIndex((t) => t.id === chosen.id);
     if (winnerIdx === -1) {
-      const others = pool.filter((t) => t.id !== chosen.id).sort(() => Math.random() - 0.5).slice(0, 9);
+      const others = pool.filter((t) => t.id !== chosen.id).sort(() => Math.random() - 0.5).slice(0, MAX_WHEEL_SLICES - 1);
       slices = [chosen, ...others].sort(() => Math.random() - 0.5);
       winnerIdx = slices.findIndex((t) => t.id === chosen.id);
       this.rebuildWheelPreview(slices);
