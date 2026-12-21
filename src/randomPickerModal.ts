@@ -75,6 +75,7 @@ export class RandomTaskPickerModal extends Modal {
   private excludedProjects = new Set<string>(); // empty = All projects included
   private todayOnly = false;
   private excludeRecurring = false;
+  private filtersOpen = false;
   private activeProjMenuCleanup: (() => void) | null = null;
 
   private wheelTasks: PureTask[] = [];
@@ -85,6 +86,7 @@ export class RandomTaskPickerModal extends Modal {
   private spinTimer: number | null = null;
 
   private poolCountEl!: HTMLElement;
+  private filterToggleBtn!: HTMLButtonElement;
   private filtersEl!: HTMLElement;
   private wheelRotatorEl!: HTMLElement;
   private hubBtn!: HTMLElement;
@@ -125,7 +127,25 @@ export class RandomTaskPickerModal extends Modal {
     headLeft.createEl("h3", { cls: "pt-picker-title", text: "Pick a Task" });
     this.poolCountEl = headLeft.createSpan({ cls: "pt-picker-pool-count" });
 
-    // Filter Controls Tray
+    const headRight = head.createDiv({ cls: "pt-picker-head-right" });
+    this.filterToggleBtn = headRight.createEl("button", {
+      cls: "pt-picker-settings-btn",
+      attr: {
+        type: "button",
+        title: "Filter options (Priority, Projects, Schedule)",
+        "aria-label": "Filter options",
+      },
+    });
+    setIcon(this.filterToggleBtn, "sliders-horizontal");
+    this.filterToggleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.filtersOpen = !this.filtersOpen;
+      this.closeProjMenu();
+      this.filtersEl.toggleClass("is-open", this.filtersOpen);
+      this.syncFilterToggleState();
+    });
+
+    // Collapsible Filter Controls Tray (toggled by sliders button)
     this.filtersEl = shell.createDiv({ cls: "pt-picker-filters" });
 
     // Wheel Stage — Decide Now! style (large wheel, center collar pointer, chunky double-ring hub)
@@ -171,8 +191,19 @@ export class RandomTaskPickerModal extends Modal {
     this.resultWrapEl = shell.createDiv({ cls: "pt-picker-result-wrap" });
 
     this.renderFilters();
+    this.syncFilterToggleState();
     this.rebuildWheelPreview();
     this.renderResult();
+  }
+
+  private syncFilterToggleState(): void {
+    const hasActive =
+      this.selectedPriorities.size > 0 ||
+      this.excludedProjects.size > 0 ||
+      this.todayOnly ||
+      this.excludeRecurring;
+    this.filterToggleBtn.toggleClass("is-open", this.filtersOpen);
+    this.filterToggleBtn.toggleClass("has-active", hasActive);
   }
 
   onClose(): void {
@@ -369,6 +400,7 @@ export class RandomTaskPickerModal extends Modal {
         }
         this.winner = null;
         updateSummary();
+        this.syncFilterToggleState();
         this.rebuildWheelPreview();
         this.renderResult();
         renderMenu();
@@ -437,6 +469,7 @@ export class RandomTaskPickerModal extends Modal {
   private onFiltersChanged(): void {
     this.winner = null;
     this.renderFilters();
+    this.syncFilterToggleState();
     this.rebuildWheelPreview();
     this.renderResult();
   }

@@ -5630,15 +5630,58 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
   color: var(--text-normal);
 }
 
+.pt-picker-head-right {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 34px;
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-settings-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms var(--pt-ease), color 140ms var(--pt-ease);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-settings-btn:hover {
+  background: color-mix(in srgb, var(--text-normal) 6%, transparent);
+  color: var(--text-normal);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-settings-btn.is-open,
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-settings-btn.has-active {
+  background: var(--pt-accent-soft);
+  color: var(--pt-accent);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-settings-btn svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.75;
+}
+
 .pt-picker-filters {
-  margin: 14px 18px 4px;
-  padding: 11px 13px;
+  display: none;
+  margin: 12px 18px 0;
+  padding: 12px 14px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--background-secondary) 52%, var(--background-primary));
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 32%, transparent);
-  display: flex;
+  background: color-mix(in srgb, var(--background-secondary) 68%, var(--background-primary));
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 45%, transparent);
   flex-direction: column;
   gap: 8px;
+}
+
+.pt-picker-filters.is-open {
+  display: flex;
 }
 
 .pt-picker-filter-row {
@@ -5738,8 +5781,8 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
 
 .pt-wheel-frame {
   position: relative;
-  width: 400px;
-  height: 400px;
+  width: 440px;
+  height: 440px;
   max-width: calc(100vw - 64px);
   max-height: calc(100vw - 64px);
   display: flex;
