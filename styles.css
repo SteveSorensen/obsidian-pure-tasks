@@ -6074,10 +6074,15 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
 }
 
 .pt-multi-box {
-  width: 16px;
-  height: 16px;
-  min-width: 16px;
-  border-radius: 5px;
+  width: 17px;
+  height: 17px;
+  min-width: 17px;
+  max-width: 17px;
+  min-height: 17px;
+  max-height: 17px;
+  aspect-ratio: 1 / 1;
+  box-sizing: border-box;
+  border-radius: 9999px;
   border: 1.5px solid color-mix(in srgb, var(--text-muted) 55%, transparent);
   background: transparent;
   display: inline-flex;

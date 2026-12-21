@@ -299,22 +299,38 @@ export class RandomTaskPickerModal extends Modal {
   private openProjectsDropdown(triggerEl: HTMLElement): void {
     this.closeProjMenu();
     const rect = triggerEl.getBoundingClientRect();
-    const pop = document.body.createDiv({ cls: "pt-col-popover pt-proj-multi-pop" });
+    const pop = this.modalEl.createDiv({ cls: "pt-col-popover pt-proj-multi-pop" });
     const accent = this.plugin.settings.accentColor || "#3f4a5a";
     pop.setCssProps({
       "--pt-accent": accent,
       "--pt-col-pop-left": `${Math.round(rect.left)}px`,
       "--pt-col-pop-top": `${Math.round(rect.bottom + 6)}px`,
     });
+    pop.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    pop.addEventListener("click", (ev) => ev.stopPropagation());
 
     const listEl = pop.createDiv({ cls: "pt-pp-list" });
     const activeProjects = this.getActiveProjects();
+
+    const updateSummary = () => {
+      const included = activeProjects.filter((p) => !this.excludedProjects.has(p.folderPath));
+      const summary =
+        included.length === activeProjects.length
+          ? "All"
+          : included.length === 0
+          ? "None"
+          : included.length <= 2
+          ? included.map((p) => p.name).join(", ")
+          : `${included.length} of ${activeProjects.length}`;
+      const lbl = triggerEl.querySelector(".pt-picker-dropdown-lbl");
+      if (lbl) lbl.setText(summary);
+    };
 
     const renderMenu = () => {
       listEl.empty();
       const allChecked = activeProjects.every((p) => !this.excludedProjects.has(p.folderPath));
 
-      // All Projects row
+      // All row
       const allRow = listEl.createEl("button", {
         cls: `pt-col-pop-item pt-multi-row ${allChecked ? "is-checked" : ""}`,
         attr: { type: "button" },
@@ -330,7 +346,7 @@ export class RandomTaskPickerModal extends Modal {
           this.excludedProjects.clear();
         }
         this.winner = null;
-        this.renderFilters();
+        updateSummary();
         this.rebuildWheelPreview();
         this.renderResult();
         renderMenu();
@@ -355,7 +371,7 @@ export class RandomTaskPickerModal extends Modal {
           if (checked) this.excludedProjects.add(p.folderPath);
           else this.excludedProjects.delete(p.folderPath);
           this.winner = null;
-          this.renderFilters();
+          updateSummary();
           this.rebuildWheelPreview();
           this.renderResult();
           renderMenu();
