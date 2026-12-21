@@ -13,8 +13,8 @@
   --pt-text-sm: calc(var(--pt-base) * 0.8125);
   --pt-surface-canvas: var(--background-primary);
   --pt-surface-subtle: var(--background-secondary);
-  --pt-surface-tray: color-mix(in srgb, var(--background-secondary) 96%, #000000 3%);
-  --pt-surface-sidebar: color-mix(in srgb, var(--background-secondary) 93%, #000000 6%);
+  --pt-surface-tray: color-mix(in srgb, var(--background-secondary) 88%, var(--background-primary));
+  --pt-surface-sidebar: color-mix(in srgb, var(--background-secondary) 97%, #000000 2.5%);
   --pt-surface-elevated: var(--background-primary);
   --pt-surface-hover: color-mix(in srgb, var(--text-normal) 4.5%, transparent);
   --pt-surface-active: color-mix(in srgb, var(--pt-accent, #3f4a5a) 11%, transparent);
@@ -37,8 +37,8 @@
 .theme-dark .pt-ai-modal-shell,
 .theme-dark .pt-custom-repeat-shell,
 .theme-dark .pt-modal {
-  --pt-surface-tray: color-mix(in srgb, var(--background-secondary) 88%, #000000 12%);
-  --pt-surface-sidebar: color-mix(in srgb, var(--background-secondary) 78%, #000000 22%);
+  --pt-surface-tray: color-mix(in srgb, var(--background-secondary) 94%, #000000 6%);
+  --pt-surface-sidebar: color-mix(in srgb, var(--background-secondary) 86%, #000000 14%);
   --pt-surface-elevated: color-mix(in srgb, var(--background-primary) 92%, #ffffff 8%);
   --pt-surface-hover: color-mix(in srgb, var(--text-normal) 6%, transparent);
   --pt-surface-active: color-mix(in srgb, var(--pt-accent, #3f4a5a) 18%, transparent);
@@ -149,8 +149,8 @@
   width: 248px;
   min-width: 228px;
   background: var(--pt-surface-sidebar);
-  border-top: 1px solid color-mix(in srgb, var(--background-modifier-border) 70%, transparent);
-  border-right: 1px solid color-mix(in srgb, var(--background-modifier-border) 70%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--background-modifier-border) 58%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--background-modifier-border) 58%, transparent);
   border-top-right-radius: var(--pt-radius-lg);
   padding: 16px 18px 18px 12px;
   overflow-y: auto;
@@ -1268,7 +1268,7 @@ body.is-mobile .pt-nav-add-btn svg {
   margin-bottom: 16px;
   padding: 12px 14px 10px;
   background: var(--pt-surface-tray);
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 50%, transparent);
   border-radius: var(--pt-radius-lg);
   transition: background-color 140ms var(--pt-ease), border-color 140ms var(--pt-ease), outline-color 140ms var(--pt-ease);
 }
@@ -1729,7 +1729,7 @@ body.is-mobile .pt-nav-add-btn svg {
   min-width: var(--pt-board-col-w, 280px);
   flex: 0 0 auto;
   background: var(--pt-surface-tray);
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 50%, transparent);
   border-radius: var(--pt-radius-lg);
   padding: 12px 11px 10px;
   transition: border-color 140ms var(--pt-ease), background-color 140ms var(--pt-ease);
@@ -2349,7 +2349,7 @@ body.is-mobile .pt-nav-add-btn svg {
   gap: 12px;
   padding: 14px;
   background: var(--pt-surface-tray);
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 50%, transparent);
   border-radius: var(--pt-radius-lg);
 }
 
@@ -3216,7 +3216,7 @@ body.is-mobile .pt-nav-add-btn svg {
   margin-bottom: 18px;
   padding: 14px 16px 12px;
   background: var(--pt-surface-tray);
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 50%, transparent);
   border-radius: var(--pt-radius-lg);
 }
 
