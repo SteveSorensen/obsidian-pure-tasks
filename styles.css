@@ -5719,8 +5719,8 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
 
 .pt-wheel-frame {
   position: relative;
-  width: 260px;
-  height: 260px;
+  width: 296px;
+  height: 296px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5741,8 +5741,8 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
 }
 
 .pt-wheel-rotator {
-  width: 260px;
-  height: 260px;
+  width: 296px;
+  height: 296px;
   border-radius: 50%;
   transform: rotate(var(--pt-wheel-deg, 0deg));
   will-change: transform;
@@ -5776,7 +5776,7 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
 
 .pt-wheel-label {
   fill: var(--text-normal);
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 600;
   pointer-events: none;
   user-select: none;
@@ -5788,16 +5788,18 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
   font-weight: 500;
 }
 
-.modal-container .modal.pt-picker-modal-shell button.pt-wheel-hub {
+.modal-container .modal.pt-picker-modal-shell .modal-content button.pt-wheel-hub {
   position: absolute;
-  width: 58px;
-  height: 58px;
-  min-width: 58px;
-  max-width: 58px;
-  min-height: 58px;
-  max-height: 58px;
+  width: 60px;
+  height: 60px;
+  min-width: 60px;
+  max-width: 60px;
+  min-height: 60px;
+  max-height: 60px;
+  aspect-ratio: 1 / 1;
+  box-sizing: border-box;
   padding: 0;
-  border-radius: 9999px;
+  border-radius: 50%;
   border: 2px solid color-mix(in srgb, var(--pt-accent) 35%, var(--background-modifier-border));
   background: var(--background-primary);
   color: var(--pt-accent);

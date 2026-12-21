@@ -304,12 +304,12 @@ export class RandomTaskPickerModal extends Modal {
   private renderWheelSvg(): void {
     this.wheelRotatorEl.empty();
     const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("viewBox", "0 0 260 260");
+    svg.setAttribute("viewBox", "0 0 300 300");
     svg.setAttribute("class", "pt-wheel-svg");
 
-    const cx = 130;
-    const cy = 130;
-    const r = 124;
+    const cx = 150;
+    const cy = 150;
+    const r = 144;
     const count = this.wheelTasks.length;
 
     if (count === 0) {
@@ -322,7 +322,7 @@ export class RandomTaskPickerModal extends Modal {
 
       const txt = document.createElementNS(SVG_NS, "text");
       txt.setAttribute("x", String(cx));
-      txt.setAttribute("y", String(cy - 36));
+      txt.setAttribute("y", String(cy - 44));
       txt.setAttribute("text-anchor", "middle");
       txt.setAttribute("class", "pt-wheel-empty-label");
       txt.textContent = "No matching tasks";
@@ -343,7 +343,7 @@ export class RandomTaskPickerModal extends Modal {
 
       const label = document.createElementNS(SVG_NS, "text");
       label.setAttribute("x", String(cx));
-      label.setAttribute("y", String(cy - 54));
+      label.setAttribute("y", String(cy - 64));
       label.setAttribute("text-anchor", "middle");
       label.setAttribute("class", "pt-wheel-label");
       label.textContent = truncateSliceLabel(this.wheelTasks[0].title, 22);
@@ -374,21 +374,16 @@ export class RandomTaskPickerModal extends Modal {
       path.setAttribute("class", "pt-wheel-slice");
       svg.appendChild(path);
 
-      // Radial label centered inside slice
+      // Radial label running cleanly from hub toward rim down the center of the slice
       const midDeg = startDeg + sliceDeg / 2;
-      const midRad = (midDeg * Math.PI) / 180;
-      const labelR = r * 0.63;
-      const lx = cx + labelR * Math.cos(midRad);
-      const ly = cy + labelR * Math.sin(midRad);
-
       const text = document.createElementNS(SVG_NS, "text");
-      text.setAttribute("x", lx.toFixed(2));
-      text.setAttribute("y", ly.toFixed(2));
-      text.setAttribute("text-anchor", "middle");
+      text.setAttribute("x", String(cx + r - 12));
+      text.setAttribute("y", String(cy));
+      text.setAttribute("text-anchor", "end");
       text.setAttribute("dominant-baseline", "central");
-      text.setAttribute("transform", `rotate(${(midDeg + 90).toFixed(2)} ${lx.toFixed(2)} ${ly.toFixed(2)})`);
+      text.setAttribute("transform", `rotate(${midDeg.toFixed(2)} ${cx} ${cy})`);
       text.setAttribute("class", "pt-wheel-label");
-      text.textContent = truncateSliceLabel(this.wheelTasks[i].title, count >= 9 ? 12 : 16);
+      text.textContent = truncateSliceLabel(this.wheelTasks[i].title, count >= 9 ? 15 : 18);
       svg.appendChild(text);
     }
 
