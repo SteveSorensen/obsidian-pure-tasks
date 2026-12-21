@@ -488,31 +488,9 @@ export class RandomTaskPickerModal extends Modal {
       return;
     }
 
-    const palette = WHEEL_COLORS;
-
-    if (count === 1) {
-      const sliceColor = palette[0];
-      const circle = document.createElementNS(SVG_NS, "circle");
-      circle.setAttribute("cx", String(cx));
-      circle.setAttribute("cy", String(cy));
-      circle.setAttribute("r", String(r));
-      circle.setAttribute("fill", sliceColor);
-      circle.setAttribute("class", "pt-wheel-slice");
-      svg.appendChild(circle);
-
-      const label = document.createElementNS(SVG_NS, "text");
-      label.setAttribute("x", String(cx));
-      label.setAttribute("y", String(cy - 110));
-      label.setAttribute("text-anchor", "middle");
-      label.setAttribute("class", `pt-wheel-label ${isLightHex(sliceColor) ? "is-dark-ink" : "is-light-ink"}`);
-      label.textContent = truncateSliceLabel(this.wheelTasks[0].title, 22);
-      svg.appendChild(label);
-      this.wheelRotatorEl.appendChild(svg);
-      return;
-    }
-
-    const sliceDeg = 360 / count;
-    for (let i = 0; i < count; i++) {
+    const sliceCount = WHEEL_COLORS.length;
+    const sliceDeg = 360 / sliceCount;
+    for (let i = 0; i < sliceCount; i++) {
       // Slice 0 starts at -90deg (12 o'clock) going clockwise
       const startDeg = -90 + i * sliceDeg;
       const endDeg = startDeg + sliceDeg;
@@ -523,27 +501,13 @@ export class RandomTaskPickerModal extends Modal {
       const y1 = cy + r * Math.sin(startRad);
       const x2 = cx + r * Math.cos(endRad);
       const y2 = cy + r * Math.sin(endRad);
-      const largeArc = sliceDeg > 180 ? 1 : 0;
 
-      const sliceColor = palette[i % palette.length];
-      const d = `M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
+      const d = `M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
       const path = document.createElementNS(SVG_NS, "path");
       path.setAttribute("d", d);
-      path.setAttribute("fill", sliceColor);
+      path.setAttribute("fill", WHEEL_COLORS[i]);
       path.setAttribute("class", "pt-wheel-slice");
       svg.appendChild(path);
-
-      // Bold radial label centered cleanly between inner collar and outer rim
-      const midDeg = startDeg + sliceDeg / 2;
-      const text = document.createElementNS(SVG_NS, "text");
-      text.setAttribute("x", String(cx + r - 20));
-      text.setAttribute("y", String(cy));
-      text.setAttribute("text-anchor", "end");
-      text.setAttribute("dominant-baseline", "central");
-      text.setAttribute("transform", `rotate(${midDeg.toFixed(2)} ${cx} ${cy})`);
-      text.setAttribute("class", `pt-wheel-label ${isLightHex(sliceColor) ? "is-dark-ink" : "is-light-ink"}`);
-      text.textContent = truncateSliceLabel(this.wheelTasks[i].title, count >= 9 ? 16 : 20);
-      svg.appendChild(text);
     }
 
     this.wheelRotatorEl.appendChild(svg);
