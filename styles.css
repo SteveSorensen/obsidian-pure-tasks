@@ -145,8 +145,10 @@
   width: 248px;
   min-width: 228px;
   background: var(--pt-surface-subtle);
+  border-top: 1px solid var(--pt-border-hairline);
   border-right: 1px solid var(--pt-border-hairline);
-  padding: 16px 10px 18px;
+  border-top-right-radius: var(--pt-radius-lg);
+  padding: 16px 18px 18px 12px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
