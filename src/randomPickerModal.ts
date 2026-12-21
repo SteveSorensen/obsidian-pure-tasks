@@ -28,24 +28,6 @@ function formatHumanDate(iso: string): string {
   return sameYear ? `${months[d.getMonth()]} ${d.getDate()}` : `${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }
 
-function truncateSliceLabel(title: string, maxLen = 17): string {
-  const clean = title.trim();
-  if (clean.length <= maxLen) return clean;
-  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
-}
-
-function isLightHex(hex: string): boolean {
-  const clean = hex.replace(/^#/, "");
-  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean;
-  const num = parseInt(full, 16);
-  if (isNaN(num)) return true;
-  const r = (num >> 16) & 255;
-  const g = (num >> 8) & 255;
-  const b = num & 255;
-  // Perceived luminance
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.64;
-}
-
 // Curated 6-color Decide Now! palette (teal, royal blue, violet, red, orange, green)
 const WHEEL_COLORS = [
   "#0086c9",

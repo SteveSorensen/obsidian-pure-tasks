@@ -2830,7 +2830,6 @@ body.is-mobile .pt-nav-add-btn svg {
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-detail-row-btn{
-  width: 100%;
   display: flex;
   align-items: center;
   justify-content: flex-start;

@@ -1,7 +1,6 @@
 import { ItemView, Menu, Modal, Notice, Platform, WorkspaceLeaf, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import {
-  ACCENT_PRESETS,
   BUILTIN_VISIBLE_PROPERTIES,
   CalendarSubView,
   CompletionLogEntry,
@@ -301,7 +300,8 @@ export class PureTasksView extends ItemView {
       };
     }
     if (!entry) return;
-    this.recentViews = [entry, ...this.recentViews.filter((x) => x.key !== entry!.key)].slice(0, 6);
+    const entryKey = entry.key;
+    this.recentViews = [entry, ...this.recentViews.filter((x) => x.key !== entryKey)].slice(0, 6);
   }
 
   async refresh(): Promise<void> {
