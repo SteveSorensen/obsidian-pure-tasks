@@ -5537,7 +5537,24 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
 }
 
 .modal-container .modal.pt-picker-modal-shell .modal-close-button {
-  display: none;
+  top: 11px;
+  right: 12px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.modal-container .modal.pt-picker-modal-shell .modal-close-button:hover {
+  background: color-mix(in srgb, var(--text-normal) 6%, transparent);
+  color: var(--text-normal);
 }
 
 .modal-container .modal.pt-picker-modal-shell .modal-content {

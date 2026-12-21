@@ -114,13 +114,6 @@ export class RandomTaskPickerModal extends Modal {
     headLeft.createEl("h3", { cls: "pt-picker-title", text: "Pick a Task" });
     this.poolCountEl = headLeft.createSpan({ cls: "pt-picker-pool-count" });
 
-    const closeBtn = head.createEl("button", {
-      cls: "pt-picker-close-btn",
-      attr: { type: "button", "aria-label": "Close", title: "Close" },
-    });
-    setIcon(closeBtn, "x");
-    closeBtn.addEventListener("click", () => this.close());
-
     // Filter Controls Tray
     this.filtersEl = shell.createDiv({ cls: "pt-picker-filters" });
 
@@ -253,12 +246,12 @@ export class RandomTaskPickerModal extends Modal {
     const includedProjects = activeProjects.filter((p) => !this.excludedProjects.has(p.folderPath));
     const projSummary =
       includedProjects.length === activeProjects.length
-        ? "All projects"
+        ? "All"
         : includedProjects.length === 0
-        ? "No projects selected"
+        ? "None"
         : includedProjects.length <= 2
         ? includedProjects.map((p) => p.name).join(", ")
-        : `${includedProjects.length} of ${activeProjects.length} projects`;
+        : `${includedProjects.length} of ${activeProjects.length}`;
 
     const projDropBtn = projRow.createEl("button", {
       cls: "pt-picker-dropdown-btn",
@@ -328,7 +321,7 @@ export class RandomTaskPickerModal extends Modal {
       });
       const allBox = allRow.createSpan({ cls: `pt-multi-box ${allChecked ? "is-checked" : ""}` });
       if (allChecked) setIcon(allBox, "check");
-      allRow.createSpan({ cls: "pt-col-pop-lbl pt-pp-proj-item", text: "All projects" });
+      allRow.createSpan({ cls: "pt-col-pop-lbl pt-pp-proj-item", text: "All" });
       allRow.addEventListener("click", (ev) => {
         ev.stopPropagation();
         if (allChecked) {
