@@ -155,6 +155,11 @@ export class PureTasksView extends ItemView {
     await this.refresh();
   }
 
+  onClose(): Promise<void> {
+    this.closeColumnMenu();
+    return Promise.resolve();
+  }
+
   async refresh(): Promise<void> {
     const data = await loadVaultData(this.app, this.plugin.settings);
     this.tasks = data.tasks;
@@ -431,67 +436,120 @@ export class PureTasksView extends ItemView {
     menu.showAtMouseEvent(e);
   }
 
+  private activeColumnMenuCleanup: (() => void) | null = null;
+
+  private closeColumnMenu(): void {
+    if (this.activeColumnMenuCleanup) {
+      this.activeColumnMenuCleanup();
+      this.activeColumnMenuCleanup = null;
+    }
+  }
+
   private showColumnMenu(e: MouseEvent, sourceProjectFolder: string, sectionName: string): void {
     e.stopPropagation();
-    const menu = new Menu();
-    menu.addItem((item) => {
-      item
-        .setTitle(`Convert "${sectionName}" to Project`)
-        .setIcon("folder-plus")
-        .onClick(() => { void (async () => {
-          const res = await convertSectionToProject(
-            this.app,
-            this.plugin.settings.tasksFolder,
-            sourceProjectFolder,
-            sectionName
-          );
-          new Notice(`Converted "${sectionName}" to project "${res.projectName}" (${res.movedCount} tasks).`);
-          this.filter = { kind: "project", folderPath: res.targetFolder, name: res.projectName };
-          await this.refresh();
-        })(); });
+    this.closeColumnMenu();
+
+    const trigger = e.currentTarget as HTMLElement | null;
+    const rect = trigger?.getBoundingClientRect();
+    const pop = document.body.createDiv({ cls: "pt-col-popover" });
+    const accent = this.plugin.settings.accentColor || "#3f4a5a";
+    pop.setCssProps({
+      "--pt-accent": accent,
+      "--pt-col-pop-left": `${Math.round(rect ? rect.right - 224 : e.clientX)}px`,
+      "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : e.clientY + 6)}px`,
     });
 
-    menu.addItem((item) => {
-      item
-        .setTitle(`Convert "${sectionName}" to Template`)
-        .setIcon("copy-plus")
-        .onClick(() => { void (async () => {
-          const res = await convertSectionToTemplate(
-            this.app,
-            this.plugin.settings.templatesFolder,
-            sourceProjectFolder,
-            sectionName
-          );
-          new Notice(`Converted "${sectionName}" to Template (${res.itemCount} items).`);
-          this.filter = { kind: "templates" };
-          await this.refresh();
-        })(); });
+    const addAction = (
+      iconName: string,
+      label: string,
+      onRun: () => Promise<void>,
+      danger = false
+    ) => {
+      const btn = pop.createEl("button", {
+        cls: `pt-col-pop-item ${danger ? "is-danger" : ""}`,
+        attr: { type: "button" },
+      });
+      const ico = btn.createSpan({ cls: "pt-col-pop-ico" });
+      setIcon(ico, iconName);
+      btn.createSpan({ cls: "pt-col-pop-lbl", text: label });
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.closeColumnMenu();
+        void onRun();
+      });
+    };
+
+    addAction("folder-plus", `Convert "${sectionName}" to Project`, async () => {
+      const res = await convertSectionToProject(
+        this.app,
+        this.plugin.settings.tasksFolder,
+        sourceProjectFolder,
+        sectionName
+      );
+      new Notice(`Converted "${sectionName}" to project "${res.projectName}" (${res.movedCount} tasks).`);
+      this.filter = { kind: "project", folderPath: res.targetFolder, name: res.projectName };
+      await this.refresh();
+    });
+
+    addAction("copy-plus", `Convert "${sectionName}" to Template`, async () => {
+      const res = await convertSectionToTemplate(
+        this.app,
+        this.plugin.settings.templatesFolder,
+        sourceProjectFolder,
+        sectionName
+      );
+      new Notice(`Converted "${sectionName}" to Template (${res.itemCount} items).`);
+      this.filter = { kind: "templates" };
+      await this.refresh();
     });
 
     const otherProjects = this.projects.filter(
       (p) => !p.isInbox && p.folderPath !== sourceProjectFolder
     );
     if (otherProjects.length > 0) {
-      menu.addSeparator();
+      pop.createDiv({ cls: "pt-col-pop-sep" });
+      pop.createDiv({ cls: "pt-col-pop-heading", text: "Move to project" });
       for (const target of otherProjects) {
-        menu.addItem((item) => {
-          item
-            .setTitle(`Move column to "${target.name}"`)
-            .setIcon("folder-input")
-            .onClick(() => { void (async () => {
-              const moved = await moveSectionToProject(
-                this.app,
-                sourceProjectFolder,
-                sectionName,
-                target.folderPath
-              );
-              new Notice(`Moved "${sectionName}" to "${target.name}" (${moved} tasks).`);
-              await this.refresh();
-            })(); });
+        addAction("folder-input", target.name, async () => {
+          const moved = await moveSectionToProject(
+            this.app,
+            sourceProjectFolder,
+            sectionName,
+            target.folderPath
+          );
+          new Notice(`Moved "${sectionName}" to "${target.name}" (${moved} tasks).`);
+          await this.refresh();
         });
       }
     }
-    menu.showAtMouseEvent(e);
+
+    // Clamp popover inside viewport bounds
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+
+    const onOutside = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node)) {
+        this.closeColumnMenu();
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") this.closeColumnMenu();
+    };
+    window.setTimeout(() => {
+      document.addEventListener("mousedown", onOutside);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+
+    this.activeColumnMenuCleanup = () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      pop.remove();
+    };
   }
 
   private render(): void {
@@ -2847,9 +2905,9 @@ export class PureTasksView extends ItemView {
           dot.style.backgroundColor = STATUS_COLORS[bucket.targetStatus];
         }
         headLeft.createSpan({ text: bucket.label });
+        headLeft.createSpan({ cls: "pt-board-count", text: String(bucket.items.length) });
 
         const headRight = colHead.createSpan({ cls: "pt-board-head-right" });
-        headRight.createSpan({ cls: "pt-badge", text: String(bucket.items.length) });
 
         if (
           this.filter.kind === "project" &&
