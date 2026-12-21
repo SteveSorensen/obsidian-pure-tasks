@@ -4543,8 +4543,6 @@ export class PureTasksView extends ItemView {
           cls: `pt-meta-chip ${dateCls}`,
           attr: { title: "Click to reschedule" },
         });
-        const calIco = dateBtn.createSpan({ cls: "pt-pill-ico" });
-        setIcon(calIco, "calendar");
         const label = formatHumanDate(task.dueDate);
         dateBtn.createSpan({ text: task.dueTime ? `${label} · ${task.dueTime}` : label });
         if (task.recurrence) {
@@ -4565,34 +4563,68 @@ export class PureTasksView extends ItemView {
       }
     }
 
-    // Bases-style visible properties (configurable in View -> Properties)
+    // Compact icon-led visible properties (configurable in View -> Properties)
     const visibleProps = this.plugin.settings.visibleProperties || [];
     if (visibleProps.length > 0) {
-      const propRows: Array<{ key: string; val: string; dotColor?: string }> = [];
+      const propRows: Array<{
+        title: string;
+        val: string;
+        icon?: string;
+        dotColor?: string;
+        prioLevel?: PriorityLevel;
+      }> = [];
       for (const propKey of visibleProps) {
         if (propKey === "priority") {
-          propRows.push({ key: "priority", val: PRIORITY_LABELS[task.priority] });
+          propRows.push({
+            title: "Priority",
+            val: PRIORITY_LABELS[task.priority],
+            icon: "flag",
+            prioLevel: task.priority,
+          });
         } else if (propKey === "status") {
-          propRows.push({ key: "status", val: task.status, dotColor: STATUS_COLORS[task.status] });
+          propRows.push({
+            title: "Status",
+            val: task.status,
+            dotColor: STATUS_COLORS[task.status],
+          });
         } else if (propKey === "section" && task.section) {
-          propRows.push({ key: "type", val: task.section });
+          propRows.push({
+            title: "Type",
+            val: task.section,
+            icon: "layers",
+          });
         } else if (propKey === "project") {
-          propRows.push({ key: "project", val: task.projectName });
+          const proj = this.projects.find((p) => p.folderPath === task.projectFolder);
+          propRows.push({
+            title: "Project",
+            val: task.projectName,
+            icon: proj?.icon || (proj?.isInbox ? "inbox" : "hash"),
+          });
         } else if (propKey === "tags" && task.tags.length > 0) {
-          propRows.push({ key: "tags", val: task.tags.map((tg) => `#${tg}`).join(" ") });
+          propRows.push({
+            title: "Tags",
+            val: task.tags.map((tg) => `#${tg}`).join(" "),
+            icon: "tag",
+          });
         }
       }
       if (propRows.length > 0) {
         const propsEl = content.createDiv({ cls: "pt-row-props" });
         for (const pr of propRows) {
-          const pLine = propsEl.createDiv({ cls: "pt-card-prop" });
-          pLine.createSpan({ cls: "pt-card-prop-key", text: pr.key });
-          const valWrap = pLine.createSpan({ cls: "pt-card-prop-val" });
+          const pItem = propsEl.createSpan({
+            cls: "pt-card-prop",
+            attr: { title: `${pr.title}: ${pr.val}` },
+          });
           if (pr.dotColor) {
-            const dot = valWrap.createSpan({ cls: "pt-status-dot" });
-            dot.style.backgroundColor = pr.dotColor;
+            const dot = pItem.createSpan({ cls: "pt-status-dot" });
+            dot.setCssProps({ "--pt-dot-bg": pr.dotColor });
+          } else if (pr.icon) {
+            const ico = pItem.createSpan({
+              cls: `pt-card-prop-ico ${pr.prioLevel !== undefined ? `is-prio-${pr.prioLevel}` : ""}`,
+            });
+            setIcon(ico, pr.icon);
           }
-          valWrap.createSpan({ text: pr.val });
+          pItem.createSpan({ cls: "pt-card-prop-val", text: pr.val });
         }
       }
     }

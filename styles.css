@@ -773,35 +773,52 @@ body.is-mobile .pt-nav-add-btn svg {
 .pt-row-props {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-top: 4px;
+  align-items: center;
+  gap: 5px 12px;
+  margin-top: 5px;
 }
 
 .pt-row.is-card .pt-row-props {
-  flex-direction: column;
-  gap: 3px;
-  margin-top: 5px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
 }
 
 .pt-card-prop {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: calc(var(--pt-base) * 0.767);
+  gap: 4px;
+  font-size: var(--pt-text-sm);
   line-height: 1.3;
+  color: var(--text-muted);
 }
 
-.pt-card-prop-key {
-  color: var(--text-faint);
-  font-weight: 500;
+.pt-card-prop .pt-status-dot {
+  background-color: var(--pt-dot-bg, var(--text-faint));
 }
 
-.pt-card-prop-val {
+.pt-card-prop-ico {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.pt-card-prop-ico svg {
+  width: 12px;
+  height: 12px;
+}
+
+.pt-card-prop-ico.is-prio-4 { color: var(--pt-prio-4, #d1453b); }
+.pt-card-prop-ico.is-prio-3 { color: var(--pt-prio-3, #eb8909); }
+.pt-card-prop-ico.is-prio-2 { color: var(--pt-prio-2, #246fe0); }
+.pt-card-prop-ico.is-prio-1 { color: var(--pt-prio-1, #808080); }
+.pt-card-prop-ico.is-prio-0 { color: var(--pt-prio-0, #b5b5b5); }
+
+.pt-card-prop-val {
   color: var(--text-muted);
-  font-weight: 500;
+  font-weight: 450;
 }
 
 .pt-pop-reset-wrap {
