@@ -40,6 +40,7 @@ import {
   moveSectionToProject,
   moveTask,
   readCompletionHistory,
+  renameProjectFolder,
   runTemplate,
   toggleSubtask,
   toggleTaskComplete,
@@ -485,42 +486,130 @@ export class PureTasksView extends ItemView {
     window.setTimeout(() => input.focus(), 20);
   }
 
+  private openRenameProjectModal(proj: PureProject): void {
+    const modal = new Modal(this.app);
+    modal.modalEl.addClass("pt-modal");
+    const { contentEl } = modal;
+    contentEl.empty();
+
+    contentEl.createEl("h3", { cls: "pt-modal-title", text: "Rename Project" });
+    const input = contentEl.createEl("input", {
+      cls: "pt-modal-input pt-quick-input",
+      attr: { type: "text", value: proj.name, placeholder: "Project name..." },
+    });
+    input.setCssStyles({ marginTop: "12px" });
+
+    const footer = contentEl.createDiv({ cls: "pt-modal-footer" });
+    const cancelBtn = footer.createEl("button", { cls: "pt-btn", text: "Cancel" });
+    const saveBtn = footer.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Rename" });
+
+    const submit = async () => {
+      const nextName = input.value.trim();
+      if (!nextName || nextName === proj.name) {
+        modal.close();
+        return;
+      }
+      try {
+        const renamed = await renameProjectFolder(this.app, proj.folderPath, nextName);
+        if (!renamed) {
+          modal.close();
+          return;
+        }
+        // Migrate saved style & favorite pin to the new folderPath
+        if (this.plugin.settings.projectStyles?.[proj.folderPath]) {
+          this.plugin.settings.projectStyles[renamed.folderPath] =
+            this.plugin.settings.projectStyles[proj.folderPath];
+          delete this.plugin.settings.projectStyles[proj.folderPath];
+        }
+        if (Array.isArray(this.plugin.settings.favoriteProjects)) {
+          this.plugin.settings.favoriteProjects = this.plugin.settings.favoriteProjects.map((fp) =>
+            fp === proj.folderPath ? renamed.folderPath : fp
+          );
+        }
+        if (this.filter.kind === "project" && this.filter.folderPath === proj.folderPath) {
+          this.filter = { kind: "project", folderPath: renamed.folderPath, name: renamed.name };
+        }
+        await this.plugin.saveSettings();
+        modal.close();
+        new Notice(`Renamed project to "${renamed.name}"`);
+        await this.refresh();
+      } catch (err) {
+        new Notice(err instanceof Error ? err.message : String(err));
+      }
+    };
+
+    cancelBtn.addEventListener("click", () => modal.close());
+    saveBtn.addEventListener("click", () => { void submit(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void submit();
+      }
+    });
+
+    modal.open();
+    window.setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 20);
+  }
+
   private showProjectMenu(e: MouseEvent, proj: PureProject): void {
     e.stopPropagation();
-    const menu = new Menu();
-    menu.addItem((item) => {
-      item
-        .setTitle("Customize icon & color")
-        .setIcon("palette")
-        .onClick(() => new ProjectStyleModal(this.app, this.plugin, proj).open());
+    this.closeColumnMenu();
+
+    const trigger = e.currentTarget as HTMLElement | null;
+    const isContext = e.type === "contextmenu";
+    const rect = !isContext ? trigger?.getBoundingClientRect() : null;
+    const pop = document.body.createDiv({ cls: "pt-col-popover" });
+    const accent = this.plugin.settings.accentColor || "#3f4a5a";
+    pop.setCssProps({
+      "--pt-accent": accent,
+      "--pt-col-pop-left": `${Math.round(rect ? rect.right - 220 : e.clientX)}px`,
+      "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : e.clientY + 6)}px`,
+    });
+
+    const addAction = (iconName: string, label: string, onRun: () => Promise<void> | void) => {
+      const btn = pop.createEl("button", {
+        cls: "pt-col-pop-item",
+        attr: { type: "button" },
+      });
+      const ico = btn.createSpan({ cls: "pt-col-pop-ico" });
+      setIcon(ico, iconName);
+      btn.createSpan({ cls: "pt-col-pop-lbl", text: label });
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.closeColumnMenu();
+        void onRun();
+      });
+    };
+
+    if (!proj.isInbox) {
+      addAction("pencil", "Rename project", () => {
+        this.openRenameProjectModal(proj);
+      });
+    }
+
+    addAction("palette", "Customize icon & color", () => {
+      new ProjectStyleModal(this.app, this.plugin, proj).open();
     });
 
     const isFav = (this.plugin.settings.favoriteProjects || []).includes(proj.folderPath);
-    menu.addItem((item) => {
-      item
-        .setTitle(isFav ? "Remove from Favorites" : "Add to Favorites")
-        .setIcon("star")
-        .onClick(() => { void (async () => {
-          await this.toggleProjectFavorite(proj.folderPath);
-        })(); });
+    addAction("star", isFav ? "Remove from Favorites" : "Add to Favorites", async () => {
+      await this.toggleProjectFavorite(proj.folderPath);
     });
 
     if (!proj.isInbox) {
-      menu.addItem((item) => {
-        item
-          .setTitle(`Convert "${proj.name}" to Template`)
-          .setIcon("copy-plus")
-          .onClick(() => { void (async () => {
-            const res = await convertProjectToTemplate(
-              this.app,
-              this.plugin.settings.templatesFolder,
-              proj.folderPath,
-              proj.name
-            );
-            new Notice(`Converted "${proj.name}" to Template (${res.itemCount} items).`);
-            this.filter = { kind: "templates" };
-            await this.refresh();
-          })(); });
+      addAction("copy", "Convert to Template", async () => {
+        const res = await convertProjectToTemplate(
+          this.app,
+          this.plugin.settings.templatesFolder,
+          proj.folderPath,
+          proj.name
+        );
+        new Notice(`Converted "${proj.name}" to Template (${res.itemCount} items).`);
+        this.filter = { kind: "templates" };
+        await this.refresh();
       });
     }
 
@@ -528,27 +617,50 @@ export class PureTasksView extends ItemView {
       (p) => !p.isInbox && p.folderPath !== proj.folderPath
     );
     if (!proj.isInbox && otherProjects.length > 0) {
-      menu.addSeparator();
+      pop.createDiv({ cls: "pt-col-pop-sep" });
+      pop.createDiv({ cls: "pt-col-pop-heading", text: "Move as Type into" });
       for (const target of otherProjects) {
-        menu.addItem((item) => {
-          item
-            .setTitle(`Move into "${target.name}" as column`)
-            .setIcon("columns-3")
-            .onClick(() => { void (async () => {
-              const moved = await moveProjectToColumn(
-                this.app,
-                proj.folderPath,
-                proj.name,
-                target.folderPath
-              );
-              new Notice(`Moved "${proj.name}" into "${target.name}" as a column (${moved} tasks).`);
-              this.filter = { kind: "project", folderPath: target.folderPath, name: target.name };
-              await this.refresh();
-            })(); });
+        addAction(target.icon || "hash", target.name, async () => {
+          const moved = await moveProjectToColumn(
+            this.app,
+            proj.folderPath,
+            proj.name,
+            target.folderPath
+          );
+          new Notice(`Moved "${proj.name}" into "${target.name}" (${moved} tasks).`);
+          this.filter = { kind: "project", folderPath: target.folderPath, name: target.name };
+          await this.refresh();
         });
       }
     }
-    menu.showAtMouseEvent(e);
+
+    // Clamp popover inside viewport bounds
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+
+    const onOutside = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node)) {
+        this.closeColumnMenu();
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") this.closeColumnMenu();
+    };
+    window.setTimeout(() => {
+      document.addEventListener("mousedown", onOutside);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+
+    this.activeColumnMenuCleanup = () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      pop.remove();
+    };
   }
 
   private activeColumnMenuCleanup: (() => void) | null = null;
@@ -1148,8 +1260,8 @@ export class PureTasksView extends ItemView {
       }
     });
 
-    // Quick Add Bar
-    if (isTaskView) {
+    // Quick Add Bar (only for active checklists; YAML views use inline "+ Add task" buttons)
+    if (this.filter.kind === "active") {
       this.renderQuickAdd(main);
     }
 
@@ -3818,12 +3930,7 @@ export class PureTasksView extends ItemView {
       });
       addDayBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        if (this.quickAddInputEl) {
-          this.quickAddInputEl.value = ` ${cellISO}`;
-          this.quickAddInputEl.focus();
-          this.quickAddInputEl.setSelectionRange(0, 0);
-          if (this.updateQuickAddPreviewFn) this.updateQuickAddPreviewFn();
-        }
+        new QuickAddModal(this.app, this.plugin).open();
       });
 
       const dayTasks = byDate.get(cellISO) || [];

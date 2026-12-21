@@ -1045,6 +1045,28 @@ export async function createProjectFolder(
   return { folderPath, name: safeName };
 }
 
+export async function renameProjectFolder(
+  app: App,
+  sourceFolderPath: string,
+  newName: string
+): Promise<{ folderPath: string; name: string } | null> {
+  const cleanSource = sourceFolderPath.replace(/\/+$/, "");
+  const folder = app.vault.getAbstractFileByPath(cleanSource);
+  if (!(folder instanceof TFolder)) return null;
+
+  const safeName = sanitizeFilename(newName);
+  if (!safeName || safeName === folder.name) return null;
+
+  const parentPath = folder.parent?.path ?? "";
+  const targetPath = parentPath ? `${parentPath}/${safeName}` : safeName;
+  if (app.vault.getAbstractFileByPath(targetPath)) {
+    throw new Error(`A project named "${safeName}" already exists.`);
+  }
+
+  await app.fileManager.renameFile(folder, targetPath);
+  return { folderPath: targetPath, name: safeName };
+}
+
 export async function createTemplateFile(
   app: App,
   templatesFolder: string,
