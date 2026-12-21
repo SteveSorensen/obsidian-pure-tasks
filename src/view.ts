@@ -7,7 +7,6 @@ import {
   CompletionLogEntry,
   DEFAULT_DATE_COLORS,
   DEFAULT_PRIORITY_COLORS,
-  DEFAULT_WHEEL_COLORS,
   DateFilterMode,
   GroupMode,
   LayoutMode,
@@ -25,7 +24,8 @@ import {
   TASK_STATUSES,
   TaskStatus,
   ViewFilter,
-  WHEEL_COLOR_PRESETS,
+  WHEEL_PALETTES,
+  WheelPaletteId,
 } from "./types";
 import {
   addChecklistItem,
@@ -55,7 +55,6 @@ import {
 import { addDays, formatDateISO, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
 import { isAiEnabled } from "./ai";
 import { AiFilterPromptModal, BrainDumpModal } from "./aiModals";
-import { ColorHarmony, renderColorWheelPicker } from "./colorWheel";
 import { describeFilter, evaluateFilter } from "./filters";
 import { FilterEditorModal } from "./filterModal";
 import { ProjectStyleModal } from "./projectStyleModal";
@@ -104,8 +103,6 @@ export class PureTasksView extends ItemView {
   private priorityFilter: PriorityFilterMode = "all";
   private viewMenuOpen = false;
   private viewMenuTab: "view" | "colors" = "view";
-  private colorWheelHarmony: ColorHarmony = "analogous";
-  private colorWheelApplyAccent = true;
   private boardWidthMenuOpen = false;
   private searchQuery = "";
   private searchShowCompleted = false;
@@ -915,9 +912,10 @@ export class PureTasksView extends ItemView {
     const root = this.contentEl;
     root.empty();
     root.addClass("pure-tasks-root");
-    const accent = this.plugin.settings.accentColor || "#3f4a5a";
-    root.style.setProperty("--pt-accent", accent);
-    root.style.setProperty("--pt-accent-soft", `color-mix(in srgb, ${accent} 12%, transparent)`);
+    root.setCssProps({
+      "--pt-accent": "var(--interactive-accent)",
+      "--pt-accent-soft": "color-mix(in srgb, var(--interactive-accent) 12%, transparent)",
+    });
     root.toggleClass("pt-monochrome-sidebar", Boolean(this.plugin.settings.monochromeSidebar));
     const pColors = this.plugin.settings.priorityColors || DEFAULT_PRIORITY_COLORS;
     for (const lvl of [0, 1, 2, 3, 4] as PriorityLevel[]) {
@@ -1525,60 +1523,35 @@ export class PureTasksView extends ItemView {
     });
 
     if (this.viewMenuTab === "colors") {
-      // Interactive Color Wheel Harmony Picker (replaces separate Theme & Wheel dot pickers)
-      const wheelHead = pop.createDiv({ cls: "pt-pop-row" });
-      wheelHead.createSpan({ cls: "pt-pop-heading", text: "Color Wheel" });
-      const resetAllBtn = wheelHead.createEl("button", { cls: "pt-link-btn", text: "Reset" });
-      resetAllBtn.addEventListener("click", () => { void (async () => {
-        this.plugin.settings.accentColor = "#3f4a5a";
-        this.plugin.settings.wheelColors = [...DEFAULT_WHEEL_COLORS];
-        await this.plugin.saveSettings();
-      })(); });
+      // Clean Obsidian-native Appearance controls
+      pop.createDiv({ cls: "pt-pop-heading", text: "Appearance" });
 
-      const currentAccent = this.colorWheelApplyAccent
-        ? this.plugin.settings.accentColor || "#3f4a5a"
-        : this.plugin.settings.wheelColors?.[0] || DEFAULT_WHEEL_COLORS[0];
-      renderColorWheelPicker(pop, {
-        initialHex: currentAccent,
-        initialHarmony: this.colorWheelHarmony,
-        initialApplyAccent: this.colorWheelApplyAccent,
-        onHarmonyChange: (h) => {
-          this.colorWheelHarmony = h;
-        },
-        onModeChange: (applyAccent) => {
-          this.colorWheelApplyAccent = applyAccent;
-        },
-        onPreview: (baseHex, palette, applyAccent) => {
-          this.plugin.settings.wheelColors = palette;
-          if (applyAccent) {
-            this.plugin.settings.accentColor = baseHex;
-            this.contentEl.setCssProps({
-              "--pt-accent": baseHex,
-              "--pt-accent-soft": `color-mix(in srgb, ${baseHex} 12%, transparent)`,
-            });
-          }
-        },
-        onCommit: (baseHex, palette, applyAccent) => {
-          void (async () => {
-            if (applyAccent) {
-              this.plugin.settings.accentColor = baseHex;
-              this.contentEl.setCssProps({
-                "--pt-accent": baseHex,
-                "--pt-accent-soft": `color-mix(in srgb, ${baseHex} 12%, transparent)`,
-              });
-            }
-            this.plugin.settings.wheelColors = palette;
-            await this.plugin.saveData(this.plugin.settings);
-          })();
-        },
-      });
-
-      const monoRow = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
+      const monoRow = pop.createDiv({ cls: "pt-pop-row" });
       monoRow.createSpan({ cls: "pt-pop-label", text: "Monochrome sidebar" });
       const monoToggle = monoRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
       monoToggle.checked = Boolean(this.plugin.settings.monochromeSidebar);
       monoToggle.addEventListener("change", () => { void (async () => {
         this.plugin.settings.monochromeSidebar = monoToggle.checked;
+        await this.plugin.saveSettings();
+      })(); });
+
+      const wheelRow = pop.createDiv({ cls: "pt-pop-row" });
+      wheelRow.createSpan({ cls: "pt-pop-label", text: "Task Wheel" });
+      const wheelSel = wheelRow.createEl("select", { cls: "pt-pop-select" });
+      const currentPalette: WheelPaletteId = this.plugin.settings.wheelPalette || "pastel";
+      const wheelOpts: Array<{ id: WheelPaletteId; label: string }> = [
+        { id: "accent", label: "Obsidian Accent" },
+        ...Object.entries(WHEEL_PALETTES).map(([id, p]) => ({
+          id: id as WheelPaletteId,
+          label: p.label,
+        })),
+      ];
+      for (const opt of wheelOpts) {
+        const o = wheelSel.createEl("option", { text: opt.label, attr: { value: opt.id } });
+        if (opt.id === currentPalette) o.selected = true;
+      }
+      wheelSel.addEventListener("change", () => { void (async () => {
+        this.plugin.settings.wheelPalette = wheelSel.value as WheelPaletteId;
         await this.plugin.saveSettings();
       })(); });
 

@@ -3,12 +3,13 @@ import type PureTasksPlugin from "./main";
 import {
   DEFAULT_DATE_COLORS,
   DEFAULT_PRIORITY_COLORS,
-  DEFAULT_WHEEL_COLORS,
   PRIORITY_LABELS,
   PriorityLevel,
   PureProject,
   PureTask,
   STATUS_COLORS,
+  WHEEL_PALETTES,
+  WheelPaletteId,
 } from "./types";
 import { toggleTaskComplete } from "./parser";
 import { parseDateISO, todayISO } from "./recurrence";
@@ -87,12 +88,11 @@ export class RandomTaskPickerModal extends Modal {
   onOpen(): void {
     const { contentEl, modalEl } = this;
     modalEl.addClass("pt-picker-modal-shell");
-    const accent = this.plugin.settings.accentColor || "#3f4a5a";
     const pColors = this.plugin.settings.priorityColors || DEFAULT_PRIORITY_COLORS;
     const dColors = this.plugin.settings.dateColors || DEFAULT_DATE_COLORS;
     modalEl.setCssProps({
-      "--pt-accent": accent,
-      "--pt-accent-soft": `color-mix(in srgb, ${accent} 12%, transparent)`,
+      "--pt-accent": "var(--interactive-accent)",
+      "--pt-accent-soft": "color-mix(in srgb, var(--interactive-accent) 12%, transparent)",
       "--pt-prio-0": pColors[0] || DEFAULT_PRIORITY_COLORS[0],
       "--pt-prio-1": pColors[1] || DEFAULT_PRIORITY_COLORS[1],
       "--pt-prio-2": pColors[2] || DEFAULT_PRIORITY_COLORS[2],
@@ -467,10 +467,21 @@ export class RandomTaskPickerModal extends Modal {
       return;
     }
 
-    const palette =
-      Array.isArray(this.plugin.settings.wheelColors) && this.plugin.settings.wheelColors.length > 0
-        ? this.plugin.settings.wheelColors
-        : DEFAULT_WHEEL_COLORS;
+    const paletteId: WheelPaletteId = this.plugin.settings.wheelPalette || "pastel";
+    let palette: string[];
+    if (paletteId === "accent") {
+      const resolved = getComputedStyle(document.body).getPropertyValue("--interactive-accent").trim() || "#4f46e5";
+      palette = [
+        resolved,
+        `color-mix(in srgb, ${resolved} 78%, #ffffff)`,
+        `color-mix(in srgb, ${resolved} 84%, #000000)`,
+        `color-mix(in srgb, ${resolved} 64%, #ffffff)`,
+        `color-mix(in srgb, ${resolved} 72%, #000000)`,
+        `color-mix(in srgb, ${resolved} 50%, #ffffff)`,
+      ];
+    } else {
+      palette = (WHEEL_PALETTES[paletteId] ?? WHEEL_PALETTES.pastel).colors;
+    }
 
     if (count === 1) {
       const sliceColor = palette[0];

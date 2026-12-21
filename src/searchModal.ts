@@ -159,12 +159,11 @@ export class PureSearchModal extends Modal {
   onOpen(): void {
     const { contentEl, modalEl } = this;
     modalEl.addClass("pt-search-modal-shell");
-    const accent = this.plugin.settings.accentColor || "#3f4a5a";
     const pColors = this.plugin.settings.priorityColors || DEFAULT_PRIORITY_COLORS;
     const dColors = this.plugin.settings.dateColors || DEFAULT_DATE_COLORS;
     modalEl.setCssProps({
-      "--pt-accent": accent,
-      "--pt-accent-soft": `color-mix(in srgb, ${accent} 12%, transparent)`,
+      "--pt-accent": "var(--interactive-accent)",
+      "--pt-accent-soft": "color-mix(in srgb, var(--interactive-accent) 12%, transparent)",
       "--pt-prio-0": pColors[0] || DEFAULT_PRIORITY_COLORS[0],
       "--pt-prio-1": pColors[1] || DEFAULT_PRIORITY_COLORS[1],
       "--pt-prio-2": pColors[2] || DEFAULT_PRIORITY_COLORS[2],

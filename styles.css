@@ -45,7 +45,7 @@
 }
 
 .workspace-leaf-content .view-content.pure-tasks-root{
-  --pt-accent: #3f4a5a;
+  --pt-accent: var(--interactive-accent);
   --pt-accent-soft: color-mix(in srgb, var(--pt-accent) 11%, transparent);
   --pt-add-bg: var(--pt-accent);
   padding: 0;

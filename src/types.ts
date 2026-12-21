@@ -47,36 +47,32 @@ export const DEFAULT_DATE_COLORS: DateColors = {
   upcoming: "#692fc2",
 };
 
-export const DEFAULT_WHEEL_COLORS: string[] = [
-  "#5b7cfa",
-  "#3aa675",
-  "#e08a3c",
-  "#8b6ce8",
-  "#d95d67",
-  "#3898b8",
-  "#c4932b",
-  "#6b7a90",
-];
+export type WheelPaletteId = "accent" | "pastel" | "vibrant" | "ocean" | "sunset" | "mono";
 
-export const WHEEL_COLOR_PRESETS: Array<{ name: string; colors: string[] }> = [
-  { name: "Pastel", colors: [...DEFAULT_WHEEL_COLORS] },
-  {
-    name: "Vibrant",
+export const WHEEL_PALETTES: Record<Exclude<WheelPaletteId, "accent">, { label: string; colors: string[] }> = {
+  pastel: {
+    label: "Pastel",
+    colors: ["#5b7cfa", "#3aa675", "#e08a3c", "#8b6ce8", "#d95d67", "#3898b8", "#c4932b", "#6b7a90"],
+  },
+  vibrant: {
+    label: "Vibrant",
     colors: ["#e5484d", "#f76b15", "#f5a623", "#30a46c", "#0090ff", "#6e56cf", "#e93d82", "#12a594"],
   },
-  {
-    name: "Ocean",
+  ocean: {
+    label: "Ocean",
     colors: ["#1d4ed8", "#0284c7", "#0d9488", "#0891b2", "#2563eb", "#0f766e", "#3b82f6", "#06b6d4"],
   },
-  {
-    name: "Sunset",
+  sunset: {
+    label: "Sunset",
     colors: ["#dc2626", "#ea580c", "#d97706", "#e11d48", "#c2410c", "#f59e0b", "#be123c", "#f97316"],
   },
-  {
-    name: "Mono",
+  mono: {
+    label: "Monochrome",
     colors: ["#334155", "#64748b", "#475569", "#94a3b8", "#1e293b", "#6b7280", "#52525b", "#9ca3af"],
   },
-];
+};
+
+export const DEFAULT_WHEEL_COLORS: string[] = [...WHEEL_PALETTES.pastel.colors];
 
 export interface PureSubtask {
   lineNumber: number;
@@ -345,7 +341,7 @@ export interface PureTasksSettings {
   projectStyles: Record<string, ProjectStyle>;
   priorityColors: Record<PriorityLevel, string>;
   dateColors: DateColors;
-  wheelColors: string[];
+  wheelPalette: WheelPaletteId;
   visibleProperties: string[];
   boardColWidth?: number;
   boardStretchToFill?: boolean;
@@ -374,7 +370,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   projectStyles: {},
   priorityColors: { ...DEFAULT_PRIORITY_COLORS },
   dateColors: { ...DEFAULT_DATE_COLORS },
-  wheelColors: [...DEFAULT_WHEEL_COLORS],
+  wheelPalette: "pastel",
   visibleProperties: [],
   boardColWidth: 280,
   boardStretchToFill: false,
