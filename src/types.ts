@@ -1,6 +1,14 @@
 export type PriorityLevel = 0 | 1 | 2 | 3 | 4;
 
 export const PRIORITY_LABELS: Record<PriorityLevel, string> = {
+  4: "Critical",
+  3: "High",
+  2: "Medium",
+  1: "Low",
+  0: "Someday",
+};
+
+export const PRIORITY_YAML_LABELS: Record<PriorityLevel, string> = {
   4: "4 - Critical",
   3: "3 - High",
   2: "2 - Medium",
@@ -38,6 +46,33 @@ export const DEFAULT_DATE_COLORS: DateColors = {
   today: "#299438",
   upcoming: "#692fc2",
 };
+
+export type WheelPaletteId = "decide" | "pastel" | "ocean" | "sunset" | "accent" | "mono";
+
+export const WHEEL_PALETTES: Record<Exclude<WheelPaletteId, "accent">, { label: string; colors: string[] }> = {
+  decide: {
+    label: "Decide Now",
+    colors: ["#0086c9", "#0055d4", "#7c2ae8", "#c400b8", "#e6175c", "#e6192e", "#f26419", "#65a30d"],
+  },
+  pastel: {
+    label: "Pastel",
+    colors: ["#5b7cfa", "#3aa675", "#e08a3c", "#8b6ce8", "#d95d67", "#3898b8", "#c4932b", "#6b7a90"],
+  },
+  ocean: {
+    label: "Ocean",
+    colors: ["#0972c8", "#0914c8", "#5f09c8", "#0284c7", "#0d9488", "#2563eb", "#0891b2", "#4f46e5"],
+  },
+  sunset: {
+    label: "Sunset",
+    colors: ["#dc2626", "#ea580c", "#d97706", "#e11d48", "#c2410c", "#f59e0b", "#be123c", "#f97316"],
+  },
+  mono: {
+    label: "Monochrome",
+    colors: ["#1e293b", "#334155", "#475569", "#64748b", "#27272a", "#3f3f46", "#52525b", "#71717a"],
+  },
+};
+
+export const DEFAULT_WHEEL_COLORS: string[] = [...WHEEL_PALETTES.decide.colors];
 
 export interface PureSubtask {
   lineNumber: number;
@@ -306,6 +341,7 @@ export interface PureTasksSettings {
   projectStyles: Record<string, ProjectStyle>;
   priorityColors: Record<PriorityLevel, string>;
   dateColors: DateColors;
+  wheelPalette: WheelPaletteId;
   visibleProperties: string[];
   boardColWidth?: number;
   boardStretchToFill?: boolean;
@@ -334,6 +370,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   projectStyles: {},
   priorityColors: { ...DEFAULT_PRIORITY_COLORS },
   dateColors: { ...DEFAULT_DATE_COLORS },
+  wheelPalette: "decide",
   visibleProperties: [],
   boardColWidth: 280,
   boardStretchToFill: false,

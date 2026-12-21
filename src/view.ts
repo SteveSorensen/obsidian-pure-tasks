@@ -40,6 +40,7 @@ import {
   moveSectionToProject,
   moveTask,
   readCompletionHistory,
+  renameProjectFolder,
   runTemplate,
   toggleSubtask,
   toggleTaskComplete,
@@ -55,6 +56,9 @@ import { AiFilterPromptModal, BrainDumpModal } from "./aiModals";
 import { describeFilter, evaluateFilter } from "./filters";
 import { FilterEditorModal } from "./filterModal";
 import { ProjectStyleModal } from "./projectStyleModal";
+import { QuickAddModal, openProjectTypePopover } from "./quickAddModal";
+import { RandomTaskPickerModal } from "./randomPickerModal";
+import { PureSearchModal, RecentViewEntry } from "./searchModal";
 import { TaskDetailModal } from "./taskDetailModal";
 
 export const VIEW_TYPE_PURE_TASKS = "pure-tasks-view";
@@ -97,9 +101,10 @@ export class PureTasksView extends ItemView {
   private priorityFilter: PriorityFilterMode = "all";
   private viewMenuOpen = false;
   private viewMenuTab: "view" | "colors" = "view";
-  private boardWidthMenuOpen = false;
   private searchQuery = "";
   private searchShowCompleted = false;
+  private recentViews: RecentViewEntry[] = [];
+  private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
   private sidebarOpenMobile = false;
   private resultCountEl: HTMLElement | null = null;
   private activeSwipeClose: (() => void) | null = null;
@@ -152,7 +157,151 @@ export class PureTasksView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
+    this.keydownHandler = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && this.viewMenuOpen) {
+        this.viewMenuOpen = false;
+        this.render();
+        return;
+      }
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (this.app.workspace.getActiveViewOfType(PureTasksView) !== this) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      this.openSearchModal();
+    };
+    document.addEventListener("keydown", this.keydownHandler);
+    this.registerDomEvent(document, "pointerdown", (e: PointerEvent) => {
+      if (!this.viewMenuOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest(".pt-view-wrap")) return;
+      this.viewMenuOpen = false;
+      this.render();
+    });
     await this.refresh();
+  }
+
+  onClose(): Promise<void> {
+    this.closeColumnMenu();
+    if (this.keydownHandler) {
+      document.removeEventListener("keydown", this.keydownHandler);
+      this.keydownHandler = null;
+    }
+    return Promise.resolve();
+  }
+
+  openSearchModal(): void {
+    new PureSearchModal(this.app, this.plugin, {
+      tasks: this.tasks,
+      projects: this.projects,
+      templates: this.templates,
+      savedFilters: this.plugin.settings.savedFilters || [],
+      recentViews: this.recentViews,
+      onNavigate: (nextFilter) => {
+        this.filter = nextFilter;
+        this.sidebarOpenMobile = false;
+        this.render();
+      },
+      onSetLayout: (nextLayout) => {
+        this.layout = nextLayout;
+        this.render();
+      },
+      onOpenTask: (task) => {
+        this.openTaskEditor(task);
+      },
+      onQuickAdd: () => {
+        new QuickAddModal(this.app, this.plugin).open();
+      },
+      onOpenRandomPicker: () => {
+        this.openRandomPickerModal();
+      },
+      onRefresh: async () => {
+        await this.refresh();
+      },
+    }).open();
+  }
+
+  openRandomPickerModal(): void {
+    new RandomTaskPickerModal(this.app, this.plugin, {
+      tasks: this.tasks,
+      projects: this.projects,
+      onOpenTask: (task) => {
+        this.openTaskEditor(task);
+      },
+      onRefresh: async () => {
+        await this.refresh();
+      },
+    }).open();
+  }
+
+  private recordRecentView(): void {
+    let entry: RecentViewEntry | null = null;
+    if (this.filter.kind === "smart") {
+      const meta: Record<string, { label: string; icon: string }> = {
+        inbox: { label: "Inbox", icon: "inbox" },
+        today: { label: "Today", icon: "calendar-check-2" },
+        scheduled: { label: "Upcoming", icon: "calendar-days" },
+        all: { label: "All Tasks", icon: "layers" },
+      };
+      const m = meta[this.filter.smart];
+      if (m) {
+        entry = {
+          key: `smart::${this.filter.smart}`,
+          label: m.label,
+          icon: m.icon,
+          category: "Smart View",
+          filter: { ...this.filter },
+        };
+      }
+    } else if (this.filter.kind === "project") {
+      const p = this.projects.find((x) => x.folderPath === (this.filter as { folderPath: string }).folderPath);
+      entry = {
+        key: `project::${this.filter.folderPath}`,
+        label: this.filter.name,
+        icon: p?.icon || "hash",
+        category: "Projects",
+        filter: { ...this.filter },
+      };
+    } else if (this.filter.kind === "savedFilter") {
+      const f = (this.plugin.settings.savedFilters || []).find(
+        (x) => x.id === (this.filter as { filterId: string }).filterId
+      );
+      if (f) {
+        entry = {
+          key: `filter::${f.id}`,
+          label: f.name,
+          icon: "droplet",
+          category: "Saved Filter",
+          filter: { ...this.filter },
+        };
+      }
+    } else if (this.filter.kind === "tag") {
+      entry = {
+        key: `tag::${this.filter.tag}`,
+        label: `#${this.filter.tag}`,
+        icon: "tag",
+        category: "Tag",
+        filter: { ...this.filter },
+      };
+    } else if (this.filter.kind === "dashboard") {
+      entry = {
+        key: "dashboard",
+        label: "Dashboard",
+        icon: "bar-chart-2",
+        category: "View",
+        filter: { kind: "dashboard" },
+      };
+    }
+    if (!entry) return;
+    this.recentViews = [entry, ...this.recentViews.filter((x) => x.key !== entry!.key)].slice(0, 6);
   }
 
   async refresh(): Promise<void> {
@@ -301,21 +450,130 @@ export class PureTasksView extends ItemView {
   private showPriorityMenu(e: MouseEvent, task: PureTask): void {
     e.stopPropagation();
     if (!task.isYamlNote) return;
-    const menu = new Menu();
+    this.closeColumnMenu();
+
+    const trigger = e.currentTarget as HTMLElement | null;
+    const isContext = e.type === "contextmenu";
+    const rect = !isContext ? trigger?.getBoundingClientRect() : null;
+    const pop = document.body.createDiv({ cls: "pt-col-popover pt-prop-popover" });
+    const accent = this.plugin.settings.accentColor || "#3f4a5a";
+    const pColors = this.plugin.settings.priorityColors || DEFAULT_PRIORITY_COLORS;
+    pop.setCssProps({
+      "--pt-accent": accent,
+      "--pt-col-pop-left": `${Math.round(rect ? rect.left : e.clientX)}px`,
+      "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : e.clientY + 6)}px`,
+    });
+
     const levels: PriorityLevel[] = [4, 3, 2, 1, 0];
     for (const p of levels) {
-      menu.addItem((item) => {
-        item
-          .setTitle(PRIORITY_LABELS[p])
-          .setIcon("circle-dot")
-          .setChecked(task.priority === p)
-          .onClick(() => { void (async () => {
-            await updateTaskPriority(this.app, task, p);
-            await this.refresh();
-          })(); });
+      const isSelected = task.priority === p;
+      const btn = pop.createEl("button", {
+        cls: `pt-col-pop-item ${isSelected ? "is-selected" : ""}`,
+        attr: { type: "button" },
+      });
+      const lbl = btn.createSpan({ cls: "pt-col-pop-lbl pt-pop-colored-lbl", text: PRIORITY_LABELS[p] });
+      lbl.setCssProps({ "--pt-pop-lbl-color": pColors[p] || DEFAULT_PRIORITY_COLORS[p] });
+      if (isSelected) {
+        const chk = btn.createSpan({ cls: "pt-pp-check" });
+        setIcon(chk, "check");
+      }
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.closeColumnMenu();
+        void (async () => {
+          await updateTaskPriority(this.app, task, p);
+          await this.refresh();
+        })();
       });
     }
-    menu.showAtMouseEvent(e);
+
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+
+    const onOutside = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node)) this.closeColumnMenu();
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") this.closeColumnMenu();
+    };
+    window.setTimeout(() => {
+      document.addEventListener("mousedown", onOutside);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+
+    this.activeColumnMenuCleanup = () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      pop.remove();
+    };
+  }
+
+  private showStatusMenu(e: MouseEvent, task: PureTask): void {
+    e.stopPropagation();
+    if (!task.isYamlNote) return;
+    this.closeColumnMenu();
+
+    const trigger = e.currentTarget as HTMLElement | null;
+    const rect = trigger?.getBoundingClientRect();
+    const pop = document.body.createDiv({ cls: "pt-col-popover pt-prop-popover" });
+    const accent = this.plugin.settings.accentColor || "#3f4a5a";
+    pop.setCssProps({
+      "--pt-accent": accent,
+      "--pt-col-pop-left": `${Math.round(rect ? rect.left : e.clientX)}px`,
+      "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : e.clientY + 6)}px`,
+    });
+
+    for (const st of TASK_STATUSES) {
+      const isSelected = task.status === st;
+      const btn = pop.createEl("button", {
+        cls: `pt-col-pop-item ${isSelected ? "is-selected" : ""}`,
+        attr: { type: "button" },
+      });
+      const lbl = btn.createSpan({ cls: "pt-col-pop-lbl pt-pop-colored-lbl", text: st });
+      lbl.setCssProps({ "--pt-pop-lbl-color": STATUS_COLORS[st] });
+      if (isSelected) {
+        const chk = btn.createSpan({ cls: "pt-pp-check" });
+        setIcon(chk, "check");
+      }
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.closeColumnMenu();
+        void (async () => {
+          await updateTaskStatus(this.app, task, st);
+          await this.refresh();
+        })();
+      });
+    }
+
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+
+    const onOutside = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node)) this.closeColumnMenu();
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") this.closeColumnMenu();
+    };
+    window.setTimeout(() => {
+      document.addEventListener("mousedown", onOutside);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+
+    this.activeColumnMenuCleanup = () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      pop.remove();
+    };
   }
 
   private showDateMenu(e: MouseEvent, task: PureTask): void {
@@ -365,42 +623,130 @@ export class PureTasksView extends ItemView {
     window.setTimeout(() => input.focus(), 20);
   }
 
+  private openRenameProjectModal(proj: PureProject): void {
+    const modal = new Modal(this.app);
+    modal.modalEl.addClass("pt-modal");
+    const { contentEl } = modal;
+    contentEl.empty();
+
+    contentEl.createEl("h3", { cls: "pt-modal-title", text: "Rename Project" });
+    const input = contentEl.createEl("input", {
+      cls: "pt-modal-input pt-quick-input",
+      attr: { type: "text", value: proj.name, placeholder: "Project name..." },
+    });
+    input.setCssStyles({ marginTop: "12px" });
+
+    const footer = contentEl.createDiv({ cls: "pt-modal-footer" });
+    const cancelBtn = footer.createEl("button", { cls: "pt-btn", text: "Cancel" });
+    const saveBtn = footer.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Rename" });
+
+    const submit = async () => {
+      const nextName = input.value.trim();
+      if (!nextName || nextName === proj.name) {
+        modal.close();
+        return;
+      }
+      try {
+        const renamed = await renameProjectFolder(this.app, proj.folderPath, nextName);
+        if (!renamed) {
+          modal.close();
+          return;
+        }
+        // Migrate saved style & favorite pin to the new folderPath
+        if (this.plugin.settings.projectStyles?.[proj.folderPath]) {
+          this.plugin.settings.projectStyles[renamed.folderPath] =
+            this.plugin.settings.projectStyles[proj.folderPath];
+          delete this.plugin.settings.projectStyles[proj.folderPath];
+        }
+        if (Array.isArray(this.plugin.settings.favoriteProjects)) {
+          this.plugin.settings.favoriteProjects = this.plugin.settings.favoriteProjects.map((fp) =>
+            fp === proj.folderPath ? renamed.folderPath : fp
+          );
+        }
+        if (this.filter.kind === "project" && this.filter.folderPath === proj.folderPath) {
+          this.filter = { kind: "project", folderPath: renamed.folderPath, name: renamed.name };
+        }
+        await this.plugin.saveSettings();
+        modal.close();
+        new Notice(`Renamed project to "${renamed.name}"`);
+        await this.refresh();
+      } catch (err) {
+        new Notice(err instanceof Error ? err.message : String(err));
+      }
+    };
+
+    cancelBtn.addEventListener("click", () => modal.close());
+    saveBtn.addEventListener("click", () => { void submit(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void submit();
+      }
+    });
+
+    modal.open();
+    window.setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 20);
+  }
+
   private showProjectMenu(e: MouseEvent, proj: PureProject): void {
     e.stopPropagation();
-    const menu = new Menu();
-    menu.addItem((item) => {
-      item
-        .setTitle("Customize icon & color")
-        .setIcon("palette")
-        .onClick(() => new ProjectStyleModal(this.app, this.plugin, proj).open());
+    this.closeColumnMenu();
+
+    const trigger = e.currentTarget as HTMLElement | null;
+    const isContext = e.type === "contextmenu";
+    const rect = !isContext ? trigger?.getBoundingClientRect() : null;
+    const pop = document.body.createDiv({ cls: "pt-col-popover" });
+    const accent = this.plugin.settings.accentColor || "#3f4a5a";
+    pop.setCssProps({
+      "--pt-accent": accent,
+      "--pt-col-pop-left": `${Math.round(rect ? rect.right - 220 : e.clientX)}px`,
+      "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : e.clientY + 6)}px`,
+    });
+
+    const addAction = (iconName: string, label: string, onRun: () => Promise<void> | void) => {
+      const btn = pop.createEl("button", {
+        cls: "pt-col-pop-item",
+        attr: { type: "button" },
+      });
+      const ico = btn.createSpan({ cls: "pt-col-pop-ico" });
+      setIcon(ico, iconName);
+      btn.createSpan({ cls: "pt-col-pop-lbl", text: label });
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.closeColumnMenu();
+        void onRun();
+      });
+    };
+
+    if (!proj.isInbox) {
+      addAction("pencil", "Rename project", () => {
+        this.openRenameProjectModal(proj);
+      });
+    }
+
+    addAction("palette", "Customize icon & color", () => {
+      new ProjectStyleModal(this.app, this.plugin, proj).open();
     });
 
     const isFav = (this.plugin.settings.favoriteProjects || []).includes(proj.folderPath);
-    menu.addItem((item) => {
-      item
-        .setTitle(isFav ? "Remove from Favorites" : "Add to Favorites")
-        .setIcon("star")
-        .onClick(() => { void (async () => {
-          await this.toggleProjectFavorite(proj.folderPath);
-        })(); });
+    addAction("star", isFav ? "Remove from Favorites" : "Add to Favorites", async () => {
+      await this.toggleProjectFavorite(proj.folderPath);
     });
 
     if (!proj.isInbox) {
-      menu.addItem((item) => {
-        item
-          .setTitle(`Convert "${proj.name}" to Template`)
-          .setIcon("copy-plus")
-          .onClick(() => { void (async () => {
-            const res = await convertProjectToTemplate(
-              this.app,
-              this.plugin.settings.templatesFolder,
-              proj.folderPath,
-              proj.name
-            );
-            new Notice(`Converted "${proj.name}" to Template (${res.itemCount} items).`);
-            this.filter = { kind: "templates" };
-            await this.refresh();
-          })(); });
+      addAction("copy", "Convert to Template", async () => {
+        const res = await convertProjectToTemplate(
+          this.app,
+          this.plugin.settings.templatesFolder,
+          proj.folderPath,
+          proj.name
+        );
+        new Notice(`Converted "${proj.name}" to Template (${res.itemCount} items).`);
+        this.filter = { kind: "templates" };
+        await this.refresh();
       });
     }
 
@@ -408,99 +754,177 @@ export class PureTasksView extends ItemView {
       (p) => !p.isInbox && p.folderPath !== proj.folderPath
     );
     if (!proj.isInbox && otherProjects.length > 0) {
-      menu.addSeparator();
+      pop.createDiv({ cls: "pt-col-pop-sep" });
+      pop.createDiv({ cls: "pt-col-pop-heading", text: "Move as Type into" });
       for (const target of otherProjects) {
-        menu.addItem((item) => {
-          item
-            .setTitle(`Move into "${target.name}" as column`)
-            .setIcon("columns-3")
-            .onClick(() => { void (async () => {
-              const moved = await moveProjectToColumn(
-                this.app,
-                proj.folderPath,
-                proj.name,
-                target.folderPath
-              );
-              new Notice(`Moved "${proj.name}" into "${target.name}" as a column (${moved} tasks).`);
-              this.filter = { kind: "project", folderPath: target.folderPath, name: target.name };
-              await this.refresh();
-            })(); });
+        addAction(target.icon || "hash", target.name, async () => {
+          const moved = await moveProjectToColumn(
+            this.app,
+            proj.folderPath,
+            proj.name,
+            target.folderPath
+          );
+          new Notice(`Moved "${proj.name}" into "${target.name}" (${moved} tasks).`);
+          this.filter = { kind: "project", folderPath: target.folderPath, name: target.name };
+          await this.refresh();
         });
       }
     }
-    menu.showAtMouseEvent(e);
+
+    // Clamp popover inside viewport bounds
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+
+    const onOutside = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node)) {
+        this.closeColumnMenu();
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") this.closeColumnMenu();
+    };
+    window.setTimeout(() => {
+      document.addEventListener("mousedown", onOutside);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+
+    this.activeColumnMenuCleanup = () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      pop.remove();
+    };
+  }
+
+  private activeColumnMenuCleanup: (() => void) | null = null;
+
+  private closeColumnMenu(): void {
+    if (this.activeColumnMenuCleanup) {
+      this.activeColumnMenuCleanup();
+      this.activeColumnMenuCleanup = null;
+    }
   }
 
   private showColumnMenu(e: MouseEvent, sourceProjectFolder: string, sectionName: string): void {
     e.stopPropagation();
-    const menu = new Menu();
-    menu.addItem((item) => {
-      item
-        .setTitle(`Convert "${sectionName}" to Project`)
-        .setIcon("folder-plus")
-        .onClick(() => { void (async () => {
-          const res = await convertSectionToProject(
-            this.app,
-            this.plugin.settings.tasksFolder,
-            sourceProjectFolder,
-            sectionName
-          );
-          new Notice(`Converted "${sectionName}" to project "${res.projectName}" (${res.movedCount} tasks).`);
-          this.filter = { kind: "project", folderPath: res.targetFolder, name: res.projectName };
-          await this.refresh();
-        })(); });
+    this.closeColumnMenu();
+
+    const trigger = e.currentTarget as HTMLElement | null;
+    const rect = trigger?.getBoundingClientRect();
+    const pop = document.body.createDiv({ cls: "pt-col-popover" });
+    const accent = this.plugin.settings.accentColor || "#3f4a5a";
+    pop.setCssProps({
+      "--pt-accent": accent,
+      "--pt-col-pop-left": `${Math.round(rect ? rect.right - 224 : e.clientX)}px`,
+      "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : e.clientY + 6)}px`,
     });
 
-    menu.addItem((item) => {
-      item
-        .setTitle(`Convert "${sectionName}" to Template`)
-        .setIcon("copy-plus")
-        .onClick(() => { void (async () => {
-          const res = await convertSectionToTemplate(
-            this.app,
-            this.plugin.settings.templatesFolder,
-            sourceProjectFolder,
-            sectionName
-          );
-          new Notice(`Converted "${sectionName}" to Template (${res.itemCount} items).`);
-          this.filter = { kind: "templates" };
-          await this.refresh();
-        })(); });
+    const addAction = (
+      iconName: string,
+      label: string,
+      onRun: () => Promise<void>,
+      danger = false
+    ) => {
+      const btn = pop.createEl("button", {
+        cls: `pt-col-pop-item ${danger ? "is-danger" : ""}`,
+        attr: { type: "button" },
+      });
+      const ico = btn.createSpan({ cls: "pt-col-pop-ico" });
+      setIcon(ico, iconName);
+      btn.createSpan({ cls: "pt-col-pop-lbl", text: label });
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.closeColumnMenu();
+        void onRun();
+      });
+    };
+
+    addAction("arrow-up-right", "Convert to Project", async () => {
+      const res = await convertSectionToProject(
+        this.app,
+        this.plugin.settings.tasksFolder,
+        sourceProjectFolder,
+        sectionName
+      );
+      new Notice(`Converted "${sectionName}" to project "${res.projectName}" (${res.movedCount} tasks).`);
+      this.filter = { kind: "project", folderPath: res.targetFolder, name: res.projectName };
+      await this.refresh();
+    });
+
+    addAction("copy", "Convert to Template", async () => {
+      const res = await convertSectionToTemplate(
+        this.app,
+        this.plugin.settings.templatesFolder,
+        sourceProjectFolder,
+        sectionName
+      );
+      new Notice(`Converted "${sectionName}" to Template (${res.itemCount} items).`);
+      this.filter = { kind: "templates" };
+      await this.refresh();
     });
 
     const otherProjects = this.projects.filter(
       (p) => !p.isInbox && p.folderPath !== sourceProjectFolder
     );
     if (otherProjects.length > 0) {
-      menu.addSeparator();
+      pop.createDiv({ cls: "pt-col-pop-sep" });
+      pop.createDiv({ cls: "pt-col-pop-heading", text: "Move to project" });
       for (const target of otherProjects) {
-        menu.addItem((item) => {
-          item
-            .setTitle(`Move column to "${target.name}"`)
-            .setIcon("folder-input")
-            .onClick(() => { void (async () => {
-              const moved = await moveSectionToProject(
-                this.app,
-                sourceProjectFolder,
-                sectionName,
-                target.folderPath
-              );
-              new Notice(`Moved "${sectionName}" to "${target.name}" (${moved} tasks).`);
-              await this.refresh();
-            })(); });
+        addAction(target.icon || "hash", target.name, async () => {
+          const moved = await moveSectionToProject(
+            this.app,
+            sourceProjectFolder,
+            sectionName,
+            target.folderPath
+          );
+          new Notice(`Moved "${sectionName}" to "${target.name}" (${moved} tasks).`);
+          await this.refresh();
         });
       }
     }
-    menu.showAtMouseEvent(e);
+
+    // Clamp popover inside viewport bounds
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+
+    const onOutside = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node)) {
+        this.closeColumnMenu();
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") this.closeColumnMenu();
+    };
+    window.setTimeout(() => {
+      document.addEventListener("mousedown", onOutside);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+
+    this.activeColumnMenuCleanup = () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      pop.remove();
+    };
   }
 
   private render(): void {
+    this.recordRecentView();
     const root = this.contentEl;
     root.empty();
     root.addClass("pure-tasks-root");
-    const accent = this.plugin.settings.accentColor || "#3f4a5a";
-    root.style.setProperty("--pt-accent", accent);
-    root.style.setProperty("--pt-accent-soft", `color-mix(in srgb, ${accent} 12%, transparent)`);
+    root.setCssProps({
+      "--pt-accent": "var(--interactive-accent)",
+      "--pt-accent-soft": "color-mix(in srgb, var(--interactive-accent) 12%, transparent)",
+    });
     root.toggleClass("pt-monochrome-sidebar", Boolean(this.plugin.settings.monochromeSidebar));
     const pColors = this.plugin.settings.priorityColors || DEFAULT_PRIORITY_COLORS;
     for (const lvl of [0, 1, 2, 3, 4] as PriorityLevel[]) {
@@ -520,15 +944,47 @@ export class PureTasksView extends ItemView {
     const sidebar = shell.createDiv({ cls: "pt-sidebar" });
     this.renderSidebar(sidebar);
 
+    // Simplifi-style circular edge toggle straddling the sidebar seam
+    const isCollapsedNow =
+      window.innerWidth <= 720 ? !this.sidebarOpenMobile : Boolean(this.plugin.settings.sidebarCollapsed);
+    const edgeBtn = shell.createEl("button", {
+      cls: "pt-sidebar-edge-toggle",
+      attr: {
+        type: "button",
+        "aria-label": isCollapsedNow ? "Show sidebar" : "Hide sidebar",
+        title: isCollapsedNow ? "Show sidebar" : "Hide sidebar",
+      },
+    });
+    setIcon(edgeBtn, isCollapsedNow ? "chevron-right" : "chevron-left");
+    edgeBtn.addEventListener("click", () => { void (async () => {
+      if (window.innerWidth <= 720) {
+        this.sidebarOpenMobile = !this.sidebarOpenMobile;
+        this.render();
+      } else {
+        this.plugin.settings.sidebarCollapsed = !this.plugin.settings.sidebarCollapsed;
+        await this.plugin.saveSettings();
+      }
+    })(); });
+
     // --- MAIN PANE ---
     const main = shell.createDiv({ cls: "pt-main" });
     this.renderMain(main);
   }
 
   private renderSidebar(sidebar: HTMLElement): void {
-
-    // Todoist-style vertical Smart Views
+    // Todoist-style vertical Smart Views (Search blends seamlessly at top)
     const smartList = sidebar.createDiv({ cls: "pt-nav-list pt-smart-list" });
+    const searchRow = smartList.createDiv({
+      cls: "pt-nav-item",
+      attr: { title: "Search Pure Tasks (/)", "aria-label": "Search Pure Tasks" },
+    });
+    const searchIco = searchRow.createSpan({ cls: "pt-nav-ico" });
+    setIcon(searchIco, "search");
+    searchRow.createSpan({ cls: "pt-nav-name", text: "Search" });
+    searchRow.addEventListener("click", () => {
+      this.sidebarOpenMobile = false;
+      this.openSearchModal();
+    });
     const smartItems: Array<{
       key: "inbox" | "today" | "scheduled" | "all";
       label: string;
@@ -581,6 +1037,19 @@ export class PureTasksView extends ItemView {
       this.filter = { kind: "dashboard" };
       this.sidebarOpenMobile = false;
       this.render();
+    });
+
+    // Random Task Wheel picker right under Dashboard
+    const pickRow = smartList.createDiv({
+      cls: "pt-nav-item",
+      attr: { title: "Spin a wheel to pick a random task", "aria-label": "Pick a random task" },
+    });
+    const pickIco = pickRow.createSpan({ cls: "pt-nav-ico" });
+    setIcon(pickIco, "dices");
+    pickRow.createSpan({ cls: "pt-nav-name", text: "Pick a Task" });
+    pickRow.addEventListener("click", () => {
+      this.sidebarOpenMobile = false;
+      this.openRandomPickerModal();
     });
 
     // Favorites section (pinned filters, tags, and projects)
@@ -734,28 +1203,112 @@ export class PureTasksView extends ItemView {
     });
   }
 
+  private showRescheduleOverdueMenu(e: MouseEvent, overdueTasks: PureTask[]): void {
+    e.stopPropagation();
+    if (overdueTasks.length === 0) return;
+    this.closeColumnMenu();
+
+    const trigger = e.currentTarget as HTMLElement | null;
+    const rect = trigger?.getBoundingClientRect();
+    const pop = document.body.createDiv({ cls: "pt-col-popover pt-resched-popover" });
+    pop.setCssProps({
+      "--pt-accent": "var(--interactive-accent)",
+      "--pt-col-pop-left": `${Math.round(rect ? rect.right - 220 : e.clientX)}px`,
+      "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : e.clientY + 6)}px`,
+    });
+
+    const today = todayISO();
+    const todayDate = parseDateISO(today);
+    const tomorrow = formatDateISO(addDays(todayDate, 1));
+    const nextMonDelta = (8 - todayDate.getDay()) % 7 || 7;
+    const nextMon = formatDateISO(addDays(todayDate, nextMonDelta));
+    const nextSatDelta = (6 - todayDate.getDay() + 7) % 7 || 7;
+    const nextSat = formatDateISO(addDays(todayDate, nextSatDelta));
+
+    const applyBulkDue = async (targetDate: string | null, label: string) => {
+      for (const t of overdueTasks) {
+        await updateTaskDue(this.app, t, targetDate);
+      }
+      const n = overdueTasks.length;
+      new Notice(
+        targetDate
+          ? `Rescheduled ${n} overdue ${n === 1 ? "task" : "tasks"} to ${label}`
+          : `Cleared due dates on ${n} overdue ${n === 1 ? "task" : "tasks"}`
+      );
+      await this.refresh();
+    };
+
+    const addOption = (iconName: string, label: string, rightText: string, targetDate: string | null) => {
+      const btn = pop.createEl("button", {
+        cls: "pt-col-pop-item",
+        attr: { type: "button" },
+      });
+      const ico = btn.createSpan({ cls: "pt-col-pop-ico" });
+      setIcon(ico, iconName);
+      btn.createSpan({ cls: "pt-col-pop-lbl", text: label });
+      if (rightText) {
+        btn.createSpan({ cls: "pt-resched-sub", text: rightText });
+      }
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.closeColumnMenu();
+        void applyBulkDue(targetDate, label);
+      });
+    };
+
+    addOption("calendar-check-2", "Today", formatHumanDate(today), today);
+    addOption("sun", "Tomorrow", formatHumanDate(tomorrow), tomorrow);
+    addOption("calendar-days", "Next week", formatHumanDate(nextMon), nextMon);
+    addOption("sofa", "Next weekend", formatHumanDate(nextSat), nextSat);
+
+    pop.createDiv({ cls: "pt-col-pop-sep" });
+    const pickRow = pop.createDiv({ cls: "pt-resched-pick-row" });
+    const pickLbl = pickRow.createSpan({ cls: "pt-resched-pick-lbl", text: "Pick date" });
+    pickLbl.setAttr("aria-hidden", "true");
+    const dateInput = pickRow.createEl("input", {
+      cls: "pt-resched-date-input",
+      attr: { type: "date", value: today, "aria-label": "Pick reschedule date" },
+    });
+    dateInput.addEventListener("change", () => {
+      if (!dateInput.value) return;
+      const chosen = dateInput.value;
+      this.closeColumnMenu();
+      void applyBulkDue(chosen, formatHumanDate(chosen));
+    });
+
+    pop.createDiv({ cls: "pt-col-pop-sep" });
+    addOption("x", "Clear due dates", "", null);
+
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+
+    const onOutside = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node)) this.closeColumnMenu();
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") this.closeColumnMenu();
+    };
+    window.setTimeout(() => {
+      document.addEventListener("mousedown", onOutside);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+
+    this.activeColumnMenuCleanup = () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      pop.remove();
+    };
+  }
+
   private renderMain(main: HTMLElement): void {
     // Header bar
     const header = main.createDiv({ cls: "pt-header" });
     const left = header.createDiv({ cls: "pt-header-left" });
-
-    const menuBtn = left.createEl("button", {
-      cls: "pt-icon-btn pt-sidebar-toggle",
-      attr: {
-        "aria-label": "Toggle sidebar",
-        title: this.plugin.settings.sidebarCollapsed ? "Show sidebar" : "Hide sidebar",
-      },
-    });
-    setIcon(menuBtn, "panel-left");
-    menuBtn.addEventListener("click", () => { void (async () => {
-      if (window.innerWidth <= 720) {
-        this.sidebarOpenMobile = !this.sidebarOpenMobile;
-        this.render();
-      } else {
-        this.plugin.settings.sidebarCollapsed = !this.plugin.settings.sidebarCollapsed;
-        await this.plugin.saveSettings();
-      }
-    })(); });
 
     if (this.filter.kind === "completedDrilldown") {
       const backBtn = left.createEl("button", {
@@ -816,6 +1369,36 @@ export class PureTasksView extends ItemView {
 
     const actions = header.createDiv({ cls: "pt-header-actions" });
 
+    // Bulk "Reschedule overdue" action in Today view when overdue tasks exist
+    if (this.filter.kind === "smart" && this.filter.smart === "today") {
+      const today = todayISO();
+      const overdueTasks = this.tasks.filter(
+        (t) =>
+          t.isYamlNote &&
+          !t.completed &&
+          t.status !== "Done" &&
+          t.status !== "Canceled" &&
+          t.dueDate !== null &&
+          t.dueDate < today
+      );
+      if (overdueTasks.length > 0) {
+        const reschedBtn = actions.createEl("button", {
+          cls: "pt-resched-btn",
+          attr: {
+            type: "button",
+            title: `Reschedule ${overdueTasks.length} overdue ${overdueTasks.length === 1 ? "task" : "tasks"}`,
+            "aria-label": `Reschedule ${overdueTasks.length} overdue tasks`,
+          },
+        });
+        const rIco = reschedBtn.createSpan({ cls: "pt-resched-ico" });
+        setIcon(rIco, "calendar-clock");
+        reschedBtn.createSpan({ text: `Reschedule (${overdueTasks.length})` });
+        reschedBtn.addEventListener("click", (e) => {
+          this.showRescheduleOverdueMenu(e, overdueTasks);
+        });
+      }
+    }
+
     if (activeSavedFilter) {
       const editFltBtn = actions.createEl("button", {
         cls: "pt-icon-btn pt-header-icon-btn",
@@ -826,92 +1409,16 @@ export class PureTasksView extends ItemView {
     }
 
     if (isTaskView) {
-      // Search input with explicit clear X button
-      const searchWrap = actions.createDiv({ cls: "pt-search-wrap" });
-      const searchInput = searchWrap.createEl("input", {
-        cls: "pt-search",
-        attr: { type: "text", placeholder: "Search...", "aria-label": "Search tasks" },
-      });
-      searchInput.value = this.searchQuery;
-      const clearBtn = searchWrap.createEl("button", {
-        cls: `pt-search-clear ${this.searchQuery ? "is-visible" : ""}`,
-        text: "×",
-        attr: { title: "Clear search", "aria-label": "Clear search" },
-      });
-
-      // Compact "Done & Canceled" toggle pill shown when searching
-      const searchCompBtn = actions.createEl("button", {
-        cls: `pt-search-comp-toggle ${this.searchShowCompleted ? "is-active" : ""} ${this.searchQuery.trim() ? "is-visible" : ""}`,
-        text: "Done & Canceled",
-        attr: {
-          title: "Include completed and canceled tasks in search results",
-          "aria-label": "Include completed and canceled tasks in search results",
-        },
-      });
-      searchCompBtn.addEventListener("click", () => {
-        this.searchShowCompleted = !this.searchShowCompleted;
-        searchCompBtn.toggleClass("is-active", this.searchShowCompleted);
-        this.renderTaskArea(bodyEl);
-      });
-
-      searchInput.addEventListener("input", () => {
-        this.searchQuery = searchInput.value;
-        clearBtn.toggleClass("is-visible", this.searchQuery.length > 0);
-        searchCompBtn.toggleClass("is-visible", this.searchQuery.trim().length > 0);
-        this.renderTaskArea(bodyEl);
-      });
-
-      clearBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        this.searchQuery = "";
-        searchInput.value = "";
-        clearBtn.removeClass("is-visible");
-        searchCompBtn.removeClass("is-visible");
-        searchInput.focus();
-        this.renderTaskArea(bodyEl);
-      });
-
-      // Board column width popover (Board layout only)
-      if (this.layout === "board") {
-        const bwWrap = actions.createDiv({ cls: "pt-board-width-wrap" });
-        const bwModified =
-          (this.plugin.settings.boardColWidth ?? 280) !== 280 ||
-          Boolean(this.plugin.settings.boardStretchToFill);
-        const bwBtn = bwWrap.createEl("button", {
-          cls: `pt-icon-btn pt-header-icon-btn pt-board-width-btn ${this.boardWidthMenuOpen ? "is-open" : ""} ${bwModified ? "has-active" : ""}`,
-          attr: { title: "Board column width", "aria-label": "Board column width" },
-        });
-        setIcon(bwBtn, "columns-2");
-        bwBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          this.viewMenuOpen = false;
-          this.boardWidthMenuOpen = !this.boardWidthMenuOpen;
-          this.render();
-        });
-        if (this.boardWidthMenuOpen) {
-          this.renderBoardWidthPopover(bwWrap);
-        }
-      }
-
       // Todoist-style "View" button with Layout / Sort / Filter / Properties popover
       const viewWrap = actions.createDiv({ cls: "pt-view-wrap" });
-      const hasActiveFilters =
-        this.sortMode !== "default" ||
-        this.secondarySortMode !== "default" ||
-        this.groupMode !== "default" ||
-        this.swimlaneMode !== "none" ||
-        this.dateFilter !== "all" ||
-        this.priorityFilter !== "all" ||
-        (this.plugin.settings.visibleProperties?.length ?? 0) > 0;
       const viewBtn = viewWrap.createEl("button", {
-        cls: `pt-icon-btn pt-header-icon-btn pt-view-btn ${this.viewMenuOpen ? "is-open" : ""} ${hasActiveFilters ? "has-active" : ""}`,
+        cls: `pt-icon-btn pt-header-icon-btn pt-view-btn ${this.viewMenuOpen ? "is-open" : ""}`,
         attr: { title: "View & Layout", "aria-label": "View and layout options" },
       });
       setIcon(viewBtn, "sliders-horizontal");
 
       viewBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.boardWidthMenuOpen = false;
         this.viewMenuOpen = !this.viewMenuOpen;
         this.render();
       });
@@ -997,15 +1504,14 @@ export class PureTasksView extends ItemView {
 
     // Close popovers when clicking main area
     main.addEventListener("click", () => {
-      if (this.viewMenuOpen || this.boardWidthMenuOpen) {
+      if (this.viewMenuOpen) {
         this.viewMenuOpen = false;
-        this.boardWidthMenuOpen = false;
         this.render();
       }
     });
 
-    // Quick Add Bar
-    if (isTaskView) {
+    // Quick Add Bar (only for active checklists; YAML views use inline "+ Add task" buttons)
+    if (this.filter.kind === "active") {
       this.renderQuickAdd(main);
     }
 
@@ -1024,80 +1530,56 @@ export class PureTasksView extends ItemView {
     }
   }
 
-  private renderBoardWidthPopover(anchor: HTMLElement): void {
-    const pop = anchor.createDiv({ cls: "pt-view-popover pt-board-width-popover" });
-    pop.addEventListener("click", (e) => e.stopPropagation());
-
-    const head = pop.createDiv({ cls: "pt-bw-head" });
-    head.createSpan({ cls: "pt-bw-title", text: "Board columns" });
-    const resetBtn = head.createEl("button", { cls: "pt-bw-reset", text: "Reset" });
-
-    const currentW = this.plugin.settings.boardColWidth ?? 280;
-    const stretchOn = Boolean(this.plugin.settings.boardStretchToFill);
-
-    const sliderRow = pop.createDiv({ cls: "pt-bw-row" });
-    const sliderHead = sliderRow.createDiv({ cls: "pt-bw-label-row" });
-    sliderHead.createSpan({ text: "Column width" });
-    const valEl = sliderHead.createSpan({ cls: "pt-bw-val", text: `${currentW}px` });
-
-    const slider = sliderRow.createEl("input", {
-      cls: "pt-bw-slider",
+  private attachBoardColumnResizer(col: HTMLElement, board: HTMLElement): void {
+    const handle = col.createDiv({
+      cls: "pt-board-col-resizer",
       attr: {
-        type: "range",
-        min: "220",
-        max: "480",
-        step: "10",
-        value: String(currentW),
-        "aria-label": "Board column width",
+        title: "Drag to resize all columns • Double-click to reset",
+        "aria-label": "Resize board columns",
       },
     });
-    slider.value = String(currentW);
 
-    slider.addEventListener("input", () => {
-      const val = Number(slider.value);
-      valEl.setText(`${val}px`);
-      const boardEl = this.contentEl.querySelector<HTMLElement>(".pt-board");
-      if (boardEl) boardEl.setCssProps({ "--pt-board-col-w": `${val}px` });
-    });
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
 
-    slider.addEventListener("change", () => {
-      void (async () => {
-        const val = Number(slider.value);
-        this.plugin.settings.boardColWidth = val;
-        await this.plugin.saveSettings();
-      })();
-    });
+      const startX = e.clientX;
+      const startW = this.plugin.settings.boardColWidth ?? 280;
+      let latestW = startW;
 
-    const toggleRow = pop.createEl("label", { cls: "pt-bw-toggle-row" });
-    toggleRow.createSpan({ text: "Stretch to fill" });
-    const stretchCb = toggleRow.createEl("input", {
-      cls: "pt-bw-checkbox",
-      attr: { type: "checkbox" },
-    });
-    stretchCb.checked = stretchOn;
-    stretchCb.addEventListener("change", () => {
-      void (async () => {
-        this.plugin.settings.boardStretchToFill = stretchCb.checked;
-        const boardEl = this.contentEl.querySelector<HTMLElement>(".pt-board");
-        if (boardEl) boardEl.toggleClass("is-stretch", stretchCb.checked);
-        await this.plugin.saveSettings();
-      })();
-    });
+      handle.addClass("is-resizing");
+      board.addClass("is-col-resizing");
 
-    resetBtn.addEventListener("click", () => {
-      void (async () => {
-        this.plugin.settings.boardColWidth = 280;
-        this.plugin.settings.boardStretchToFill = false;
-        slider.value = "280";
-        valEl.setText("280px");
-        stretchCb.checked = false;
-        const boardEl = this.contentEl.querySelector<HTMLElement>(".pt-board");
-        if (boardEl) {
-          boardEl.setCssProps({ "--pt-board-col-w": "280px" });
-          boardEl.toggleClass("is-stretch", false);
+      const onMove = (ev: PointerEvent) => {
+        const delta = ev.clientX - startX;
+        latestW = Math.round(Math.max(200, Math.min(520, startW + delta)));
+        board.setCssProps({ "--pt-board-col-w": `${latestW}px` });
+      };
+
+      const onEnd = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onEnd);
+        window.removeEventListener("pointercancel", onEnd);
+        handle.removeClass("is-resizing");
+        board.removeClass("is-col-resizing");
+        if (latestW !== startW) {
+          this.plugin.settings.boardColWidth = latestW;
+          void this.plugin.saveData(this.plugin.settings);
         }
-        await this.plugin.saveSettings();
-      })();
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onEnd);
+      window.addEventListener("pointercancel", onEnd);
+    });
+
+    handle.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.plugin.settings.boardColWidth = 280;
+      board.setCssProps({ "--pt-board-col-w": "280px" });
+      void this.plugin.saveData(this.plugin.settings);
     });
   }
 
@@ -1125,48 +1607,8 @@ export class PureTasksView extends ItemView {
     });
 
     if (this.viewMenuTab === "colors") {
-      pop.createDiv({ cls: "pt-pop-heading", text: "Theme" });
-      const currentAccent = (this.plugin.settings.accentColor || "#3f4a5a").toLowerCase();
-      const swatchRow = pop.createDiv({ cls: "pt-pop-swatch-row" });
-      const isCustom = !ACCENT_PRESETS.some((p) => p.hex.toLowerCase() === currentAccent);
-
-      for (const preset of ACCENT_PRESETS) {
-        const isSelected = currentAccent === preset.hex.toLowerCase();
-        const btn = swatchRow.createEl("button", {
-          cls: `pt-pop-swatch ${isSelected ? "is-selected" : ""}`,
-          attr: { title: preset.name, "aria-label": preset.name },
-        });
-        btn.style.backgroundColor = preset.hex;
-        btn.addEventListener("click", () => { void (async () => {
-          this.plugin.settings.accentColor = preset.hex;
-          await this.plugin.saveSettings();
-        })(); });
-      }
-
-      const customBtn = swatchRow.createEl("button", {
-        cls: `pt-pop-swatch ${isCustom ? "is-selected" : "pt-swatch-custom"}`,
-        attr: { title: "Custom color...", "aria-label": "Custom theme color" },
-      });
-      if (isCustom) {
-        customBtn.style.backgroundColor = currentAccent;
-      }
-      const customPicker = pop.createEl("input", {
-        cls: "pt-hidden-color-input",
-        attr: { type: "color", value: /^#[0-9a-f]{6}$/i.test(currentAccent) ? currentAccent : "#3f4a5a" },
-      });
-      customBtn.addEventListener("click", () => customPicker.click());
-      customPicker.addEventListener("input", () => {
-        customBtn.removeClass("pt-swatch-custom");
-        customBtn.style.backgroundColor = customPicker.value;
-        swatchRow.querySelectorAll(".pt-pop-swatch.is-selected").forEach((el) => el.removeClass("is-selected"));
-        customBtn.addClass("is-selected");
-        this.contentEl.style.setProperty("--pt-accent", customPicker.value);
-        this.contentEl.style.setProperty("--pt-accent-soft", `color-mix(in srgb, ${customPicker.value} 12%, transparent)`);
-      });
-      customPicker.addEventListener("change", () => { void (async () => {
-        this.plugin.settings.accentColor = customPicker.value;
-        await this.plugin.saveSettings();
-      })(); });
+      // Clean Obsidian-native Appearance controls (Priority & Date colors + Monochrome sidebar)
+      pop.createDiv({ cls: "pt-pop-heading", text: "Appearance" });
 
       const monoRow = pop.createDiv({ cls: "pt-pop-row" });
       monoRow.createSpan({ cls: "pt-pop-label", text: "Monochrome sidebar" });
@@ -1257,6 +1699,7 @@ export class PureTasksView extends ItemView {
           await this.plugin.saveSettings();
         })(); });
       }
+
       return;
     }
 
@@ -1463,11 +1906,11 @@ export class PureTasksView extends ItemView {
       this.priorityFilter,
       [
         { val: "all", text: "All" },
-        { val: "4", text: "4 - Critical" },
-        { val: "3", text: "3 - High" },
-        { val: "2", text: "2 - Medium" },
-        { val: "1", text: "1 - Low" },
-        { val: "0", text: "0 - Someday" },
+        { val: "4", text: "Critical" },
+        { val: "3", text: "High" },
+        { val: "2", text: "Medium" },
+        { val: "1", text: "Low" },
+        { val: "0", text: "Someday" },
       ],
       (v) => (this.priorityFilter = v as PriorityFilterMode)
     );
@@ -1509,16 +1952,17 @@ export class PureTasksView extends ItemView {
     });
     this.quickAddInputEl = input;
 
-    const addBtn = bar.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Add" });
+    const addBtn = bar.createEl("button", { cls: "pt-btn pt-btn-primary pt-quick-add-btn", text: "Add" });
     const preview = wrap.createDiv({ cls: "pt-qa-preview" });
 
     const updatePreview = () => {
       preview.empty();
+      const raw = input.value.trim();
+      bar.toggleClass("has-value", raw.length > 0);
       if (this.filter.kind === "active") {
         preview.setCssStyles({ display: "none" });
         return;
       }
-      const raw = input.value.trim();
       if (!raw) {
         preview.setCssStyles({ display: "none" });
         return;
@@ -2829,12 +3273,11 @@ export class PureTasksView extends ItemView {
         this.renderSwimlaneBoard(bodyEl, boardBuckets);
         return;
       }
-      const board = bodyEl.createDiv({
-        cls: `pt-board ${this.plugin.settings.boardStretchToFill ? "is-stretch" : ""}`,
-      });
+      const board = bodyEl.createDiv({ cls: "pt-board" });
       board.setCssProps({ "--pt-board-col-w": `${this.plugin.settings.boardColWidth ?? 280}px` });
       for (const bucket of boardBuckets) {
         const col = board.createDiv({ cls: "pt-board-col" });
+        this.attachBoardColumnResizer(col, board);
         const colHead = col.createDiv({ cls: "pt-board-head" });
         const headLeft = colHead.createSpan({ cls: "pt-board-head-left" });
         if (bucket.targetStatus) {
@@ -2842,9 +3285,9 @@ export class PureTasksView extends ItemView {
           dot.style.backgroundColor = STATUS_COLORS[bucket.targetStatus];
         }
         headLeft.createSpan({ text: bucket.label });
+        headLeft.createSpan({ cls: "pt-board-count", text: String(bucket.items.length) });
 
         const headRight = colHead.createSpan({ cls: "pt-board-head-right" });
-        headRight.createSpan({ cls: "pt-badge", text: String(bucket.items.length) });
 
         if (
           this.filter.kind === "project" &&
@@ -2910,6 +3353,26 @@ export class PureTasksView extends ItemView {
         }
         secHead.createSpan({ text: bucket.label });
         secHead.createSpan({ cls: "pt-section-count", text: String(bucket.items.length) });
+        if (
+          this.filter.kind === "project" &&
+          this.groupMode === "default" &&
+          bucket.targetSection &&
+          bucket.targetSection !== "General"
+        ) {
+          const secMenuBtn = secHead.createEl("button", {
+            cls: "pt-col-menu-btn pt-sec-menu-btn",
+            attr: {
+              type: "button",
+              title: "Group actions",
+              "aria-label": `${bucket.label} group actions`,
+            },
+          });
+          setIcon(secMenuBtn, "more-horizontal");
+          secMenuBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            this.showColumnMenu(e, bucket.targetProjectFolder, bucket.targetSection);
+          });
+        }
         secHead.addEventListener("click", () => {
           if (this.collapsedSections.has(secKey)) this.collapsedSections.delete(secKey);
           else this.collapsedSections.add(secKey);
@@ -3214,7 +3677,7 @@ export class PureTasksView extends ItemView {
       wrap.empty();
       const btn = wrap.createEl("button", { cls: "pt-inline-add-btn" });
       const ico = btn.createSpan({ cls: "pt-inline-add-ico" });
-      setIcon(ico, "plus-circle");
+      setIcon(ico, "plus");
       btn.createSpan({ text: this.filter.kind === "active" ? "Add item" : "Add task" });
       btn.addEventListener("click", () => renderEditor());
     };
@@ -3226,10 +3689,8 @@ export class PureTasksView extends ItemView {
         cls: "pt-inline-editor-input",
         attr: {
           type: "text",
-          placeholder:
-            this.filter.kind === "active"
-              ? "Checklist item..."
-              : 'Task name... (e.g. "Call Bob tomorrow p3")',
+          placeholder: "",
+          "aria-label": this.filter.kind === "active" ? "Checklist item" : "Task name",
         },
       });
 
@@ -3330,7 +3791,7 @@ export class PureTasksView extends ItemView {
           menu.showAtMouseEvent(e);
         });
 
-        // Project / Section pill
+        // Project / Type pill
         const projObj = this.projects.find((p) => p.folderPath === pickedFolder);
         const projLabel = projObj
           ? pickedSection
@@ -3344,35 +3805,25 @@ export class PureTasksView extends ItemView {
         const prIco = projBtn.createSpan({ cls: "pt-pill-ico" });
         setIcon(prIco, projObj?.icon || "inbox");
         projBtn.createSpan({ text: projLabel });
+        const prChev = projBtn.createSpan({ cls: "pt-pill-ico pt-pill-chev" });
+        setIcon(prChev, "chevron-down");
         projBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          const menu = new Menu();
-          for (const p of this.projects) {
-            menu.addItem((item) =>
-              item
-                .setTitle(p.name)
-                .setIcon(p.icon || "hash")
-                .setChecked(pickedFolder === p.folderPath && !pickedSection)
-                .onClick(() => {
-                  pickedFolder = p.folderPath;
-                  pickedSection = "";
-                  renderPills();
-                })
-            );
-            for (const sec of p.sections) {
-              menu.addItem((item) =>
-                item
-                  .setTitle(`  ${p.name} / ${sec}`)
-                  .setChecked(pickedFolder === p.folderPath && pickedSection === sec)
-                  .onClick(() => {
-                    pickedFolder = p.folderPath;
-                    pickedSection = sec;
-                    renderPills();
-                  })
-              );
-            }
-          }
-          menu.showAtMouseEvent(e);
+          this.closeColumnMenu();
+          this.activeColumnMenuCleanup = openProjectTypePopover({
+            triggerEl: projBtn,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+            projects: this.projects,
+            selectedFolder: pickedFolder,
+            selectedType: pickedSection,
+            onSelect: (p, sec) => {
+              pickedFolder = p.folderPath;
+              pickedSection = sec;
+              renderPills();
+            },
+          });
         });
       };
       renderPills();
@@ -3673,12 +4124,7 @@ export class PureTasksView extends ItemView {
       });
       addDayBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        if (this.quickAddInputEl) {
-          this.quickAddInputEl.value = ` ${cellISO}`;
-          this.quickAddInputEl.focus();
-          this.quickAddInputEl.setSelectionRange(0, 0);
-          if (this.updateQuickAddPreviewFn) this.updateQuickAddPreviewFn();
-        }
+        new QuickAddModal(this.app, this.plugin).open();
       });
 
       const dayTasks = byDate.get(cellISO) || [];
@@ -4246,7 +4692,8 @@ export class PureTasksView extends ItemView {
     });
 
     const content = row.createDiv({ cls: "pt-row-content" });
-    const titleEl = content.createDiv({ cls: "pt-row-title is-clickable", text: task.title });
+    const rowMain = content.createDiv({ cls: "pt-row-main" });
+    const titleEl = rowMain.createDiv({ cls: "pt-row-title is-clickable", text: task.title });
     titleEl.addEventListener("click", (e) => {
       if (
         task.isYamlNote &&
@@ -4274,7 +4721,7 @@ export class PureTasksView extends ItemView {
     // Clean inline metadata row (dates, recurrence, and subtask counter)
     const hasMeta = Boolean(task.dueDate || task.recurrence || task.subtasks.length > 0);
     if (hasMeta) {
-      const meta = content.createDiv({ cls: "pt-row-meta" });
+      const meta = rowMain.createDiv({ cls: "pt-row-meta" });
 
       if (task.dueDate) {
         const dateCls = isOverdue ? "pt-meta-overdue" : isToday ? "pt-meta-today" : "pt-meta-date";
@@ -4282,8 +4729,6 @@ export class PureTasksView extends ItemView {
           cls: `pt-meta-chip ${dateCls}`,
           attr: { title: "Click to reschedule" },
         });
-        const calIco = dateBtn.createSpan({ cls: "pt-pill-ico" });
-        setIcon(calIco, "calendar");
         const label = formatHumanDate(task.dueDate);
         dateBtn.createSpan({ text: task.dueTime ? `${label} · ${task.dueTime}` : label });
         if (task.recurrence) {
@@ -4304,34 +4749,94 @@ export class PureTasksView extends ItemView {
       }
     }
 
-    // Bases-style visible properties (configurable in View -> Properties)
+    // Compact interactive visible properties (configurable in View -> Properties)
     const visibleProps = this.plugin.settings.visibleProperties || [];
     if (visibleProps.length > 0) {
-      const propRows: Array<{ key: string; val: string; dotColor?: string }> = [];
-      for (const propKey of visibleProps) {
-        if (propKey === "priority") {
-          propRows.push({ key: "priority", val: PRIORITY_LABELS[task.priority] });
-        } else if (propKey === "status") {
-          propRows.push({ key: "status", val: task.status, dotColor: STATUS_COLORS[task.status] });
-        } else if (propKey === "section" && task.section) {
-          propRows.push({ key: "type", val: task.section });
-        } else if (propKey === "project") {
-          propRows.push({ key: "project", val: task.projectName });
-        } else if (propKey === "tags" && task.tags.length > 0) {
-          propRows.push({ key: "tags", val: task.tags.map((tg) => `#${tg}`).join(" ") });
+      const showPriority = visibleProps.includes("priority");
+      const showStatus = visibleProps.includes("status");
+      const showProject = visibleProps.includes("project");
+      const showType = visibleProps.includes("section") && Boolean(task.section);
+      const showTags = visibleProps.includes("tags") && task.tags.length > 0;
+
+      if (showPriority || showStatus || showProject || showType || showTags) {
+        const propsTarget = compact ? content : rowMain;
+        const propsEl = propsTarget.createDiv({ cls: "pt-row-props" });
+
+        if (showPriority) {
+          const prioBtn = propsEl.createEl("button", {
+            cls: `pt-card-prop pt-prop-priority is-prio-${task.priority} is-clickable`,
+            attr: { type: "button", title: "Change priority" },
+          });
+          prioBtn.createSpan({ cls: "pt-card-prop-val", text: PRIORITY_LABELS[task.priority] });
+          prioBtn.addEventListener("click", (e) => this.showPriorityMenu(e, task));
         }
-      }
-      if (propRows.length > 0) {
-        const propsEl = content.createDiv({ cls: "pt-row-props" });
-        for (const pr of propRows) {
-          const pLine = propsEl.createDiv({ cls: "pt-card-prop" });
-          pLine.createSpan({ cls: "pt-card-prop-key", text: pr.key });
-          const valWrap = pLine.createSpan({ cls: "pt-card-prop-val" });
-          if (pr.dotColor) {
-            const dot = valWrap.createSpan({ cls: "pt-status-dot" });
-            dot.style.backgroundColor = pr.dotColor;
+
+        if (showStatus) {
+          const stBtn = propsEl.createEl("button", {
+            cls: "pt-card-prop pt-prop-status is-clickable",
+            attr: { type: "button", title: "Change status" },
+          });
+          stBtn.setCssProps({ "--pt-prop-color": STATUS_COLORS[task.status] });
+          stBtn.createSpan({ cls: "pt-card-prop-val", text: task.status });
+          stBtn.addEventListener("click", (e) => this.showStatusMenu(e, task));
+        }
+
+        if (showProject || showType) {
+          const locBtn = propsEl.createEl("button", {
+            cls: "pt-prop-location-group",
+            attr: { type: "button", title: "Change project or type" },
+          });
+          if (showProject) {
+            const proj = this.projects.find((p) => p.folderPath === task.projectFolder);
+            const pPart = locBtn.createSpan({ cls: "pt-card-prop pt-prop-project" });
+            const pIco = pPart.createSpan({ cls: "pt-card-prop-ico" });
+            setIcon(pIco, proj?.icon || (proj?.isInbox ? "inbox" : "hash"));
+            pPart.createSpan({ cls: "pt-card-prop-val", text: task.projectName });
           }
-          valWrap.createSpan({ text: pr.val });
+          if (showProject && showType) {
+            locBtn.createSpan({ cls: "pt-prop-loc-sep", text: "/" });
+          }
+          if (showType) {
+            const tPart = locBtn.createSpan({ cls: "pt-card-prop pt-prop-type" });
+            if (!showProject) {
+              const tIco = tPart.createSpan({ cls: "pt-card-prop-ico" });
+              setIcon(tIco, "layers");
+            }
+            tPart.createSpan({ cls: "pt-card-prop-val", text: task.section });
+          }
+          locBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (!task.isYamlNote) return;
+            this.closeColumnMenu();
+            this.activeColumnMenuCleanup = openProjectTypePopover({
+              triggerEl: locBtn,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+              projects: this.projects,
+              selectedFolder: task.projectFolder,
+              selectedType: task.section,
+              onSelect: (p, sec) => {
+                void (async () => {
+                  await moveTask(this.app, task, p.folderPath, sec);
+                  await this.refresh();
+                })();
+              },
+            });
+          });
+        }
+
+        if (showTags) {
+          const tagSpan = propsEl.createSpan({
+            cls: "pt-card-prop pt-prop-tags",
+            attr: { title: `Tags: ${task.tags.map((tg) => `#${tg}`).join(" ")}` },
+          });
+          const tIco = tagSpan.createSpan({ cls: "pt-card-prop-ico" });
+          setIcon(tIco, "tag");
+          tagSpan.createSpan({
+            cls: "pt-card-prop-val",
+            text: task.tags.map((tg) => `#${tg}`).join(" "),
+          });
         }
       }
     }

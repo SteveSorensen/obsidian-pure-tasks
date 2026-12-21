@@ -31,6 +31,34 @@ export default class PureTasksPlugin extends Plugin {
       callback: () => new QuickAddModal(this.app, this).open(),
     });
 
+    this.addCommand({
+      id: "search",
+      name: "Search & jump",
+      callback: () => {
+        void (async () => {
+          await this.activateView();
+          const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)[0];
+          if (leaf?.view instanceof PureTasksView) {
+            leaf.view.openSearchModal();
+          }
+        })();
+      },
+    });
+
+    this.addCommand({
+      id: "random-picker",
+      name: "Pick a random task",
+      callback: () => {
+        void (async () => {
+          await this.activateView();
+          const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)[0];
+          if (leaf?.view instanceof PureTasksView) {
+            leaf.view.openRandomPickerModal();
+          }
+        })();
+      },
+    });
+
     this.addSettingTab(new PureTasksSettingTab(this.app, this));
 
     // Auto-refresh open Pure Tasks views whenever vault files change
@@ -83,6 +111,9 @@ export default class PureTasksPlugin extends Plugin {
       DEFAULT_SETTINGS.dateColors,
       saved?.dateColors ?? {}
     );
+    if (!saved?.wheelPalette || (saved.wheelPalette as string) === "vibrant") {
+      this.settings.wheelPalette = "decide";
+    }
     if (!Array.isArray(saved?.savedFilters)) {
       this.settings.savedFilters = DEFAULT_SETTINGS.savedFilters.map((f) => ({
         ...f,

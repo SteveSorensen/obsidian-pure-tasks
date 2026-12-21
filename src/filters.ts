@@ -45,7 +45,7 @@ export const FIELD_OPERATORS: Record<FilterField, OperatorSpec[]> = {
   ],
   priority: [
     { op: "has_priority", label: "has priority (1–4)", needsValue: false },
-    { op: "no_priority", label: "no priority (0 - Someday)", needsValue: false },
+    { op: "no_priority", label: "no priority (Someday)", needsValue: false },
     { op: "is", label: "is", needsValue: true, valueKind: "priority" },
     { op: "is_not", label: "is not", needsValue: true, valueKind: "priority" },
     { op: "gte", label: "is at least (≥)", needsValue: true, valueKind: "priority" },

@@ -1,7 +1,7 @@
 import { App, TFile, TFolder } from "obsidian";
 import {
   CompletionLogEntry,
-  PRIORITY_LABELS,
+  PRIORITY_YAML_LABELS,
   PriorityLevel,
   PureActiveChecklist,
   PureProject,
@@ -44,7 +44,7 @@ export function parsePriorityValue(val: unknown): PriorityLevel {
 }
 
 export function formatPriorityValue(priority: PriorityLevel): string {
-  return PRIORITY_LABELS[priority] ?? "0 - Someday";
+  return PRIORITY_YAML_LABELS[priority] ?? "0 - Someday";
 }
 
 export function sanitizeFilename(name: string): string {
@@ -1043,6 +1043,28 @@ export async function createProjectFolder(
     await app.vault.createFolder(folderPath);
   }
   return { folderPath, name: safeName };
+}
+
+export async function renameProjectFolder(
+  app: App,
+  sourceFolderPath: string,
+  newName: string
+): Promise<{ folderPath: string; name: string } | null> {
+  const cleanSource = sourceFolderPath.replace(/\/+$/, "");
+  const folder = app.vault.getAbstractFileByPath(cleanSource);
+  if (!(folder instanceof TFolder)) return null;
+
+  const safeName = sanitizeFilename(newName);
+  if (!safeName || safeName === folder.name) return null;
+
+  const parentPath = folder.parent?.path ?? "";
+  const targetPath = parentPath ? `${parentPath}/${safeName}` : safeName;
+  if (app.vault.getAbstractFileByPath(targetPath)) {
+    throw new Error(`A project named "${safeName}" already exists.`);
+  }
+
+  await app.fileManager.renameFile(folder, targetPath);
+  return { folderPath: targetPath, name: safeName };
 }
 
 export async function createTemplateFile(
