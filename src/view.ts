@@ -55,6 +55,8 @@ import { AiFilterPromptModal, BrainDumpModal } from "./aiModals";
 import { describeFilter, evaluateFilter } from "./filters";
 import { FilterEditorModal } from "./filterModal";
 import { ProjectStyleModal } from "./projectStyleModal";
+import { QuickAddModal } from "./quickAddModal";
+import { PureSearchModal, RecentViewEntry } from "./searchModal";
 import { TaskDetailModal } from "./taskDetailModal";
 
 export const VIEW_TYPE_PURE_TASKS = "pure-tasks-view";
@@ -99,8 +101,9 @@ export class PureTasksView extends ItemView {
   private viewMenuTab: "view" | "colors" = "view";
   private boardWidthMenuOpen = false;
   private searchQuery = "";
-  private searchExpanded = false;
   private searchShowCompleted = false;
+  private recentViews: RecentViewEntry[] = [];
+  private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
   private sidebarOpenMobile = false;
   private resultCountEl: HTMLElement | null = null;
   private activeSwipeClose: (() => void) | null = null;
@@ -153,12 +156,123 @@ export class PureTasksView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
+    this.keydownHandler = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (this.app.workspace.getActiveViewOfType(PureTasksView) !== this) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      this.openSearchModal();
+    };
+    document.addEventListener("keydown", this.keydownHandler);
     await this.refresh();
   }
 
   onClose(): Promise<void> {
     this.closeColumnMenu();
+    if (this.keydownHandler) {
+      document.removeEventListener("keydown", this.keydownHandler);
+      this.keydownHandler = null;
+    }
     return Promise.resolve();
+  }
+
+  openSearchModal(): void {
+    new PureSearchModal(this.app, this.plugin, {
+      tasks: this.tasks,
+      projects: this.projects,
+      templates: this.templates,
+      savedFilters: this.plugin.settings.savedFilters || [],
+      recentViews: this.recentViews,
+      onNavigate: (nextFilter) => {
+        this.filter = nextFilter;
+        this.sidebarOpenMobile = false;
+        this.render();
+      },
+      onSetLayout: (nextLayout) => {
+        this.layout = nextLayout;
+        this.render();
+      },
+      onOpenTask: (task) => {
+        this.openTaskEditor(task);
+      },
+      onQuickAdd: () => {
+        new QuickAddModal(this.app, this.plugin).open();
+      },
+      onRefresh: async () => {
+        await this.refresh();
+      },
+    }).open();
+  }
+
+  private recordRecentView(): void {
+    let entry: RecentViewEntry | null = null;
+    if (this.filter.kind === "smart") {
+      const meta: Record<string, { label: string; icon: string }> = {
+        inbox: { label: "Inbox", icon: "inbox" },
+        today: { label: "Today", icon: "calendar-check-2" },
+        scheduled: { label: "Upcoming", icon: "calendar-days" },
+        all: { label: "All Tasks", icon: "layers" },
+      };
+      const m = meta[this.filter.smart];
+      if (m) {
+        entry = {
+          key: `smart::${this.filter.smart}`,
+          label: m.label,
+          icon: m.icon,
+          category: "Smart View",
+          filter: { ...this.filter },
+        };
+      }
+    } else if (this.filter.kind === "project") {
+      const p = this.projects.find((x) => x.folderPath === (this.filter as { folderPath: string }).folderPath);
+      entry = {
+        key: `project::${this.filter.folderPath}`,
+        label: this.filter.name,
+        icon: p?.icon || "hash",
+        category: "Projects",
+        filter: { ...this.filter },
+      };
+    } else if (this.filter.kind === "savedFilter") {
+      const f = (this.plugin.settings.savedFilters || []).find(
+        (x) => x.id === (this.filter as { filterId: string }).filterId
+      );
+      if (f) {
+        entry = {
+          key: `filter::${f.id}`,
+          label: f.name,
+          icon: "droplet",
+          category: "Saved Filter",
+          filter: { ...this.filter },
+        };
+      }
+    } else if (this.filter.kind === "tag") {
+      entry = {
+        key: `tag::${this.filter.tag}`,
+        label: `#${this.filter.tag}`,
+        icon: "tag",
+        category: "Tag",
+        filter: { ...this.filter },
+      };
+    } else if (this.filter.kind === "dashboard") {
+      entry = {
+        key: "dashboard",
+        label: "Dashboard",
+        icon: "bar-chart-2",
+        category: "View",
+        filter: { kind: "dashboard" },
+      };
+    }
+    if (!entry) return;
+    this.recentViews = [entry, ...this.recentViews.filter((x) => x.key !== entry!.key)].slice(0, 6);
   }
 
   async refresh(): Promise<void> {
@@ -554,6 +668,7 @@ export class PureTasksView extends ItemView {
   }
 
   private render(): void {
+    this.recordRecentView();
     const root = this.contentEl;
     root.empty();
     root.addClass("pure-tasks-root");
@@ -607,6 +722,19 @@ export class PureTasksView extends ItemView {
   }
 
   private renderSidebar(sidebar: HTMLElement): void {
+    // Spotlight Search trigger at top of sidebar
+    const searchRow = sidebar.createEl("button", {
+      cls: "pt-sidebar-search",
+      attr: { type: "button", title: "Search Pure Tasks (/)", "aria-label": "Search Pure Tasks" },
+    });
+    const searchIco = searchRow.createSpan({ cls: "pt-nav-ico" });
+    setIcon(searchIco, "search");
+    searchRow.createSpan({ cls: "pt-nav-name", text: "Search" });
+    searchRow.createSpan({ cls: "pt-sidebar-search-kbd", text: "/" });
+    searchRow.addEventListener("click", () => {
+      this.sidebarOpenMobile = false;
+      this.openSearchModal();
+    });
 
     // Todoist-style vertical Smart Views
     const smartList = sidebar.createDiv({ cls: "pt-nav-list pt-smart-list" });
@@ -888,93 +1016,18 @@ export class PureTasksView extends ItemView {
       editFltBtn.addEventListener("click", () => this.openFilterEditor(activeSavedFilter));
     }
 
+    // Global Spotlight Search trigger in header toolbar
+    const searchTriggerBtn = actions.createEl("button", {
+      cls: "pt-icon-btn pt-header-icon-btn",
+      attr: { type: "button", title: "Search & Jump (/)", "aria-label": "Search Pure Tasks" },
+    });
+    setIcon(searchTriggerBtn, "search");
+    searchTriggerBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.openSearchModal();
+    });
+
     if (isTaskView) {
-      // Collapsible magnifying-glass search that smoothly expands on click
-      const isSearchOpen = this.searchExpanded || this.searchQuery.length > 0;
-      const searchWrap = actions.createDiv({ cls: `pt-search-wrap ${isSearchOpen ? "is-open" : ""}` });
-
-      const searchToggleBtn = searchWrap.createEl("button", {
-        cls: "pt-icon-btn pt-header-icon-btn pt-search-trigger",
-        attr: { type: "button", title: "Search tasks", "aria-label": "Search tasks" },
-      });
-      setIcon(searchToggleBtn, "search");
-
-      const searchInput = searchWrap.createEl("input", {
-        cls: "pt-search",
-        attr: { type: "text", placeholder: "Search...", "aria-label": "Search tasks" },
-      });
-      searchInput.value = this.searchQuery;
-      const clearBtn = searchWrap.createEl("button", {
-        cls: `pt-search-clear ${isSearchOpen ? "is-visible" : ""}`,
-        text: "×",
-        attr: { type: "button", title: "Close search", "aria-label": "Close search" },
-      });
-
-      // Compact "Done & Canceled" toggle pill shown when searching
-      const searchCompBtn = actions.createEl("button", {
-        cls: `pt-search-comp-toggle ${this.searchShowCompleted ? "is-active" : ""} ${this.searchQuery.trim() ? "is-visible" : ""}`,
-        text: "Done & Canceled",
-        attr: {
-          title: "Include completed and canceled tasks in search results",
-          "aria-label": "Include completed and canceled tasks in search results",
-        },
-      });
-      searchCompBtn.addEventListener("click", () => {
-        this.searchShowCompleted = !this.searchShowCompleted;
-        searchCompBtn.toggleClass("is-active", this.searchShowCompleted);
-        this.renderTaskArea(bodyEl);
-      });
-
-      searchToggleBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        this.searchExpanded = true;
-        searchWrap.addClass("is-open");
-        clearBtn.addClass("is-visible");
-        window.setTimeout(() => searchInput.focus(), 40);
-      });
-
-      searchInput.addEventListener("input", () => {
-        this.searchQuery = searchInput.value;
-        searchCompBtn.toggleClass("is-visible", this.searchQuery.trim().length > 0);
-        this.renderTaskArea(bodyEl);
-      });
-
-      searchInput.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          this.searchQuery = "";
-          this.searchExpanded = false;
-          searchInput.value = "";
-          searchWrap.removeClass("is-open");
-          clearBtn.removeClass("is-visible");
-          searchCompBtn.removeClass("is-visible");
-          searchInput.blur();
-          this.renderTaskArea(bodyEl);
-        }
-      });
-
-      searchInput.addEventListener("blur", () => {
-        if (!this.searchQuery.trim()) {
-          window.setTimeout(() => {
-            if (!this.searchQuery.trim() && document.activeElement !== searchInput) {
-              this.searchExpanded = false;
-              searchWrap.removeClass("is-open");
-              clearBtn.removeClass("is-visible");
-            }
-          }, 120);
-        }
-      });
-
-      clearBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        this.searchQuery = "";
-        this.searchExpanded = false;
-        searchInput.value = "";
-        searchWrap.removeClass("is-open");
-        clearBtn.removeClass("is-visible");
-        searchCompBtn.removeClass("is-visible");
-        this.renderTaskArea(bodyEl);
-      });
 
       // Board column width popover (Board layout only)
       if (this.layout === "board") {

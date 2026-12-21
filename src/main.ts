@@ -31,6 +31,20 @@ export default class PureTasksPlugin extends Plugin {
       callback: () => new QuickAddModal(this.app, this).open(),
     });
 
+    this.addCommand({
+      id: "search",
+      name: "Search & jump",
+      callback: () => {
+        void (async () => {
+          await this.activateView();
+          const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)[0];
+          if (leaf?.view instanceof PureTasksView) {
+            leaf.view.openSearchModal();
+          }
+        })();
+      },
+    });
+
     this.addSettingTab(new PureTasksSettingTab(this.app, this));
 
     // Auto-refresh open Pure Tasks views whenever vault files change
