@@ -471,8 +471,7 @@ body.is-mobile .pt-nav-add-btn svg {
   color: var(--text-normal);
 }
 
-:is(.pure-tasks-root, .modal-container .modal) .pt-view-btn.is-open,
-:is(.pure-tasks-root, .modal-container .modal) .pt-view-btn.has-active{
+:is(.pure-tasks-root, .modal-container .modal) .pt-view-btn.is-open{
   background: var(--pt-surface-active);
   border-color: transparent;
   color: var(--pt-accent);

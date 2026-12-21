@@ -158,6 +158,11 @@ export class PureTasksView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.keydownHandler = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && this.viewMenuOpen) {
+        this.viewMenuOpen = false;
+        this.render();
+        return;
+      }
       if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
       if (this.app.workspace.getActiveViewOfType(PureTasksView) !== this) return;
       const target = e.target as HTMLElement | null;
@@ -174,6 +179,13 @@ export class PureTasksView extends ItemView {
       this.openSearchModal();
     };
     document.addEventListener("keydown", this.keydownHandler);
+    this.registerDomEvent(document, "pointerdown", (e: PointerEvent) => {
+      if (!this.viewMenuOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest(".pt-view-wrap")) return;
+      this.viewMenuOpen = false;
+      this.render();
+    });
     await this.refresh();
   }
 
@@ -1399,16 +1411,8 @@ export class PureTasksView extends ItemView {
     if (isTaskView) {
       // Todoist-style "View" button with Layout / Sort / Filter / Properties popover
       const viewWrap = actions.createDiv({ cls: "pt-view-wrap" });
-      const hasActiveFilters =
-        this.sortMode !== "default" ||
-        this.secondarySortMode !== "default" ||
-        this.groupMode !== "default" ||
-        this.swimlaneMode !== "none" ||
-        this.dateFilter !== "all" ||
-        this.priorityFilter !== "all" ||
-        (this.plugin.settings.visibleProperties?.length ?? 0) > 0;
       const viewBtn = viewWrap.createEl("button", {
-        cls: `pt-icon-btn pt-header-icon-btn pt-view-btn ${this.viewMenuOpen ? "is-open" : ""} ${hasActiveFilters ? "has-active" : ""}`,
+        cls: `pt-icon-btn pt-header-icon-btn pt-view-btn ${this.viewMenuOpen ? "is-open" : ""}`,
         attr: { title: "View & Layout", "aria-label": "View and layout options" },
       });
       setIcon(viewBtn, "sliders-horizontal");
