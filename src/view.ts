@@ -55,6 +55,7 @@ import {
 import { addDays, formatDateISO, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
 import { isAiEnabled } from "./ai";
 import { AiFilterPromptModal, BrainDumpModal } from "./aiModals";
+import { renderColorWheelPicker } from "./colorWheel";
 import { describeFilter, evaluateFilter } from "./filters";
 import { FilterEditorModal } from "./filterModal";
 import { ProjectStyleModal } from "./projectStyleModal";
@@ -1522,50 +1523,39 @@ export class PureTasksView extends ItemView {
     });
 
     if (this.viewMenuTab === "colors") {
-      pop.createDiv({ cls: "pt-pop-heading", text: "Theme" });
-      const currentAccent = (this.plugin.settings.accentColor || "#3f4a5a").toLowerCase();
-      const swatchRow = pop.createDiv({ cls: "pt-pop-swatch-row" });
-      const isCustom = !ACCENT_PRESETS.some((p) => p.hex.toLowerCase() === currentAccent);
-
-      for (const preset of ACCENT_PRESETS) {
-        const isSelected = currentAccent === preset.hex.toLowerCase();
-        const btn = swatchRow.createEl("button", {
-          cls: `pt-pop-swatch ${isSelected ? "is-selected" : ""}`,
-          attr: { title: preset.name, "aria-label": preset.name },
-        });
-        btn.style.backgroundColor = preset.hex;
-        btn.addEventListener("click", () => { void (async () => {
-          this.plugin.settings.accentColor = preset.hex;
-          await this.plugin.saveSettings();
-        })(); });
-      }
-
-      const customBtn = swatchRow.createEl("button", {
-        cls: `pt-pop-swatch ${isCustom ? "is-selected" : "pt-swatch-custom"}`,
-        attr: { title: "Custom color...", "aria-label": "Custom theme color" },
-      });
-      if (isCustom) {
-        customBtn.style.backgroundColor = currentAccent;
-      }
-      const customPicker = pop.createEl("input", {
-        cls: "pt-hidden-color-input",
-        attr: { type: "color", value: /^#[0-9a-f]{6}$/i.test(currentAccent) ? currentAccent : "#3f4a5a" },
-      });
-      customBtn.addEventListener("click", () => customPicker.click());
-      customPicker.addEventListener("input", () => {
-        customBtn.removeClass("pt-swatch-custom");
-        customBtn.style.backgroundColor = customPicker.value;
-        swatchRow.querySelectorAll(".pt-pop-swatch.is-selected").forEach((el) => el.removeClass("is-selected"));
-        customBtn.addClass("is-selected");
-        this.contentEl.style.setProperty("--pt-accent", customPicker.value);
-        this.contentEl.style.setProperty("--pt-accent-soft", `color-mix(in srgb, ${customPicker.value} 12%, transparent)`);
-      });
-      customPicker.addEventListener("change", () => { void (async () => {
-        this.plugin.settings.accentColor = customPicker.value;
+      // Interactive Color Wheel Harmony Picker (replaces separate Theme & Wheel dot pickers)
+      const wheelHead = pop.createDiv({ cls: "pt-pop-row" });
+      wheelHead.createSpan({ cls: "pt-pop-heading", text: "Color Wheel" });
+      const resetAllBtn = wheelHead.createEl("button", { cls: "pt-link-btn", text: "Reset" });
+      resetAllBtn.addEventListener("click", () => { void (async () => {
+        this.plugin.settings.accentColor = "#3f4a5a";
+        this.plugin.settings.wheelColors = [...DEFAULT_WHEEL_COLORS];
         await this.plugin.saveSettings();
       })(); });
 
-      const monoRow = pop.createDiv({ cls: "pt-pop-row" });
+      const currentAccent = this.plugin.settings.accentColor || "#3f4a5a";
+      renderColorWheelPicker(pop, {
+        initialHex: currentAccent,
+        onPreview: (baseHex, _palette, applyAccent) => {
+          if (applyAccent) {
+            this.contentEl.setCssProps({
+              "--pt-accent": baseHex,
+              "--pt-accent-soft": `color-mix(in srgb, ${baseHex} 12%, transparent)`,
+            });
+          }
+        },
+        onCommit: (baseHex, palette, applyAccent) => {
+          void (async () => {
+            if (applyAccent) {
+              this.plugin.settings.accentColor = baseHex;
+            }
+            this.plugin.settings.wheelColors = palette;
+            await this.plugin.saveSettings();
+          })();
+        },
+      });
+
+      const monoRow = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
       monoRow.createSpan({ cls: "pt-pop-label", text: "Monochrome sidebar" });
       const monoToggle = monoRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
       monoToggle.checked = Boolean(this.plugin.settings.monochromeSidebar);
@@ -1655,61 +1645,6 @@ export class PureTasksView extends ItemView {
         })(); });
       }
 
-      // Wheel Colors section
-      const wheelHead = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
-      wheelHead.createSpan({ cls: "pt-pop-heading", text: "Wheel Colors" });
-      const resetWheelBtn = wheelHead.createEl("button", { cls: "pt-link-btn", text: "Reset" });
-      resetWheelBtn.addEventListener("click", () => { void (async () => {
-        this.plugin.settings.wheelColors = [...DEFAULT_WHEEL_COLORS];
-        await this.plugin.saveSettings();
-      })(); });
-
-      const currentWheel =
-        Array.isArray(this.plugin.settings.wheelColors) && this.plugin.settings.wheelColors.length > 0
-          ? [...this.plugin.settings.wheelColors]
-          : [...DEFAULT_WHEEL_COLORS];
-
-      const presetRow = pop.createDiv({ cls: "pt-wheel-presets" });
-      for (const preset of WHEEL_COLOR_PRESETS) {
-        const isMatch =
-          preset.colors.length === currentWheel.length &&
-          preset.colors.every((c, idx) => c.toLowerCase() === currentWheel[idx].toLowerCase());
-        const pBtn = presetRow.createEl("button", {
-          cls: `pt-wheel-preset-btn ${isMatch ? "is-active" : ""}`,
-          text: preset.name,
-          attr: { type: "button" },
-        });
-        pBtn.addEventListener("click", () => { void (async () => {
-          this.plugin.settings.wheelColors = [...preset.colors];
-          await this.plugin.saveSettings();
-        })(); });
-      }
-
-      const wheelDots = pop.createDiv({ cls: "pt-wheel-swatch-row" });
-      currentWheel.forEach((col, idx) => {
-        const dot = wheelDots.createEl("button", {
-          cls: "pt-wheel-color-dot",
-          attr: { type: "button", title: `Change wheel color ${idx + 1}` },
-        });
-        dot.setCssProps({ "--pt-wheel-dot-bg": col });
-        const picker = wheelDots.createEl("input", {
-          cls: "pt-hidden-color-input",
-          attr: {
-            type: "color",
-            value: /^#[0-9a-f]{6}$/i.test(col) ? col : DEFAULT_WHEEL_COLORS[idx % DEFAULT_WHEEL_COLORS.length],
-          },
-        });
-        dot.addEventListener("click", () => picker.click());
-        picker.addEventListener("input", () => {
-          dot.setCssProps({ "--pt-wheel-dot-bg": picker.value });
-        });
-        picker.addEventListener("change", () => { void (async () => {
-          const next = [...currentWheel];
-          next[idx] = picker.value;
-          this.plugin.settings.wheelColors = next;
-          await this.plugin.saveSettings();
-        })(); });
-      });
       return;
     }
 
