@@ -644,7 +644,7 @@ def parse_vault_tasks(tasks_dir: Path):
             items.append({
                 "file": md,
                 "project": sub.name,
-                "section": fm.get("section") or fm.get("type") or "",
+                "section": fm.get("type") or fm.get("section") or "",
                 "priority": parse_priority_num(fm.get("priority", "")),
                 "completed": completed,
                 "title": fm.get("title") or md.stem,

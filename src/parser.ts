@@ -379,7 +379,7 @@ export async function loadVaultData(
       const status = normalizeStatusValue(fm.status);
       const completed = status === "Done" || status === "Canceled";
       const subfolderSection = segments.length > 2 ? segments[1] : "";
-      const section = String(fm.section ?? fm.type ?? subfolderSection ?? "").trim();
+      const section = String(fm.type ?? fm.section ?? subfolderSection ?? "").trim();
       if (section && !proj.sections.includes(section)) proj.sections.push(section);
 
       const content = await app.vault.cachedRead(file);
@@ -435,7 +435,7 @@ export async function loadVaultData(
 
       const status = normalizeStatusValue(fm.status);
       const completed = status === "Done" || status === "Canceled";
-      const section = String(fm.section ?? fm.type ?? fm.task_type ?? "General").trim();
+      const section = String(fm.type ?? fm.section ?? fm.task_type ?? "General").trim();
       if (section && !proj.sections.includes(section)) proj.sections.push(section);
 
       const content = await app.vault.cachedRead(file);
@@ -695,13 +695,9 @@ export async function updateTaskType(app: App, task: PureTask, newType: string |
   if (!(file instanceof TFile) || !task.isYamlNote) return;
 
   await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-    const useSection = fm.section !== undefined && fm.type === undefined;
     if (newType && newType.trim()) {
-      if (useSection) {
-        fm.section = newType.trim();
-      } else {
-        fm.type = newType.trim();
-      }
+      fm.type = newType.trim();
+      delete fm.section;
     } else {
       delete fm.type;
       delete fm.section;
@@ -776,9 +772,8 @@ export async function createOrMergeTaskNote(
     if (existing) {
       await app.fileManager.processFrontMatter(existing, (fm: Record<string, unknown>) => {
         if (section) {
-          const useSection = fm.section !== undefined && fm.type === undefined;
-          if (useSection) fm.section = section;
-          else fm.type = section;
+          fm.type = section;
+          delete fm.section;
         }
         if (task.dueDate) fm.due = task.dueDate;
         if (task.dueTime) fm.due_time = task.dueTime;
@@ -813,7 +808,7 @@ export async function createOrMergeTaskNote(
   if (baseName !== finalTitle) {
     fmLines.push(`title: "${finalTitle.replace(/"/g, '\\"')}"`);
   }
-  if (section) fmLines.push(`section: ${section}`);
+  if (section) fmLines.push(`type: ${section}`);
   if (task.dueDate) fmLines.push(`due: ${task.dueDate}`);
   if (task.dueTime) fmLines.push(`due_time: "${task.dueTime}"`);
   if (task.recurrence) fmLines.push(`recurrence: ${task.recurrence}`);
@@ -882,10 +877,9 @@ export async function moveTask(
   }
 
   await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-    const useSection = fm.section !== undefined && fm.type === undefined;
     if (targetSection && targetSection !== "General") {
-      if (useSection) fm.section = targetSection;
-      else fm.type = targetSection;
+      fm.type = targetSection;
+      delete fm.section;
     } else {
       delete fm.section;
       delete fm.type;
@@ -934,7 +928,7 @@ export async function convertSectionToProject(
     const rel = file.path.slice(cleanSource.length + 1);
     const segments = rel.split("/");
     const subSec = segments.length > 1 ? segments[0] : "";
-    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim().toLowerCase();
+    const sec = String(fm.type ?? fm.section ?? subSec ?? "").trim().toLowerCase();
     return sec === targetLower;
   });
 
@@ -969,16 +963,15 @@ export async function moveSectionToProject(
     const rel = file.path.slice(cleanSource.length + 1);
     const segments = rel.split("/");
     const subSec = segments.length > 1 ? segments[0] : "";
-    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim().toLowerCase();
+    const sec = String(fm.type ?? fm.section ?? subSec ?? "").trim().toLowerCase();
     return sec === targetLower;
   });
 
   for (const file of matchingFiles) {
     await moveFileToFolder(app, file, cleanTarget);
     await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-      const useSection = fm.section !== undefined && fm.type === undefined;
-      if (useSection) fm.section = sectionName;
-      else fm.type = sectionName;
+      fm.type = sectionName;
+      delete fm.section;
     });
   }
 
@@ -1004,9 +997,8 @@ export async function moveProjectToColumn(
   for (const file of files) {
     await moveFileToFolder(app, file, cleanTarget);
     await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-      const useSection = fm.section !== undefined && fm.type === undefined;
-      if (useSection) fm.section = sourceProjectName;
-      else fm.type = sourceProjectName;
+      fm.type = sourceProjectName;
+      delete fm.section;
     });
   }
 
@@ -1095,7 +1087,7 @@ export async function convertSectionToTemplate(
     const rel = file.path.slice(cleanSource.length + 1);
     const segments = rel.split("/");
     const subSec = segments.length > 1 ? segments[0] : "";
-    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim().toLowerCase();
+    const sec = String(fm.type ?? fm.section ?? subSec ?? "").trim().toLowerCase();
     return sec === targetLower;
   });
 
@@ -1154,7 +1146,7 @@ export async function convertProjectToTemplate(
     const rel = file.path.slice(cleanSource.length + 1);
     const segments = rel.split("/");
     const subSec = segments.length > 1 ? segments[0] : "";
-    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim();
+    const sec = String(fm.type ?? fm.section ?? subSec ?? "").trim();
     const title = String(fm.title ?? file.basename).trim();
     const content = await app.vault.cachedRead(file);
     const subtasks = parseBodySubtasks(content);

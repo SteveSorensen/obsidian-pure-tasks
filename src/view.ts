@@ -1318,7 +1318,7 @@ export class PureTasksView extends ItemView {
       "Grouping",
       this.groupMode,
       [
-        { val: "default", text: "Section" },
+        { val: "default", text: "Type" },
         { val: "none", text: "None" },
         { val: "status", text: "Status" },
         { val: "project", text: "Project" },
@@ -1335,7 +1335,7 @@ export class PureTasksView extends ItemView {
         this.swimlaneMode,
         [
           { val: "none", text: "None" },
-          { val: "section", text: "Type / Section" },
+          { val: "section", text: "Type" },
           { val: "project", text: "Project" },
           { val: "priority", text: "Priority" },
           { val: "tag", text: "Tag" },
@@ -2475,7 +2475,7 @@ export class PureTasksView extends ItemView {
     // Move (Project / Section)
     const moveBtn = acts.createEl("button", {
       cls: "pt-bulk-btn",
-      attr: { "aria-label": "Move to project", title: "Move to project or section" },
+      attr: { "aria-label": "Move to project", title: "Move to project or type" },
     });
     moveBtn.disabled = count === 0;
     const moveIco = moveBtn.createSpan({ cls: "pt-bulk-ico" });
@@ -3896,7 +3896,7 @@ export class PureTasksView extends ItemView {
 
     addHeader("", undefined, "pt-col-done");
     addHeader("Task", "title");
-    addHeader("Project / Section", "project");
+    addHeader("Project / Type", "project");
     addHeader("Due Date", "dueDate");
     addHeader("Recurrence");
     addHeader("Priority", "priority");

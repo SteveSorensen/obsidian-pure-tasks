@@ -286,7 +286,7 @@ export async function extractTasksFromBrainDump(
   const systemPrompt = `You extract actionable tasks from a user's brain dump for an Obsidian task manager.
 Today's date is ${today}.
 Available Projects: ${JSON.stringify(projectNames)} (default to "Inbox" if unsure).
-Available Types/Sections: ${JSON.stringify(context.types)} (use "" if none fits).
+Available Types: ${JSON.stringify(context.types)} (use "" if none fits).
 Available Tags: ${JSON.stringify(context.tags)} (only use relevant tags, or [] if none).
 Priority scale: 4 = Critical, 3 = High, 2 = Medium, 1 = Low, 0 = Someday/None.
 Recurrence syntax examples: "every day", "every week", "every weekday", "every 2 weeks on mon, thu", "every month", "every year", "every! 3 months" (from completion), optional "until YYYY-MM-DD".
@@ -390,7 +390,7 @@ Keep noteContent concise, accurate, and directly useful (no YAML frontmatter, no
 Note Context:
 - Title: ${task.title}
 - Project: ${task.projectName}
-- Type / Section: ${task.section || "None"}
+- Type: ${task.section || "None"}
 - Priority: ${task.priority}
 - Due Date: ${task.dueDate || "None"}
 - Current Tags: ${JSON.stringify(task.tags)}
@@ -453,7 +453,7 @@ export async function generateFilterFromPrompt(
 ): Promise<SavedFilter> {
   const systemPrompt = `Convert a natural-language task filter request into a structured SavedFilter JSON object.
 Available Projects: ${JSON.stringify(context.projects)}
-Available Types/Sections: ${JSON.stringify(context.types)}
+Available Types: ${JSON.stringify(context.types)}
 Available Tags: ${JSON.stringify(context.tags)}
 Available Custom YAML Keys: ${JSON.stringify(context.yamlKeys)}
 
