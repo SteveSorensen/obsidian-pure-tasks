@@ -194,7 +194,7 @@ export class PureSearchModal extends Modal {
 
     this.doneToggleBtn = top.createEl("button", {
       cls: "pt-spotlight-done-btn",
-      text: "Done",
+      text: "Include Completed",
       attr: {
         type: "button",
         title: "Include Done & Canceled tasks",
@@ -208,16 +208,12 @@ export class PureSearchModal extends Modal {
       this.inputEl.focus();
     });
 
-    top.createSpan({ cls: "pt-spotlight-kbd", text: "ESC" });
-
     // Results body
     this.listEl = shell.createDiv({ cls: "pt-spotlight-list" });
 
-    // Quiet footer with keyboard & token hints
+    // Quiet footer with keyboard navigation hint / match count
     const footer = shell.createDiv({ cls: "pt-spotlight-footer" });
     this.footerCountEl = footer.createSpan({ cls: "pt-spotlight-footer-left" });
-    const hints = footer.createSpan({ cls: "pt-spotlight-footer-hints" });
-    hints.setText("Tokens: p4 · today · overdue · #Project · /Type · @tag");
 
     this.inputEl.addEventListener("input", () => {
       this.query = this.inputEl.value;

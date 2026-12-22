@@ -3661,10 +3661,13 @@ export class PureTasksView extends ItemView {
 
     const renderTrigger = () => {
       wrap.empty();
-      const btn = wrap.createEl("button", { cls: "pt-inline-add-btn" });
+      const label = this.filter.kind === "active" ? "Add item" : "Add task";
+      const btn = wrap.createEl("button", {
+        cls: "pt-inline-add-btn",
+        attr: { type: "button", title: label, "aria-label": label },
+      });
       const ico = btn.createSpan({ cls: "pt-inline-add-ico" });
       setIcon(ico, "plus");
-      btn.createSpan({ text: this.filter.kind === "active" ? "Add item" : "Add task" });
       btn.addEventListener("click", () => renderEditor());
     };
 

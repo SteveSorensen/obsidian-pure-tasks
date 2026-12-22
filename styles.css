@@ -2564,24 +2564,23 @@ body.is-mobile .pt-nav-add-btn svg {
 :is(.pure-tasks-root, .modal-container .modal) .pt-inline-add-btn{
   display: inline-flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   align-self: flex-start;
-  gap: 8px;
-  padding: 6px 6px;
-  height: auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: none;
   background: transparent;
   box-shadow: none;
   color: var(--text-muted);
-  font-size: calc(var(--pt-base) * 0.9);
-  font-weight: 400;
   cursor: pointer;
-  border-radius: 6px;
-  transition: color 0.12s ease;
+  border-radius: 7px;
+  transition: color 0.12s ease, background-color 0.12s ease;
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-inline-add-btn:hover{
   color: var(--pt-accent);
+  background: var(--pt-surface-hover);
 }
 
 .pt-inline-add-ico {
@@ -2670,10 +2669,14 @@ body.is-mobile .pt-nav-add-btn svg {
 }
 
 .pt-empty-today-title {
-  font-size: var(--pt-text-heading);
-  font-weight: 500;
-  color: var(--text-muted);
-  letter-spacing: -0.01em;
+  font-family: "New York", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  font-size: calc(var(--pt-base) * 1.45);
+  font-weight: 400;
+  font-style: italic;
+  color: color-mix(in srgb, var(--text-normal) 72%, var(--text-muted));
+  letter-spacing: 0.015em;
+  line-height: 1.3;
+  margin-top: 2px;
 }
 
 .pt-empty-today-add {
@@ -5266,7 +5269,7 @@ body.is-mobile .pure-tasks-root .pt-row-sel-cb {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 16px;
+  padding: 12px 48px 12px 16px;
   border-bottom: 1px solid color-mix(in srgb, var(--background-modifier-border) 65%, transparent);
 }
 
