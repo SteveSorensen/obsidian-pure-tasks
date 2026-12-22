@@ -335,6 +335,7 @@ export interface PureTasksSettings {
   showCompleted: boolean;
   showUnassignedColumn: boolean;
   autoTitleCase: boolean;
+  showTodayEmptyArt: boolean;
   theme: PureThemeId;
   accentColor: string;
   monochromeSidebar: boolean;
@@ -364,6 +365,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   showCompleted: false,
   showUnassignedColumn: true,
   autoTitleCase: true,
+  showTodayEmptyArt: true,
   theme: "moonstone",
   accentColor: "#3f4a5a",
   monochromeSidebar: true,

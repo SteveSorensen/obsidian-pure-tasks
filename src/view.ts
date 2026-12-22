@@ -24,6 +24,7 @@ import {
   TaskStatus,
   ViewFilter,
 } from "./types";
+import { TODAY_EMPTY_ART_DATA_URL } from "./todayEmptyArt";
 import {
   addChecklistItem,
   convertProjectToTemplate,
@@ -3034,8 +3035,7 @@ export class PureTasksView extends ItemView {
     }
 
     if (list.length === 0 && !(this.layout === "board" && this.groupMode === "status")) {
-      bodyEl.createDiv({ cls: "pt-empty", text: "All clear here." });
-      this.renderInlineAddTask(bodyEl, this.getDefaultAddContext());
+      this.renderEmptyState(bodyEl);
       return;
     }
 
@@ -4282,10 +4282,33 @@ export class PureTasksView extends ItemView {
     }
   }
 
+  private renderEmptyState(bodyEl: HTMLElement): void {
+    if (
+      this.filter.kind === "smart" &&
+      this.filter.smart === "today" &&
+      this.plugin.settings.showTodayEmptyArt !== false
+    ) {
+      const wrap = bodyEl.createDiv({ cls: "pt-empty pt-empty-today" });
+      wrap.createEl("img", {
+        cls: "pt-empty-today-art",
+        attr: {
+          src: TODAY_EMPTY_ART_DATA_URL,
+          alt: "All clear for today",
+          draggable: "false",
+        },
+      });
+      wrap.createDiv({ cls: "pt-empty-today-title", text: "All clear for today." });
+      const addWrap = wrap.createDiv({ cls: "pt-empty-today-add" });
+      this.renderInlineAddTask(addWrap, this.getDefaultAddContext());
+      return;
+    }
+    bodyEl.createDiv({ cls: "pt-empty", text: "All clear here." });
+    this.renderInlineAddTask(bodyEl, this.getDefaultAddContext());
+  }
+
   private renderTableView(bodyEl: HTMLElement, list: PureTask[]): void {
     if (list.length === 0) {
-      bodyEl.createDiv({ cls: "pt-empty", text: "All clear here." });
-      this.renderInlineAddTask(bodyEl, this.getDefaultAddContext());
+      this.renderEmptyState(bodyEl);
       return;
     }
 

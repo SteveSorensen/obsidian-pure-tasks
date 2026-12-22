@@ -24,6 +24,8 @@ export class PureTasksSettingTab extends PluginSettingTab {
       this.plugin.settings.includeProjectTodoFolders = Boolean(value);
     } else if (key === "autoTitleCase") {
       this.plugin.settings.autoTitleCase = Boolean(value);
+    } else if (key === "showTodayEmptyArt") {
+      this.plugin.settings.showTodayEmptyArt = Boolean(value);
     } else if (key === "aiProvider") {
       const nextProvider = value as AiProvider;
       this.plugin.settings.aiProvider = nextProvider;
@@ -80,6 +82,15 @@ export class PureTasksSettingTab extends PluginSettingTab {
         control: {
           type: "toggle",
           key: "autoTitleCase",
+          defaultValue: true,
+        },
+      },
+      {
+        name: "Show Today completion artwork",
+        desc: "Display a mountain illustration when all tasks for Today are completed.",
+        control: {
+          type: "toggle",
+          key: "showTodayEmptyArt",
           defaultValue: true,
         },
       },

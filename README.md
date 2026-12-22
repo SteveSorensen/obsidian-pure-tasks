@@ -1,6 +1,6 @@
 # Pure Tasks
 
-A calm, plain-text YAML task manager for Obsidian. Organize Markdown task notes into projects, types, recurring schedules, saved filters, multiple layouts, a random task picker wheel, and bulk overdue rescheduling—with optional desktop-only AI tools and macOS Apple Reminders sync.
+A calm, plain-text YAML task manager for Obsidian. Organize Markdown task notes into projects, types, recurring schedules, saved filters, multiple layouts, a random task picker wheel, and bulk overdue rescheduling—with optional desktop-only AI tools.
 
 ![Pure Tasks Upcoming List View](assets/upcoming-list-view.png)
 
@@ -98,10 +98,6 @@ Configure your own API key in **Settings > Pure Tasks > AI Power Features** (**G
 - **AI Quick Tasks:** Paste unstructured notes and split them into YAML tasks mapped to your vault's real projects, types, priorities, dates, and recurrences.
 - **Ask AI (Task Detail Modal):** Context-aware assistant with one-click chips (**Fill in description**, **Suggest sub-tasks**, **Suggest tags**) plus a free-text prompt box.
 - **AI Tag Suggestions & AI Filter:** Suggest relevant existing vault tags or generate a saved YAML filter from plain English.
-
-## Two-Way Apple Reminders Sync (macOS)
-
-Sync Pure Tasks two-way with Apple Reminders using the included macOS EventKit companion script (`sync/sync_today_to_reminders.py`), defaulting to a dedicated `Pure Tasks` Reminders list with automatic vault Git sync support.
 
 ## Quick Add & Recurrence Syntax
 

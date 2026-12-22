@@ -2644,6 +2644,42 @@ body.is-mobile .pt-nav-add-btn svg {
   font-size: calc(var(--pt-base) * 0.933);
 }
 
+.pt-empty-today {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 24px 36px;
+  gap: 10px;
+}
+
+.pt-empty-today-art {
+  width: 100%;
+  max-width: 600px;
+  height: auto;
+  display: block;
+  mix-blend-mode: multiply;
+  user-select: none;
+  pointer-events: none;
+}
+
+.theme-dark .pt-empty-today-art {
+  filter: invert(1) contrast(0.92);
+  mix-blend-mode: screen;
+  opacity: 0.82;
+}
+
+.pt-empty-today-title {
+  font-size: var(--pt-text-heading);
+  font-weight: 500;
+  color: var(--text-muted);
+  letter-spacing: -0.01em;
+}
+
+.pt-empty-today-add {
+  margin-top: 4px;
+}
+
 .pt-mobile-only { display: none; }
 
 /* Task Detail Modal */
