@@ -732,7 +732,7 @@ export class TaskDetailModal extends Modal {
       ? task.dueTime
         ? `${formatHumanDate(task.dueDate)} · ${task.dueTime}`
         : formatHumanDate(task.dueDate)
-      : "No date";
+      : "No Date";
     dateBtn.createSpan({
       cls: task.dueDate ? (isOverdue ? "pt-meta-overdue" : isToday ? "pt-meta-today" : "") : "pt-detail-muted",
       text: dateText,
@@ -779,13 +779,18 @@ export class TaskDetailModal extends Modal {
       menu.showAtMouseEvent(e);
     });
 
-    // 4. Priority (0 - 4 with colored circle)
+    // 4. Priority (0 - 4 with colored circle, or empty if unset)
     const prioField = rightPane.createDiv({ cls: "pt-detail-field" });
     prioField.createDiv({ cls: "pt-detail-label", text: "Priority" });
     const prioBtn = prioField.createEl("button", { cls: "pt-detail-row-btn" });
-    const prioDot = prioBtn.createSpan({ cls: `pt-detail-prio-dot pt-check-p${task.priority}` });
+    const prioDot = prioBtn.createSpan({
+      cls: `pt-detail-prio-dot ${task.hasPriority ? `pt-check-p${task.priority}` : "pt-check-p0"}`,
+    });
     prioDot.setText("");
-    prioBtn.createSpan({ text: PRIORITY_LABELS[task.priority] });
+    prioBtn.createSpan({
+      cls: task.hasPriority ? "" : "pt-detail-placeholder",
+      text: task.hasPriority ? PRIORITY_LABELS[task.priority] : "None",
+    });
     prioBtn.addEventListener("click", (e) => {
       const menu = new Menu();
       for (const lvl of [4, 3, 2, 1, 0] as PriorityLevel[]) {
@@ -793,9 +798,21 @@ export class TaskDetailModal extends Modal {
           item
             .setTitle(PRIORITY_LABELS[lvl])
             .setIcon("circle-dot")
-            .setChecked(task.priority === lvl)
+            .setChecked(Boolean(task.hasPriority) && task.priority === lvl)
             .onClick(() => { void (async () => {
               await updateTaskPriority(this.app, task, lvl);
+              await this.reloadTask();
+            })(); })
+        );
+      }
+      if (task.hasPriority) {
+        menu.addSeparator();
+        menu.addItem((item) =>
+          item
+            .setTitle("Clear priority")
+            .setIcon("x")
+            .onClick(() => { void (async () => {
+              await updateTaskPriority(this.app, task, null);
               await this.reloadTask();
             })(); })
         );
@@ -984,8 +1001,8 @@ export class TaskDetailModal extends Modal {
     const presets: Array<{ label: string; sub: string; icon: string; color: string; date: string | null }> = [
       { label: "Today", sub: SHORT_DAYS[parseDateISO(today).getDay()], icon: "calendar-check-2", color: "#299438", date: today },
       { label: "Tomorrow", sub: SHORT_DAYS[parseDateISO(tomorrow).getDay()], icon: "sun", color: "#eb8909", date: tomorrow },
-      { label: "Next week", sub: formatShortPresetDate(nextMon), icon: "calendar-arrow-up", color: "#7856c2", date: nextMon },
-      { label: "Next weekend", sub: formatShortPresetDate(nextSat), icon: "sofa", color: "#246fe0", date: nextSat },
+      { label: "Next Week", sub: formatShortPresetDate(nextMon), icon: "calendar-arrow-up", color: "#7856c2", date: nextMon },
+      { label: "Next Weekend", sub: formatShortPresetDate(nextSat), icon: "sofa", color: "#246fe0", date: nextSat },
       { label: "No Date", sub: "", icon: "ban", color: "var(--text-muted)", date: null },
     ];
 

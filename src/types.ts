@@ -93,7 +93,8 @@ export interface PureTask {
   dueDate: string | null; // YYYY-MM-DD
   dueTime: string | null; // HH:MM
   recurrence: string | null; // e.g., "every day", "every 6 months"
-  priority: PriorityLevel; // 4 = Critical, 3 = High, 2 = Medium, 1 = Low, 0 = Someday
+  priority: PriorityLevel;
+  hasPriority?: boolean; // 4 = Critical, 3 = High, 2 = Medium, 1 = Low, 0 = Someday
   tags: string[];
   notes: string[];
   subtasks: PureSubtask[];

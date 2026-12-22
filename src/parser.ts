@@ -390,6 +390,7 @@ export async function loadVaultData(
       const dueTime = fm.due_time ? String(fm.due_time).trim() : null;
       const recurrence = fm.recurrence ? String(fm.recurrence).trim() : null;
       const priority = parsePriorityValue(fm.priority);
+      const hasPriority = fm.priority !== undefined && fm.priority !== null && String(fm.priority).trim() !== "";
       const tags = normalizeTagsField(fm.tags);
       const title = fm.title ? String(fm.title).trim() : file.basename;
 
@@ -407,6 +408,7 @@ export async function loadVaultData(
         dueTime,
         recurrence,
         priority,
+        hasPriority,
         tags,
         notes,
         subtasks,
@@ -455,6 +457,7 @@ export async function loadVaultData(
         dueTime: fm.due_time ? String(fm.due_time).trim() : null,
         recurrence: fm.recurrence ? String(fm.recurrence).trim() : null,
         priority: parsePriorityValue(fm.priority),
+        hasPriority: fm.priority !== undefined && fm.priority !== null && String(fm.priority).trim() !== "",
         tags: normalizeTagsField(fm.tags),
         notes: [],
         subtasks,
@@ -569,12 +572,16 @@ export async function updateTaskStatus(app: App, task: PureTask, status: TaskSta
   });
 }
 
-export async function updateTaskPriority(app: App, task: PureTask, priority: PriorityLevel): Promise<void> {
+export async function updateTaskPriority(app: App, task: PureTask, priority: PriorityLevel | null): Promise<void> {
   const file = app.vault.getAbstractFileByPath(task.filePath);
   if (!(file instanceof TFile) || !task.isYamlNote) return;
 
   await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-    fm.priority = formatPriorityValue(priority);
+    if (priority === null) {
+      delete fm.priority;
+    } else {
+      fm.priority = formatPriorityValue(priority);
+    }
   });
 }
 

@@ -722,12 +722,12 @@ export class PureTasksView extends ItemView {
     };
 
     if (!proj.isInbox) {
-      addAction("pencil", "Rename project", () => {
+      addAction("pencil", "Rename Project", () => {
         this.openRenameProjectModal(proj);
       });
     }
 
-    addAction("palette", "Customize icon & color", () => {
+    addAction("palette", "Customize Icon & Color", () => {
       new ProjectStyleModal(this.app, this.plugin, proj).open();
     });
 
@@ -755,7 +755,7 @@ export class PureTasksView extends ItemView {
     );
     if (!proj.isInbox && otherProjects.length > 0) {
       pop.createDiv({ cls: "pt-col-pop-sep" });
-      pop.createDiv({ cls: "pt-col-pop-heading", text: "Move as Type into" });
+      pop.createDiv({ cls: "pt-col-pop-heading", text: "Move as Type Into" });
       for (const target of otherProjects) {
         addAction(target.icon || "hash", target.name, async () => {
           const moved = await moveProjectToColumn(
@@ -872,7 +872,7 @@ export class PureTasksView extends ItemView {
     );
     if (otherProjects.length > 0) {
       pop.createDiv({ cls: "pt-col-pop-sep" });
-      pop.createDiv({ cls: "pt-col-pop-heading", text: "Move to project" });
+      pop.createDiv({ cls: "pt-col-pop-heading", text: "Move to Project" });
       for (const target of otherProjects) {
         addAction(target.icon || "hash", target.name, async () => {
           const moved = await moveSectionToProject(
@@ -1123,7 +1123,6 @@ export class PureTasksView extends ItemView {
 
     for (const p of nonInboxProjects) {
       const active = this.filter.kind === "project" && this.filter.folderPath === p.folderPath;
-      const isFav = favProjPaths.has(p.folderPath);
       const row = projList.createDiv({ cls: `pt-nav-item pt-proj-row ${active ? "is-active" : ""}` });
 
       const ico = row.createSpan({ cls: "pt-nav-ico" });
@@ -1131,26 +1130,6 @@ export class PureTasksView extends ItemView {
       if (!active) ico.style.color = p.color;
 
       row.createSpan({ cls: "pt-nav-name", text: p.name });
-
-      const starBtn = row.createEl("button", {
-        cls: `pt-proj-edit-btn pt-fl-star ${isFav ? "is-fav" : ""}`,
-        attr: { title: isFav ? "Remove from Favorites" : "Add to Favorites", "aria-label": `Favorite ${p.name}` },
-      });
-      setIcon(starBtn, "star");
-      starBtn.addEventListener("click", (e) => { void (async () => {
-        e.stopPropagation();
-        await this.toggleProjectFavorite(p.folderPath);
-      })(); });
-
-      const styleBtn = row.createEl("button", {
-        cls: "pt-proj-edit-btn",
-        attr: { title: "Customize icon & color", "aria-label": `Customize ${p.name}` },
-      });
-      setIcon(styleBtn, "palette");
-      styleBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        new ProjectStyleModal(this.app, this.plugin, p).open();
-      });
 
       if (p.openCount > 0) {
         row.createSpan({ cls: "pt-nav-count", text: String(p.openCount) });
@@ -1258,12 +1237,12 @@ export class PureTasksView extends ItemView {
 
     addOption("calendar-check-2", "Today", formatHumanDate(today), today);
     addOption("sun", "Tomorrow", formatHumanDate(tomorrow), tomorrow);
-    addOption("calendar-days", "Next week", formatHumanDate(nextMon), nextMon);
-    addOption("sofa", "Next weekend", formatHumanDate(nextSat), nextSat);
+    addOption("calendar-days", "Next Week", formatHumanDate(nextMon), nextMon);
+    addOption("sofa", "Next Weekend", formatHumanDate(nextSat), nextSat);
 
     pop.createDiv({ cls: "pt-col-pop-sep" });
     const pickRow = pop.createDiv({ cls: "pt-resched-pick-row" });
-    const pickLbl = pickRow.createSpan({ cls: "pt-resched-pick-lbl", text: "Pick date" });
+    const pickLbl = pickRow.createSpan({ cls: "pt-resched-pick-lbl", text: "Pick Date" });
     pickLbl.setAttr("aria-hidden", "true");
     const dateInput = pickRow.createEl("input", {
       cls: "pt-resched-date-input",
@@ -1277,7 +1256,7 @@ export class PureTasksView extends ItemView {
     });
 
     pop.createDiv({ cls: "pt-col-pop-sep" });
-    addOption("x", "Clear due dates", "", null);
+    addOption("x", "Clear Due Dates", "", null);
 
     const popRect = pop.getBoundingClientRect();
     const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
@@ -1469,7 +1448,11 @@ export class PureTasksView extends ItemView {
 
     // New Template button
     if (this.filter.kind === "templates") {
-      const newTplBtn = actions.createEl("button", { cls: "pt-btn pt-btn-primary", text: "+ New Template" });
+      const newTplBtn = actions.createEl("button", {
+        cls: "pt-icon-btn pt-header-icon-btn",
+        attr: { title: "New template", "aria-label": "New template" },
+      });
+      setIcon(newTplBtn, "plus");
       newTplBtn.addEventListener("click", () => {
         this.creatingTemplate = !this.creatingTemplate;
         this.render();
@@ -1611,7 +1594,7 @@ export class PureTasksView extends ItemView {
       pop.createDiv({ cls: "pt-pop-heading", text: "Appearance" });
 
       const monoRow = pop.createDiv({ cls: "pt-pop-row" });
-      monoRow.createSpan({ cls: "pt-pop-label", text: "Monochrome sidebar" });
+      monoRow.createSpan({ cls: "pt-pop-label", text: "Monochrome Sidebar" });
       const monoToggle = monoRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
       monoToggle.checked = Boolean(this.plugin.settings.monochromeSidebar);
       monoToggle.addEventListener("change", () => { void (async () => {
@@ -1727,7 +1710,7 @@ export class PureTasksView extends ItemView {
 
     // Completed tasks toggle
     const compRow = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
-    compRow.createSpan({ cls: "pt-pop-label", text: "Completed tasks" });
+    compRow.createSpan({ cls: "pt-pop-label", text: "Completed Tasks" });
     const toggle = compRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
     toggle.checked = this.plugin.settings.showCompleted;
     toggle.addEventListener("change", () => { void (async () => {
@@ -1787,7 +1770,7 @@ export class PureTasksView extends ItemView {
       );
 
       const unassRow = pop.createDiv({ cls: "pt-pop-row" });
-      unassRow.createSpan({ cls: "pt-pop-label", text: "Show unassigned column" });
+      unassRow.createSpan({ cls: "pt-pop-label", text: "Show Unassigned Column" });
       const unassToggle = unassRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
       unassToggle.checked = this.plugin.settings.showUnassignedColumn !== false;
       unassToggle.addEventListener("change", () => { void (async () => {
@@ -1924,7 +1907,7 @@ export class PureTasksView extends ItemView {
       this.priorityFilter !== "all"
     ) {
       const resetWrap = pop.createDiv({ cls: "pt-pop-reset-wrap" });
-      const resetBtn = resetWrap.createEl("button", { cls: "pt-btn pt-pop-reset", text: "Reset all" });
+      const resetBtn = resetWrap.createEl("button", { cls: "pt-btn pt-pop-reset", text: "Reset All" });
       resetBtn.addEventListener("click", () => {
         this.sortMode = "default";
         this.sortAsc = true;
@@ -2234,12 +2217,10 @@ export class PureTasksView extends ItemView {
     const fltHeadActs = fltHead.createDiv({ cls: "pt-fl-head-acts" });
     if (isAiEnabled(this.plugin.settings)) {
       const aiFltBtn = fltHeadActs.createEl("button", {
-        cls: "pt-btn pt-fl-add-btn",
-        attr: { title: "Generate a filter from plain English" },
+        cls: "pt-icon-btn pt-header-icon-btn",
+        attr: { title: "AI Filter — generate a filter from plain English", "aria-label": "AI Filter" },
       });
-      const aiIco = aiFltBtn.createSpan({ cls: "pt-btn-ico" });
-      setIcon(aiIco, "sparkles");
-      aiFltBtn.createSpan({ text: "AI Filter" });
+      setIcon(aiFltBtn, "sparkles");
       aiFltBtn.addEventListener("click", () => {
         new AiFilterPromptModal(this.app, this.plugin, this.projects, this.tasks, (draft) => {
           this.openFilterEditor(draft);
@@ -2247,9 +2228,10 @@ export class PureTasksView extends ItemView {
       });
     }
     const addFltBtn = fltHeadActs.createEl("button", {
-      cls: "pt-btn pt-btn-primary pt-fl-add-btn",
-      text: "+ New Filter",
+      cls: "pt-icon-btn pt-header-icon-btn",
+      attr: { title: "New filter", "aria-label": "New filter" },
     });
+    setIcon(addFltBtn, "plus");
     addFltBtn.addEventListener("click", () => this.openFilterEditor(null));
 
     const savedFilters = this.plugin.settings.savedFilters || [];
@@ -3132,7 +3114,7 @@ export class PureTasksView extends ItemView {
       } else if (this.groupMode === "project") {
         groupKey = t.projectName;
       } else if (this.groupMode === "priority") {
-        groupKey = PRIORITY_LABELS[t.priority];
+        groupKey = t.hasPriority ? PRIORITY_LABELS[t.priority] : "No Priority";
       } else if (this.groupMode === "dueDate") {
         groupKey = t.dueDate ? formatHumanDate(t.dueDate) : "No Date";
       } else {
@@ -3445,7 +3427,11 @@ export class PureTasksView extends ItemView {
       } else if (this.swimlaneMode === "priority") {
         const k = String(t.priority);
         if (!laneMap.has(k)) {
-          laneMap.set(k, { key: k, label: PRIORITY_LABELS[t.priority], targetPriority: t.priority });
+          laneMap.set(k, {
+            key: k,
+            label: t.hasPriority ? PRIORITY_LABELS[t.priority] : "No Priority",
+            targetPriority: t.priority,
+          });
         }
       } else if (this.swimlaneMode === "tag") {
         if (t.tags.length === 0) {
@@ -4409,18 +4395,22 @@ export class PureTasksView extends ItemView {
 
       const tdPrio = tr.createEl("td", { cls: "pt-col-prio" });
       if (task.isYamlNote) {
-        const sel = tdPrio.createEl("select", { cls: `pt-table-prio pt-prio-sel-${task.priority}` });
+        const sel = tdPrio.createEl("select", {
+          cls: `pt-table-prio ${task.hasPriority ? `pt-prio-sel-${task.priority}` : "pt-prio-sel-empty"}`,
+        });
+        const emptyOpt = sel.createEl("option", { text: "", attr: { value: "" } });
+        if (!task.hasPriority) emptyOpt.selected = true;
         for (const lvl of [4, 3, 2, 1, 0] as PriorityLevel[]) {
           const opt = sel.createEl("option", { text: PRIORITY_LABELS[lvl], attr: { value: String(lvl) } });
-          if (task.priority === lvl) opt.selected = true;
+          if (task.hasPriority && task.priority === lvl) opt.selected = true;
         }
         sel.addEventListener("change", () => { void (async () => {
-          const val = Number(sel.value) as PriorityLevel;
+          const val = sel.value === "" ? null : (Number(sel.value) as PriorityLevel);
           await updateTaskPriority(this.app, task, val);
           await this.refresh();
         })(); });
       } else {
-        tdPrio.setText(PRIORITY_LABELS[task.priority]);
+        tdPrio.setText(task.hasPriority ? PRIORITY_LABELS[task.priority] : "");
       }
 
       const tdAct = tr.createEl("td", { cls: "pt-col-actions" });
@@ -4542,6 +4532,7 @@ export class PureTasksView extends ItemView {
 
       const applyOffset = (x: number) => {
         currentX = x;
+        rowHost.toggleClass("is-swipe-active", x < 0);
         row.style.transform = x === 0 ? "" : `translateX(${x}px)`;
       };
 
@@ -4675,9 +4666,14 @@ export class PureTasksView extends ItemView {
       cls: `pt-check pt-check-p${task.priority} ${task.completed ? "is-checked" : ""}`,
       attr: {
         "aria-label": `Complete ${task.title}`,
-        title: `${PRIORITY_LABELS[task.priority]} (right-click to change)`,
+        title: task.hasPriority
+          ? `${PRIORITY_LABELS[task.priority]} (right-click to change)`
+          : "No priority (right-click to set)",
       },
     });
+    if (task.completed) {
+      setIcon(cb, "check");
+    }
     cb.addEventListener("click", (e) => { void (async () => {
       e.stopPropagation();
       await toggleTaskComplete(this.app, task, this.plugin.settings.tasksFolder);
@@ -4718,10 +4714,14 @@ export class PureTasksView extends ItemView {
       this.openTaskEditor(task);
     });
 
-    // Clean inline metadata row (dates, recurrence, and subtask counter)
+    // Clean inline metadata row (subtask counter on left, date flush-right)
     const hasMeta = Boolean(task.dueDate || task.recurrence || task.subtasks.length > 0);
     if (hasMeta) {
       const meta = rowMain.createDiv({ cls: "pt-row-meta" });
+
+      if (task.subtasks.length > 0) {
+        this.renderSubtaskToggle(meta, task, bodyEl);
+      }
 
       if (task.dueDate) {
         const dateCls = isOverdue ? "pt-meta-overdue" : isToday ? "pt-meta-today" : "pt-meta-date";
@@ -4729,13 +4729,13 @@ export class PureTasksView extends ItemView {
           cls: `pt-meta-chip ${dateCls}`,
           attr: { title: "Click to reschedule" },
         });
-        const label = formatHumanDate(task.dueDate);
-        dateBtn.createSpan({ text: task.dueTime ? `${label} · ${task.dueTime}` : label });
         if (task.recurrence) {
           const recIco = dateBtn.createSpan({ cls: "pt-pill-ico pt-rec-ico" });
           setIcon(recIco, "repeat-2");
           dateBtn.setAttr("title", `Repeats ${task.recurrence} — click to reschedule`);
         }
+        const label = formatHumanDate(task.dueDate);
+        dateBtn.createSpan({ text: task.dueTime ? `${label} · ${task.dueTime}` : label });
         dateBtn.addEventListener("click", (e) => this.showDateMenu(e, task));
       } else if (task.recurrence) {
         const recSpan = meta.createSpan({ cls: "pt-meta-chip pt-meta-date" });
@@ -4743,16 +4743,12 @@ export class PureTasksView extends ItemView {
         setIcon(recIco, "repeat-2");
         recSpan.createSpan({ text: task.recurrence });
       }
-
-      if (task.subtasks.length > 0) {
-        this.renderSubtaskToggle(meta, task, bodyEl);
-      }
     }
 
     // Compact interactive visible properties (configurable in View -> Properties)
     const visibleProps = this.plugin.settings.visibleProperties || [];
     if (visibleProps.length > 0) {
-      const showPriority = visibleProps.includes("priority");
+      const showPriority = visibleProps.includes("priority") && Boolean(task.hasPriority);
       const showStatus = visibleProps.includes("status");
       const showProject = visibleProps.includes("project");
       const showType = visibleProps.includes("section") && Boolean(task.section);

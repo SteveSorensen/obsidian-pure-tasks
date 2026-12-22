@@ -270,7 +270,7 @@ export class PureSearchModal extends Modal {
       items.push({
         id: `recent::${rv.key}`,
         kind: "nav",
-        section: "Recently viewed",
+        section: "Recently Viewed",
         label: rv.label,
         icon: rv.icon,
         rightLabel: rv.category,
@@ -309,8 +309,8 @@ export class PureSearchModal extends Modal {
     items.push({
       id: "act-add",
       kind: "action",
-      section: "Quick actions",
-      label: "Add new task",
+      section: "Quick Actions",
+      label: "Add New Task",
       icon: "plus",
       onSelect: () => {
         this.close();
@@ -321,8 +321,8 @@ export class PureSearchModal extends Modal {
       items.push({
         id: "act-random-picker",
         kind: "action",
-        section: "Quick actions",
-        label: "Pick a random task",
+        section: "Quick Actions",
+        label: "Pick a Random Task",
         icon: "dices",
         onSelect: () => {
           this.close();
@@ -331,16 +331,16 @@ export class PureSearchModal extends Modal {
       });
     }
     const layouts: Array<{ mode: LayoutMode; label: string; icon: string }> = [
-      { mode: "list", label: "Switch to List layout", icon: "list" },
-      { mode: "board", label: "Switch to Board layout", icon: "columns-3" },
-      { mode: "calendar", label: "Switch to Calendar layout", icon: "calendar" },
-      { mode: "table", label: "Switch to Table layout", icon: "table-2" },
+      { mode: "list", label: "Switch to List Layout", icon: "list" },
+      { mode: "board", label: "Switch to Board Layout", icon: "columns-3" },
+      { mode: "calendar", label: "Switch to Calendar Layout", icon: "calendar" },
+      { mode: "table", label: "Switch to Table Layout", icon: "table-2" },
     ];
     for (const l of layouts) {
       items.push({
         id: `act-layout-${l.mode}`,
         kind: "action",
-        section: "Quick actions",
+        section: "Quick Actions",
         label: l.label,
         icon: l.icon,
         onSelect: () => {
@@ -523,7 +523,7 @@ export class PureSearchModal extends Modal {
         }
       }
 
-      for (const nav of this.buildZeroStateItems().filter((x) => x.section !== "Recently viewed")) {
+      for (const nav of this.buildZeroStateItems().filter((x) => x.section !== "Recently Viewed")) {
         if (nav.label.toLowerCase().includes(plainQuery)) {
           items.push({ ...nav, section: "Templates & Commands" });
         }
@@ -585,7 +585,7 @@ export class PureSearchModal extends Modal {
           attr: {
             type: "button",
             "aria-label": `Complete ${task.title}`,
-            title: PRIORITY_LABELS[task.priority],
+            title: task.hasPriority ? PRIORITY_LABELS[task.priority] : "No priority",
           },
         });
         cb.addEventListener("click", (e) => {

@@ -65,7 +65,7 @@ export class RandomTaskPickerModal extends Modal {
   private lastWinnerId: string | null = null;
   private currentRotation = 0;
   private isSpinning = false;
-  private spinTimer: number | null = null;
+  private spinRafId: number | null = null;
 
   private poolCountEl!: HTMLElement;
   private filterToggleBtn!: HTMLButtonElement;
@@ -190,9 +190,9 @@ export class RandomTaskPickerModal extends Modal {
 
   onClose(): void {
     this.closeProjMenu();
-    if (this.spinTimer !== null) {
-      window.clearTimeout(this.spinTimer);
-      this.spinTimer = null;
+    if (this.spinRafId !== null) {
+      window.cancelAnimationFrame(this.spinRafId);
+      this.spinRafId = null;
     }
     this.contentEl.empty();
   }
@@ -301,7 +301,7 @@ export class RandomTaskPickerModal extends Modal {
     const scopePills = scopeRow.createDiv({ cls: "pt-picker-pills" });
     const anyDateBtn = scopePills.createEl("button", {
       cls: `pt-picker-pill ${!this.todayOnly ? "is-active" : ""}`,
-      text: "Any date",
+      text: "Any Date",
       attr: { type: "button" },
     });
     anyDateBtn.addEventListener("click", () => {
@@ -321,7 +321,7 @@ export class RandomTaskPickerModal extends Modal {
     });
     const noRecBtn = scopePills.createEl("button", {
       cls: `pt-picker-pill ${this.excludeRecurring ? "is-active" : ""}`,
-      text: "Exclude recurring",
+      text: "Exclude Recurring",
       attr: { type: "button" },
     });
     noRecBtn.addEventListener("click", () => {
@@ -558,12 +558,14 @@ export class RandomTaskPickerModal extends Modal {
     const jitter = (Math.random() - 0.5) * Math.min(sliceDeg * 0.45, 14);
     const desiredMod = (360 - ((sliceCenterFromTop + jitter) % 360) + 360) % 360;
 
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const currentMod = ((this.currentRotation % 360) + 360) % 360;
     const delta = (desiredMod - currentMod + 360) % 360;
-    const extraSpins = 5 * 360;
-    this.currentRotation += extraSpins + delta;
+    const extraSpins = (reducedMotion ? 2 : 5) * 360;
+    const startRot = this.currentRotation;
+    const targetRot = startRot + extraSpins + delta;
+    this.currentRotation = targetRot;
 
-    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     this.isSpinning = true;
     this.winner = null;
     this.hubBtn.addClass("is-disabled");
@@ -571,10 +573,13 @@ export class RandomTaskPickerModal extends Modal {
     if (hubInner) hubInner.setText("…");
     this.renderResult();
 
-    this.wheelRotatorEl.toggleClass("is-spinning", !reducedMotion);
-    this.wheelRotatorEl.setCssProps({ "--pt-wheel-deg": `${this.currentRotation.toFixed(2)}deg` });
+    const applyAngle = (deg: number) => {
+      this.wheelRotatorEl.setCssStyles({ transform: `rotate(${deg.toFixed(2)}deg)` });
+    };
 
     const finish = () => {
+      this.spinRafId = null;
+      applyAngle(targetRot);
       this.isSpinning = false;
       this.winner = chosen;
       this.hubBtn.removeClass("is-disabled");
@@ -582,11 +587,22 @@ export class RandomTaskPickerModal extends Modal {
       this.renderResult();
     };
 
-    if (reducedMotion) {
-      finish();
-    } else {
-      this.spinTimer = window.setTimeout(finish, 3150);
-    }
+    const durationMs = reducedMotion ? 1600 : 3100;
+    const startTime = performance.now();
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      // Smooth quartic ease-out (fast initial spin, gradual realistic deceleration)
+      const eased = 1 - Math.pow(1 - t, 4);
+      const angle = startRot + (targetRot - startRot) * eased;
+      applyAngle(angle);
+      if (t < 1) {
+        this.spinRafId = window.requestAnimationFrame(step);
+      } else {
+        finish();
+      }
+    };
+    this.spinRafId = window.requestAnimationFrame(step);
   }
 
   private renderResult(): void {
@@ -643,10 +659,12 @@ export class RandomTaskPickerModal extends Modal {
     });
 
     const meta = info.createDiv({ cls: "pt-picker-result-meta" });
-    const prioSpan = meta.createSpan({
-      cls: `pt-card-prop pt-prop-priority is-prio-${task.priority}`,
-    });
-    prioSpan.createSpan({ cls: "pt-card-prop-val", text: PRIORITY_LABELS[task.priority] });
+    if (task.hasPriority) {
+      const prioSpan = meta.createSpan({
+        cls: `pt-card-prop pt-prop-priority is-prio-${task.priority}`,
+      });
+      prioSpan.createSpan({ cls: "pt-card-prop-val", text: PRIORITY_LABELS[task.priority] });
+    }
 
     const stSpan = meta.createSpan({ cls: "pt-card-prop pt-prop-status" });
     stSpan.setCssProps({ "--pt-prop-color": STATUS_COLORS[task.status] });
