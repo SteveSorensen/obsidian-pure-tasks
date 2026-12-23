@@ -4181,7 +4181,7 @@ body.is-mobile .pt-row {
   gap: 13px;
 }
 
-body.is-mobile .pt-row:not(.is-card):not(:has(.pt-subtasks)) {
+body.is-mobile .pt-row:not(.is-card):not(.is-expanded) {
   align-items: center;
 }
 
@@ -4197,8 +4197,8 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) button.pt-check {
   margin-top: max(0px, calc((var(--pt-text-body) * 1.42 - 22px) / 2));
 }
 
-body.is-mobile .pt-row:not(.is-card):not(:has(.pt-subtasks)) button.pt-check,
-body.is-mobile .pt-row:not(.is-card):not(:has(.pt-subtasks)) button.pt-row-sel-cb {
+body.is-mobile .pt-row:not(.is-card):not(.is-expanded) button.pt-check,
+body.is-mobile .pt-row:not(.is-card):not(.is-expanded) button.pt-row-sel-cb {
   margin-top: 0;
 }
 

@@ -5,7 +5,7 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
 ## Code & Obsidian Review Standards
 
 - **Clean Build Required**: `npm run build` (`tsc -noEmit -skipLibCheck && node esbuild.config.mjs production`) must pass with zero errors before deploying.
-- **Zero `!important` in `styles.css`**: Never use `!important`. Scope overrides cleanly under `.pure-tasks-root` (e.g., `.pure-tasks-root button.pt-my-btn`) to beat Obsidian default button/input styles.
+- **Zero `!important` or `:has()` in `styles.css`**: Never use `!important` or `:has()`. Scope overrides cleanly under `.pure-tasks-root` (e.g., `.pure-tasks-root button.pt-my-btn`) and use explicit state classes instead of `:has()`.
 - **Explicit CSS Transitions**: Never use `transition: all`. Always name explicit properties and respect `@media (prefers-reduced-motion: reduce)`.
 - **Obsidian DOM Helpers**: Avoid direct `.style.*` assignments in new TypeScript code; prefer `setCssProps`, `setCssStyles`, and CSS classes.
 - **Async Event Handlers**: Wrap async DOM event listeners in `() => { void (async () => { ... })(); }` to prevent unhandled promise lint warnings.

@@ -1,4 +1,4 @@
-import { App, Menu, Modal, Notice, setIcon } from "obsidian";
+import { App, Menu, Notice, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { aiAssignStoresToItems, isAiEnabled } from "./ai";
 import {
@@ -66,50 +66,6 @@ export function createInitialShoppingState(): ShoppingViewState {
     focusPantrySearch: false,
     draggingItem: null,
   };
-}
-
-class AddStoreModal extends Modal {
-  private onSubmit: (name: string) => Promise<void>;
-
-  constructor(app: App, onSubmit: (name: string) => Promise<void>) {
-    super(app);
-    this.onSubmit = onSubmit;
-  }
-
-  onOpen(): void {
-    const { contentEl, modalEl } = this;
-    contentEl.empty();
-    modalEl.addClass("pt-modal", "pt-shop-store-modal");
-    contentEl.createEl("h2", { text: "Add Store" });
-
-    const input = contentEl.createEl("input", {
-      cls: "pt-shop-modal-input",
-      attr: { type: "text", placeholder: "e.g. Trader Joe's, Target, Sprouts..." },
-    });
-
-    const footer = contentEl.createDiv({ cls: "pt-modal-footer" });
-    const cancel = footer.createEl("button", { cls: "pt-btn", text: "Cancel", attr: { type: "button" } });
-    cancel.addEventListener("click", () => this.close());
-
-    const submit = footer.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Create Store", attr: { type: "button" } });
-    const doSave = () => {
-      void (async () => {
-        const val = input.value.trim();
-        if (!val) return;
-        this.close();
-        await this.onSubmit(val);
-      })();
-    };
-    submit.addEventListener("click", doSave);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        doSave();
-      }
-    });
-
-    window.setTimeout(() => input.focus(), 40);
-  }
 }
 
 function normKey(s: string): string {
