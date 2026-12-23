@@ -128,6 +128,7 @@ export function parseBodySubtasks(content: string): PureSubtask[] {
   const lines = content.split(/\r?\n/);
   const subtasks: PureSubtask[] = [];
   let inFrontmatter = false;
+  let currentHeading: string | undefined = undefined;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -139,12 +140,22 @@ export function parseBodySubtasks(content: string): PureSubtask[] {
       if (line.trim() === "---") inFrontmatter = false;
       continue;
     }
+    const h2 = line.match(/^##\s+(.+)$/);
+    if (h2) {
+      currentHeading = h2[1].trim();
+      continue;
+    }
+    if (/^#\s+/.test(line)) {
+      currentHeading = undefined;
+      continue;
+    }
     const m = line.match(CHECKBOX_RE);
     if (!m) continue;
     subtasks.push({
       lineNumber: i,
       completed: m[2].toLowerCase() === "x",
       title: m[3].trim(),
+      heading: currentHeading,
     });
   }
   return subtasks;
@@ -283,6 +294,9 @@ export async function loadVaultData(
   const tasksRoot = settings.tasksFolder.replace(/\/+$/, "");
   const templatesRoot = settings.templatesFolder.replace(/\/+$/, "");
   const activeRoot = settings.activeFolder.replace(/\/+$/, "");
+  const shoppingRoot = settings.enableShoppingModule
+    ? (settings.shoppingFolder || `${tasksRoot}/Shopping`).replace(/\/+$/, "")
+    : "";
 
   let colorIdx = 0;
   const ensureProject = (name: string, folderPath: string, isInbox = false): PureProject => {
@@ -311,7 +325,7 @@ export async function loadVaultData(
       .sort((a, b) => a.name.localeCompare(b.name));
 
     for (const folder of childFolders) {
-      if (folder.path === templatesRoot || folder.path === activeRoot) continue;
+      if (folder.path === templatesRoot || folder.path === activeRoot || (shoppingRoot && folder.path === shoppingRoot)) continue;
       const isInbox = folder.name.toLowerCase() === "inbox";
       ensureProject(folder.name, folder.path, isInbox);
     }
@@ -366,7 +380,7 @@ export async function loadVaultData(
       }
       const projectName = segments[0];
       const projectFolder = `${tasksRoot}/${projectName}`;
-      if (projectFolder === templatesRoot || projectFolder === activeRoot) continue;
+      if (projectFolder === templatesRoot || projectFolder === activeRoot || (shoppingRoot && projectFolder === shoppingRoot)) continue;
 
       const isInbox = projectName.toLowerCase() === "inbox";
       const proj = ensureProject(projectName, projectFolder, isInbox);
@@ -664,36 +678,33 @@ function splitFrontmatter(content: string): { frontmatter: string; body: string 
 /**
  * Reads the note body prose (excluding YAML frontmatter and checkbox sub-task lines).
  */
+/**
+ * Reads the full Markdown note body below YAML frontmatter as it really is (including headers and checkboxes).
+ */
 export async function readTaskNoteBody(app: App, task: PureTask): Promise<string> {
   const file = app.vault.getAbstractFileByPath(task.filePath);
   if (!(file instanceof TFile)) return "";
   const content = await app.vault.cachedRead(file);
   const { body } = splitFrontmatter(content);
-  const proseLines = body.split(/\r?\n/).filter((line) => !CHECKBOX_RE.test(line));
-  return proseLines.join("\n").trim();
+  return body.trim();
 }
 
 /**
- * Updates the note body prose while preserving YAML frontmatter and all checkbox sub-task lines.
+ * Updates the full Markdown note body below YAML frontmatter verbatim, preserving headers and checkbox positions.
  */
 export async function writeTaskNoteBody(app: App, task: PureTask, newBody: string): Promise<void> {
   const file = app.vault.getAbstractFileByPath(task.filePath);
   if (!(file instanceof TFile)) return;
   const content = await app.vault.read(file);
-  const { frontmatter, body } = splitFrontmatter(content);
-  const checkboxLines = body.split(/\r?\n/).filter((line) => CHECKBOX_RE.test(line));
+  const { frontmatter } = splitFrontmatter(content);
   const cleanBody = newBody.trim();
-
-  const parts: string[] = [];
-  if (cleanBody) parts.push(cleanBody);
-  if (checkboxLines.length > 0) parts.push(checkboxLines.join("\n"));
 
   const prefix = frontmatter
     ? frontmatter.endsWith("\n")
       ? frontmatter
       : `${frontmatter}\n`
     : "";
-  const bodyBlock = parts.length > 0 ? `\n${parts.join("\n\n")}\n` : "\n";
+  const bodyBlock = cleanBody ? `\n${cleanBody}\n` : "\n";
   await app.vault.modify(file, `${prefix}${bodyBlock}`);
 }
 

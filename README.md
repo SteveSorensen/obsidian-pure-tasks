@@ -1,6 +1,8 @@
 # Pure Tasks
 
-A calm, plain-text YAML task manager for Obsidian. Organize Markdown task notes into projects, types, recurring schedules, saved filters, multiple layouts, a random task picker wheel, and bulk overdue rescheduling—with optional desktop-only AI tools.
+Pure Tasks is a clean, plain-text task manager for Obsidian that stores each task as its own Markdown note with YAML frontmatter. Organize work by project, task type, recurring schedule, and saved filters across list, board, calendar, and table views. Built-in workflow tools—including Global Spotlight search, bulk overdue rescheduling, a random task picker wheel, and optional desktop-only AI tools for natural-language task capture, subtask suggestions, and filter generation—help you manage backlogs without leaving your vault.
+
+[![Buy me a coffee](assets/buy-me-a-coffee.svg)](https://buymeacoffee.com/stevesorensen)
 
 ![Pure Tasks Upcoming List View](assets/upcoming-list-view.png)
 

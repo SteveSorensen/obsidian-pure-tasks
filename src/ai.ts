@@ -483,3 +483,81 @@ Return JSON:
     favorite: false,
   };
 }
+
+export interface AiShoppingSuggestion {
+  title: string;
+  store: string;
+  reason: string;
+  selected: boolean;
+}
+
+export async function aiBuildShoppingList(
+  settings: PureTasksSettings,
+  prompt: string,
+  context: {
+    stores: string[];
+    catalog: Array<{ title: string; department: string; defaultStore: string | null }>;
+    recentHistory: Array<{ date: string; item: string; store: string }>;
+    alreadyOnList: string[];
+  }
+): Promise<AiShoppingSuggestion[]> {
+  const today = todayISO();
+  const storeList = context.stores.length > 0 ? context.stores : ["Costco", "Kings", "Walmart", "Sam's"];
+  const systemPrompt = `You are a practical household grocery planner.
+Today's date is ${today}.
+Available stores: ${JSON.stringify(storeList)}
+Already on the active shopping list (do NOT duplicate these): ${JSON.stringify(context.alreadyOnList)}
+User's known staples catalog (prefer exact item names & defaultStore when relevant):
+${JSON.stringify(context.catalog.slice(0, 220))}
+Recent purchase history (most recent entries):
+${JSON.stringify(context.recentHistory.slice(-80))}
+
+Based on the user's request (and purchase cadence when they ask for usual/weekly/restock items), return a clean, practical shopping list assigned to the best store from Available stores (or "Unassigned" only if truly unclear).
+Keep reasons concise (3-7 words, e.g. "Usually bought every 7 days" or "For taco night").
+Return strict JSON:
+{
+  "items": [
+    { "title": "Organic Eggs", "store": "Costco", "reason": "Usually bought weekly" }
+  ]
+}`;
+
+  const res = await callAiJson<{
+    items?: Array<{ title?: string; store?: string; reason?: string }>;
+  }>(settings, systemPrompt, prompt.trim() || "Suggest my weekly restock list based on purchase history and staples.");
+
+  const existingLower = new Set(context.alreadyOnList.map((s) => s.toLowerCase().trim()));
+  const out: AiShoppingSuggestion[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of res.items ?? []) {
+    const title = String(raw.title ?? "").trim();
+    if (!title) continue;
+    const key = title.toLowerCase();
+    if (seen.has(key) || existingLower.has(key)) continue;
+    seen.add(key);
+    const store = String(raw.store ?? "").trim() || storeList[0] || "Unassigned";
+    const reason = String(raw.reason ?? "").trim();
+    out.push({ title, store, reason, selected: true });
+  }
+  return out;
+}
+
+export async function aiAssignStoresToItems(
+  settings: PureTasksSettings,
+  items: string[],
+  stores: string[],
+  catalogHints: Array<{ title: string; defaultStore: string | null }>
+): Promise<Record<string, string>> {
+  const systemPrompt = `Assign each grocery item to the single best store from this list: ${JSON.stringify(stores)}.
+Existing user store preferences for reference: ${JSON.stringify(catalogHints.filter((c) => c.defaultStore).slice(0, 120))}
+Use practical US grocery intuition (bulk/warehouse items -> Costco or Sam's, fresh everyday produce/specialty -> Kings, household/general -> Walmart or Costco).
+Return strict JSON:
+{ "assignments": { "Item Name": "Store Name" } }`;
+
+  const res = await callAiJson<{ assignments?: Record<string, string> }>(
+    settings,
+    systemPrompt,
+    `Assign stores for these items:\n${JSON.stringify(items)}`
+  );
+  return res.assignments ?? {};
+}

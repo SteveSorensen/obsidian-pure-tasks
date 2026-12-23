@@ -327,25 +327,108 @@ export class FilterEditorModal extends Modal {
               : undefined;
           const placeholder =
             rule.field === "type"
-              ? "e.g. Coding"
+              ? "Type & Enter..."
               : rule.field === "tags"
-              ? rule.operator === "contains_any" || rule.operator === "contains_all"
-                ? "e.g. Tools, House"
-                : "e.g. Later"
+              ? "Tag & Enter..."
+              : rule.field === "project"
+              ? "Project & Enter..."
               : rule.field === "title"
-              ? "Text to match..."
+              ? "Word & Enter..."
               : rule.field === "recurrence"
-              ? "e.g. week"
-              : "Value";
-          const valInput = row.createEl("input", {
-            cls: "pt-fm-input pt-rule-val",
-            attr: listId ? { type: "text", placeholder, list: listId } : { type: "text", placeholder },
-          });
-          valInput.value = rule.value ?? "";
-          valInput.addEventListener("input", () => {
-            this.rules[idx].value = valInput.value;
+              ? "Pattern & Enter..."
+              : "Value & Enter...";
+
+          const pillsBox = row.createDiv({ cls: "pt-fm-pills-box pt-rule-val" });
+          const parseValues = (raw: string | undefined): string[] =>
+            (raw ?? "")
+              .split(",")
+              .map((s) => (rule.field === "tags" ? s.trim().replace(/^#+/, "") : s.trim()))
+              .filter(Boolean);
+          let terms = parseValues(rule.value);
+
+          const syncValue = (draft = "") => {
+            const cleanDraft = rule.field === "tags" ? draft.trim().replace(/^#+/, "") : draft.trim();
+            const combined = cleanDraft
+              ? Array.from(new Set([...terms, cleanDraft]))
+              : terms;
+            this.rules[idx].value = combined.join(", ");
             updatePreview();
+          };
+
+          const renderPillsBox = (focusInput = false) => {
+            pillsBox.empty();
+            for (const term of terms) {
+              const pill = pillsBox.createSpan({ cls: "pt-fm-val-pill" });
+              pill.createSpan({ text: term });
+              const xBtn = pill.createEl("button", {
+                cls: "pt-fm-val-pill-rm",
+                text: "×",
+                attr: { type: "button", "aria-label": `Remove ${term}` },
+              });
+              xBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                terms = terms.filter((t) => t !== term);
+                syncValue();
+                renderPillsBox(true);
+              });
+            }
+
+            const valInput = pillsBox.createEl("input", {
+              cls: "pt-fm-pill-input",
+              attr: listId
+                ? { type: "text", placeholder: terms.length > 0 ? "Add..." : placeholder, list: listId }
+                : { type: "text", placeholder: terms.length > 0 ? "Add..." : placeholder },
+            });
+
+            const commitDraft = (refocus: boolean) => {
+              const raw = valInput.value;
+              const additions = parseValues(raw);
+              if (additions.length > 0) {
+                for (const a of additions) {
+                  if (!terms.some((t) => t.toLowerCase() === a.toLowerCase())) {
+                    terms.push(a);
+                  }
+                }
+                valInput.value = "";
+                syncValue();
+                renderPillsBox(refocus);
+              } else {
+                syncValue();
+              }
+            };
+
+            valInput.addEventListener("input", () => {
+              if (valInput.value.includes(",")) {
+                commitDraft(true);
+              } else {
+                syncValue(valInput.value);
+              }
+            });
+            valInput.addEventListener("keydown", (ev) => {
+              if (ev.key === "Enter" || ev.key === ",") {
+                ev.preventDefault();
+                ev.stopPropagation();
+                commitDraft(true);
+              } else if (ev.key === "Backspace" && !valInput.value && terms.length > 0) {
+                terms.pop();
+                syncValue();
+                renderPillsBox(true);
+              }
+            });
+            valInput.addEventListener("blur", () => {
+              commitDraft(false);
+            });
+
+            if (focusInput) {
+              window.setTimeout(() => valInput.focus(), 0);
+            }
+          };
+
+          pillsBox.addEventListener("click", () => {
+            pillsBox.querySelector<HTMLInputElement>(".pt-fm-pill-input")?.focus();
           });
+
+          renderPillsBox(false);
         }
       }
 
@@ -364,7 +447,7 @@ export class FilterEditorModal extends Modal {
     const addRuleBtn = contentEl.createEl("button", { cls: "pt-inline-add-btn" });
     const addIco = addRuleBtn.createSpan({ cls: "pt-inline-add-ico" });
     setIcon(addIco, "plus");
-    addRuleBtn.createSpan({ text: "Add rule" });
+    addRuleBtn.createSpan({ text: "Add Rule" });
     addRuleBtn.addEventListener("click", () => {
       this.rules.push({ field: "priority", operator: "has_priority" });
       this.renderModal();
@@ -415,6 +498,7 @@ export class FilterEditorModal extends Modal {
         { val: "project", text: "Project" },
         { val: "priority", text: "Priority" },
         { val: "dueDate", text: "Due Date" },
+        { val: "recurrence", text: "Recurrence" },
         { val: "tag", text: "Tag" },
       ],
       (v) => (this.defaultGroupMode = v as GroupMode | "")

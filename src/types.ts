@@ -47,6 +47,20 @@ export const DEFAULT_DATE_COLORS: DateColors = {
   upcoming: "#692fc2",
 };
 
+export interface SurfaceSettings {
+  trayColor: string;
+  trayFrameless: boolean;
+  sidebarColor: string;
+  sidebarFrameless: boolean;
+}
+
+export const DEFAULT_SURFACES: SurfaceSettings = {
+  trayColor: "",
+  trayFrameless: false,
+  sidebarColor: "",
+  sidebarFrameless: false,
+};
+
 export type WheelPaletteId = "decide" | "pastel" | "ocean" | "sunset" | "accent" | "mono";
 
 export const WHEEL_PALETTES: Record<Exclude<WheelPaletteId, "accent">, { label: string; colors: string[] }> = {
@@ -78,6 +92,7 @@ export interface PureSubtask {
   lineNumber: number;
   title: string;
   completed: boolean;
+  heading?: string;
 }
 
 export interface PureTask {
@@ -169,17 +184,19 @@ export type SmartViewType = "today" | "scheduled" | "all" | "inbox";
 export type LayoutMode = "list" | "board" | "calendar" | "table";
 export type CalendarSubView = "month" | "week" | "agenda" | "year";
 export type SortMode = "default" | "priority" | "dueDate" | "title";
-export type GroupMode = "default" | "none" | "project" | "priority" | "dueDate" | "tag" | "status";
+export type GroupMode = "default" | "none" | "project" | "priority" | "dueDate" | "tag" | "status" | "recurrence";
 export type SwimlaneMode = "none" | "section" | "project" | "priority" | "tag";
 export type DateFilterMode = "all" | "overdue" | "today" | "week" | "nodate";
 export type PriorityFilterMode = "all" | "4" | "3" | "2" | "1" | "0";
 
 export const BUILTIN_VISIBLE_PROPERTIES: Array<{ key: string; label: string }> = [
+  { key: "date", label: "Date" },
   { key: "priority", label: "Priority" },
   { key: "status", label: "Status" },
-  { key: "section", label: "Type" },
   { key: "project", label: "Project" },
+  { key: "section", label: "Type" },
   { key: "tags", label: "Tags" },
+  { key: "subtasks", label: "Subtasks" },
 ];
 
 export type FilterField =
@@ -329,6 +346,9 @@ export interface PureTasksSettings {
   tasksFolder: string;
   templatesFolder: string;
   activeFolder: string;
+  enableShoppingModule: boolean;
+  shoppingFolder: string;
+  shoppingRemindersListName: string;
   includeProjectTodoFolders: boolean;
   remindersSyncScript: string;
   remindersListName: string;
@@ -336,6 +356,7 @@ export interface PureTasksSettings {
   showUnassignedColumn: boolean;
   autoTitleCase: boolean;
   showTodayEmptyArt: boolean;
+  includeVaultTags?: boolean;
   theme: PureThemeId;
   accentColor: string;
   monochromeSidebar: boolean;
@@ -343,8 +364,10 @@ export interface PureTasksSettings {
   projectStyles: Record<string, ProjectStyle>;
   priorityColors: Record<PriorityLevel, string>;
   dateColors: DateColors;
+  surfaces: SurfaceSettings;
   wheelPalette: WheelPaletteId;
   visibleProperties: string[];
+  visiblePropertiesMigrated?: boolean;
   boardColWidth?: number;
   boardStretchToFill?: boolean;
   savedFilters: SavedFilter[];
@@ -359,6 +382,9 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   tasksFolder: "Pure Tasks",
   templatesFolder: "Pure Tasks/Templates",
   activeFolder: "Pure Tasks/Active",
+  enableShoppingModule: true,
+  shoppingFolder: "Pure Tasks/Shopping",
+  shoppingRemindersListName: "Shopping",
   includeProjectTodoFolders: true,
   remindersSyncScript: "/Users/Steve/GitHub/PureTasks/sync/sync_today_to_reminders.py",
   remindersListName: "Pure Tasks",
@@ -366,6 +392,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   showUnassignedColumn: true,
   autoTitleCase: true,
   showTodayEmptyArt: true,
+  includeVaultTags: false,
   theme: "moonstone",
   accentColor: "#3f4a5a",
   monochromeSidebar: true,
@@ -373,8 +400,10 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   projectStyles: {},
   priorityColors: { ...DEFAULT_PRIORITY_COLORS },
   dateColors: { ...DEFAULT_DATE_COLORS },
+  surfaces: { ...DEFAULT_SURFACES },
   wheelPalette: "decide",
-  visibleProperties: [],
+  visibleProperties: ["date", "subtasks"],
+  visiblePropertiesMigrated: true,
   boardColWidth: 280,
   boardStretchToFill: false,
   savedFilters: DEFAULT_SAVED_FILTERS.map((f) => ({ ...f, rules: f.rules.map((r) => ({ ...r })) })),
@@ -394,4 +423,5 @@ export type ViewFilter =
   | { kind: "templates" }
   | { kind: "dashboard" }
   | { kind: "completedDrilldown"; scope: "today" | "week" | "month" | "year" | "streak"; label: string }
+  | { kind: "shopping" }
   | { kind: "active"; filePath: string; name: string };

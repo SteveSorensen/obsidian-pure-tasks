@@ -488,7 +488,7 @@ export class PureSearchModal extends Modal {
             id: `tag::${tg}`,
             kind: "tag",
             section: "Filters & Tags",
-            label: `#${tg}`,
+            label: tg,
             icon: "tag",
             rightLabel: `${count} open`,
             onSelect: () => {

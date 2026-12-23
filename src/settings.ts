@@ -1,7 +1,84 @@
-import { App, DropdownComponent, Notice, PluginSettingTab, Setting, SettingDefinitionItem } from "obsidian";
+import { App, DropdownComponent, Modal, Notice, PluginSettingTab, Setting, SettingDefinitionItem, TFile } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { AiProvider, DEFAULT_AI_MODELS } from "./types";
 import { AiModelOption, isDesktopAiAvailable, listAvailableModels, testAiConnection } from "./ai";
+import { CATALOG_FILENAME, addCatalogItem, ensureShoppingFolder } from "./shopping";
+
+class ImportCatalogModal extends Modal {
+  private plugin: PureTasksPlugin;
+
+  constructor(app: App, plugin: PureTasksPlugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+
+  onOpen(): void {
+    const { contentEl, modalEl } = this;
+    contentEl.empty();
+    modalEl.addClass("pt-modal", "pt-shopping-ai-modal");
+
+    contentEl.createEl("h2", { text: "Import Pantry Staples" });
+    contentEl.createEl("p", {
+      cls: "pt-modal-sub",
+      text: "Load a .txt file or paste items (one per line). Existing items and @Store assignments are preserved.",
+    });
+
+    const fileRow = contentEl.createDiv({ cls: "pt-shop-ai-presets" });
+    const fileInput = fileRow.createEl("input", {
+      attr: { type: "file", accept: ".txt,.md,text/plain" },
+    });
+
+    const deptInput = contentEl.createEl("input", {
+      cls: "pt-shop-modal-input",
+      attr: { type: "text", placeholder: "Target aisle/section (default: General)", value: "General" },
+    });
+
+    const textarea = contentEl.createEl("textarea", {
+      cls: "pt-shop-ai-textarea",
+      attr: { rows: "8", placeholder: "Milk\nOrganic Eggs\nAvocado\n..." },
+    });
+
+    fileInput.addEventListener("change", () => {
+      const f = fileInput.files?.[0];
+      if (!f) return;
+      void f.text().then((txt) => {
+        textarea.value = txt;
+      });
+    });
+
+    const footer = contentEl.createDiv({ cls: "pt-modal-footer" });
+    const cancelBtn = footer.createEl("button", { cls: "pt-btn", text: "Cancel", attr: { type: "button" } });
+    cancelBtn.addEventListener("click", () => this.close());
+
+    const importBtn = footer.createEl("button", {
+      cls: "pt-btn pt-btn-primary",
+      text: "Import Items",
+      attr: { type: "button" },
+    });
+    importBtn.addEventListener("click", () => {
+      void (async () => {
+        const lines = textarea.value
+          .split(/\r?\n/)
+          .map((l) => l.replace(/^\s*-\s+(?:\[[ xX]\]\s+)?/, "").trim())
+          .filter((l) => l.length > 0 && !l.startsWith("#"));
+        if (lines.length === 0) {
+          new Notice("No items found to import.");
+          return;
+        }
+        const folder =
+          this.plugin.settings.shoppingFolder || `${this.plugin.settings.tasksFolder}/Shopping`;
+        const dept = deptInput.value.trim() || "General";
+        let added = 0;
+        for (const line of lines) {
+          const ok = await addCatalogItem(this.app, folder, line, dept, null);
+          if (ok) added++;
+        }
+        new Notice(`Imported ${added} new ${added === 1 ? "staple" : "staples"} into ${CATALOG_FILENAME}.`);
+        this.close();
+      })();
+    });
+  }
+}
 
 export class PureTasksSettingTab extends PluginSettingTab {
   plugin: PureTasksPlugin;
@@ -20,6 +97,13 @@ export class PureTasksSettingTab extends PluginSettingTab {
       this.plugin.settings.templatesFolder = String(value ?? "").trim() || "Pure Tasks/Templates";
     } else if (key === "activeFolder") {
       this.plugin.settings.activeFolder = String(value ?? "").trim() || "Pure Tasks/Active";
+    } else if (key === "enableShoppingModule") {
+      this.plugin.settings.enableShoppingModule = Boolean(value);
+      await this.plugin.saveSettings();
+      this.update();
+      return;
+    } else if (key === "shoppingFolder") {
+      this.plugin.settings.shoppingFolder = String(value ?? "").trim() || "Pure Tasks/Shopping";
     } else if (key === "includeProjectTodoFolders") {
       this.plugin.settings.includeProjectTodoFolders = Boolean(value);
     } else if (key === "autoTitleCase") {
@@ -94,6 +178,64 @@ export class PureTasksSettingTab extends PluginSettingTab {
           defaultValue: true,
         },
       },
+      {
+        name: "Enable Shopping module",
+        desc: "Show the Shopping view with per-store lists, Pantry catalog, and restock suggestions.",
+        control: {
+          type: "toggle",
+          key: "enableShoppingModule",
+          defaultValue: true,
+        },
+      },
+      ...(this.plugin.settings.enableShoppingModule
+        ? [
+            {
+              name: "Shopping folder",
+              desc: "Vault folder containing per-store shopping lists and _Catalog.md.",
+              control: {
+                type: "text" as const,
+                key: "shoppingFolder",
+                defaultValue: "Pure Tasks/Shopping",
+              },
+            },
+            {
+              name: "Pantry catalog",
+              desc: "Edit _Catalog.md (drives Plan Trip staples and @Store defaults) or import a .txt list.",
+              render: (setting: Setting) => {
+                setting
+                  .addButton((btn) =>
+                    btn
+                      .setButtonText("Open Catalog")
+                      .setCta()
+                      .onClick(() => {
+                        void (async () => {
+                          const folder = await ensureShoppingFolder(
+                            this.app,
+                            this.plugin.settings.shoppingFolder || `${this.plugin.settings.tasksFolder}/Shopping`
+                          );
+                          const catPath = `${folder}/${CATALOG_FILENAME}`;
+                          let file = this.app.vault.getAbstractFileByPath(catPath);
+                          if (!(file instanceof TFile)) {
+                            file = await this.app.vault.create(
+                              catPath,
+                              "## Produce\n- Apples\n- Bananas\n\n## Dairy & Eggs\n- Milk\n- Organic Eggs\n\n## Pantry\n- Bread\n"
+                            );
+                          }
+                          if (file instanceof TFile) {
+                            await this.app.workspace.getLeaf(false).openFile(file);
+                          }
+                        })();
+                      })
+                  )
+                  .addButton((btn) =>
+                    btn.setButtonText("Import List").onClick(() => {
+                      new ImportCatalogModal(this.app, this.plugin).open();
+                    })
+                  );
+              },
+            },
+          ]
+        : []),
     ];
 
     if (isDesktopAiAvailable()) {

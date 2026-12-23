@@ -15,7 +15,10 @@ export function openProjectTypePopover(opts: {
   onSelect: (project: PureProject, typeName: string) => void;
 }): () => void {
   const rect = opts.triggerEl?.getBoundingClientRect();
-  const pop = document.body.createDiv({ cls: "pt-col-popover pt-proj-picker-pop" });
+  const hostEl = (opts.triggerEl?.closest(".modal-container") as HTMLElement | null) ?? document.body;
+  const pop = hostEl.createDiv({ cls: "pt-col-popover pt-proj-picker-pop" });
+  pop.addEventListener("mousedown", (ev) => ev.stopPropagation());
+  pop.addEventListener("click", (ev) => ev.stopPropagation());
   pop.setCssProps({
     "--pt-accent": opts.accentColor || "#3f4a5a",
     "--pt-col-pop-left": `${Math.round(rect ? rect.left : opts.clientX)}px`,
@@ -104,6 +107,230 @@ export function openProjectTypePopover(opts: {
 
   filterInput.addEventListener("input", renderList);
   renderList();
+
+  const popRect = pop.getBoundingClientRect();
+  const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+  const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+  pop.setCssProps({
+    "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+    "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+  });
+
+  const onOutside = (ev: MouseEvent) => {
+    if (!pop.contains(ev.target as Node)) cleanup();
+  };
+  const onKey = (ev: KeyboardEvent) => {
+    if (ev.key === "Escape") {
+      ev.stopPropagation();
+      cleanup();
+    }
+  };
+  window.setTimeout(() => {
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKey);
+    filterInput.focus();
+  }, 0);
+
+  return cleanup;
+}
+
+export function getAllVaultTags(app: App): string[] {
+  const tagSet = new Set<string>();
+  for (const file of app.vault.getMarkdownFiles()) {
+    const cache = app.metadataCache.getFileCache(file);
+    if (!cache) continue;
+    const fmTags = cache.frontmatter?.tags ?? cache.frontmatter?.tag;
+    if (Array.isArray(fmTags)) {
+      for (const t of fmTags) {
+        const clean = String(t ?? "").trim().replace(/^#+/, "");
+        if (clean) tagSet.add(clean);
+      }
+    } else if (typeof fmTags === "string") {
+      for (const t of fmTags.split(/[,\s]+/)) {
+        const clean = t.trim().replace(/^#+/, "");
+        if (clean) tagSet.add(clean);
+      }
+    }
+    if (cache.tags) {
+      for (const tc of cache.tags) {
+        const clean = tc.tag.trim().replace(/^#+/, "");
+        if (clean) tagSet.add(clean);
+      }
+    }
+  }
+  return Array.from(tagSet).sort((a, b) => a.localeCompare(b));
+}
+
+export function openTagsPopover(opts: {
+  triggerEl: HTMLElement | null;
+  clientX: number;
+  clientY: number;
+  accentColor: string;
+  pureTasksTags: string[];
+  getVaultTags: () => string[];
+  includeFullVault: boolean;
+  onToggleIncludeFullVault: (val: boolean) => void;
+  selectedTags: string[];
+  onToggleTag: (tag: string, nextChecked: boolean) => void;
+  onClearTags?: () => void;
+  onClose?: () => void;
+}): () => void {
+  const rect = opts.triggerEl?.getBoundingClientRect();
+  const hostEl = (opts.triggerEl?.closest(".modal-container") as HTMLElement | null) ?? document.body;
+  const pop = hostEl.createDiv({ cls: "pt-col-popover pt-proj-picker-pop pt-tag-picker-pop" });
+  pop.addEventListener("mousedown", (ev) => ev.stopPropagation());
+  pop.addEventListener("click", (ev) => ev.stopPropagation());
+  pop.setCssProps({
+    "--pt-accent": opts.accentColor || "#3f4a5a",
+    "--pt-col-pop-left": `${Math.round(rect ? rect.left : opts.clientX)}px`,
+    "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : opts.clientY + 6)}px`,
+  });
+
+  const searchWrap = pop.createDiv({ cls: "pt-pp-search-wrap" });
+  const searchIco = searchWrap.createSpan({ cls: "pt-pp-search-ico" });
+  setIcon(searchIco, "search");
+  const filterInput = searchWrap.createEl("input", {
+    cls: "pt-pp-search",
+    attr: { type: "text", placeholder: "Filter or add tag...", "aria-label": "Filter or add tag" },
+  });
+
+  const listEl = pop.createDiv({ cls: "pt-pp-list" });
+  const footEl = pop.createDiv({ cls: "pt-tag-pop-foot" });
+
+  let includeVault = opts.includeFullVault;
+  let cachedVaultTags: string[] | null = null;
+  const selectedSet = new Set(opts.selectedTags);
+  const customAdded = new Set<string>();
+
+  let closed = false;
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("mousedown", onOutside);
+    document.removeEventListener("keydown", onKey);
+    pop.remove();
+    opts.onClose?.();
+  };
+
+  const getPool = (): string[] => {
+    const merged = new Set<string>([...opts.pureTasksTags, ...selectedSet, ...customAdded]);
+    if (includeVault) {
+      if (!cachedVaultTags) cachedVaultTags = opts.getVaultTags();
+      for (const t of cachedVaultTags) merged.add(t);
+    }
+    return Array.from(merged).sort((a, b) => a.localeCompare(b));
+  };
+
+  let topAction: (() => void) | null = null;
+
+  const renderFooter = () => {
+    footEl.empty();
+    const scopeBtn = footEl.createEl("button", {
+      cls: `pt-tag-pop-scope ${includeVault ? "is-on" : ""}`,
+      attr: { type: "button", "aria-pressed": String(includeVault) },
+    });
+    const dot = scopeBtn.createSpan({ cls: "pt-tag-pop-check" });
+    if (includeVault) setIcon(dot, "check");
+    scopeBtn.createSpan({ text: "Full Vault" });
+    scopeBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      includeVault = !includeVault;
+      opts.onToggleIncludeFullVault(includeVault);
+      renderAll();
+    });
+
+    if (selectedSet.size > 0 && opts.onClearTags) {
+      const clearBtn = footEl.createEl("button", {
+        cls: "pt-tag-pop-clear",
+        text: "Clear",
+        attr: { type: "button" },
+      });
+      clearBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        selectedSet.clear();
+        opts.onClearTags?.();
+        renderAll();
+      });
+    }
+  };
+
+  const renderList = () => {
+    listEl.empty();
+    topAction = null;
+    const rawQ = filterInput.value.trim().replace(/^#+/, "");
+    const q = rawQ.toLowerCase();
+    const pool = getPool();
+    const matches = q ? pool.filter((tg) => tg.toLowerCase().includes(q)) : pool;
+    const exactExists = Boolean(rawQ) && pool.some((tg) => tg.toLowerCase() === q);
+
+    if (rawQ && !exactExists) {
+      const addNew = () => {
+        customAdded.add(rawQ);
+        selectedSet.add(rawQ);
+        opts.onToggleTag(rawQ, true);
+        filterInput.value = "";
+        renderAll();
+        filterInput.focus();
+      };
+      topAction = addNew;
+      const createBtn = listEl.createEl("button", {
+        cls: "pt-col-pop-item pt-tag-pop-create",
+        attr: { type: "button" },
+      });
+      const pIco = createBtn.createSpan({ cls: "pt-col-pop-ico" });
+      setIcon(pIco, "plus");
+      createBtn.createSpan({ cls: "pt-col-pop-lbl", text: `Add "${rawQ}"` });
+      createBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        addNew();
+      });
+    }
+
+    for (const tg of matches) {
+      const isChecked = selectedSet.has(tg);
+      const toggleThis = () => {
+        const nextChecked = !selectedSet.has(tg);
+        if (nextChecked) selectedSet.add(tg);
+        else selectedSet.delete(tg);
+        opts.onToggleTag(tg, nextChecked);
+        renderAll();
+      };
+      if (!topAction) topAction = toggleThis;
+
+      const btn = listEl.createEl("button", {
+        cls: `pt-col-pop-item ${isChecked ? "is-selected" : ""}`,
+        attr: { type: "button" },
+      });
+      btn.createSpan({ cls: "pt-col-pop-lbl", text: tg });
+      if (isChecked) {
+        const chk = btn.createSpan({ cls: "pt-pp-check" });
+        setIcon(chk, "check");
+      }
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        toggleThis();
+      });
+    }
+
+    if (matches.length === 0 && !rawQ) {
+      listEl.createDiv({ cls: "pt-pp-empty", text: "No tags yet — type to add one" });
+    }
+  };
+
+  const renderAll = () => {
+    renderList();
+    renderFooter();
+  };
+
+  filterInput.addEventListener("input", renderList);
+  filterInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      topAction?.();
+    }
+  });
+  renderAll();
 
   const popRect = pop.getBoundingClientRect();
   const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
@@ -257,32 +484,35 @@ export class QuickAddModal extends Modal {
       const tIco = tagsBtn.createSpan({ cls: "pt-qp-ico" });
       setIcon(tIco, "tag");
       tagsBtn.createSpan({
-        text: this.pickedTags.size > 0 ? Array.from(this.pickedTags).map((t) => `#${t}`).join(" ") : "Tags",
+        text: this.pickedTags.size > 0 ? Array.from(this.pickedTags).join(", ") : "Tags",
       });
       tagsBtn.addEventListener("click", (e) => {
-        const menu = new Menu();
-        if (this.vaultTags.length === 0) {
-          menu.addItem((item) => item.setTitle("No existing tags").setDisabled(true));
-        } else {
-          for (const tg of this.vaultTags.slice(0, 25)) {
-            menu.addItem((item) =>
-              item
-                .setTitle(`#${tg}`)
-                .setChecked(this.pickedTags.has(tg))
-                .onClick(() => {
-                  if (this.pickedTags.has(tg)) this.pickedTags.delete(tg);
-                  else this.pickedTags.add(tg);
-                  renderPills();
-                  updatePreview();
-                })
-            );
-          }
-        }
-        if (this.pickedTags.size > 0) {
-          menu.addSeparator();
-          menu.addItem((item) => item.setTitle("Clear tags").setIcon("x").onClick(() => { this.pickedTags.clear(); renderPills(); updatePreview(); }));
-        }
-        menu.showAtMouseEvent(e);
+        e.stopPropagation();
+        openTagsPopover({
+          triggerEl: tagsBtn,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+          pureTasksTags: this.vaultTags,
+          getVaultTags: () => getAllVaultTags(this.app),
+          includeFullVault: Boolean(this.plugin.settings.includeVaultTags),
+          onToggleIncludeFullVault: (val) => {
+            this.plugin.settings.includeVaultTags = val;
+            void this.plugin.saveSettings();
+          },
+          selectedTags: Array.from(this.pickedTags),
+          onToggleTag: (tg, nextChecked) => {
+            if (nextChecked) this.pickedTags.add(tg);
+            else this.pickedTags.delete(tg);
+            renderPills();
+            updatePreview();
+          },
+          onClearTags: () => {
+            this.pickedTags.clear();
+            renderPills();
+            updatePreview();
+          },
+        });
       });
 
       // Project / Type pill

@@ -626,7 +626,7 @@ def parse_frontmatter(text: str) -> dict:
 
 def parse_vault_tasks(tasks_dir: Path):
     items = []
-    skip_dirs = {"Templates", "Active"}
+    skip_dirs = {"Templates", "Active", "Shopping"}
     for sub in sorted(tasks_dir.iterdir()):
         if not sub.is_dir() or sub.name in skip_dirs or sub.name.startswith("."):
             continue
@@ -747,6 +747,52 @@ def complete_in_obsidian(item: dict, tasks_dir: Path):
     append_completion_history(tasks_dir, item, today)
 
 
+def rename_in_obsidian(item: dict, new_name: str) -> bool:
+    old_path: Path = item["file"]
+    if not old_path.exists():
+        return False
+
+    new_title = new_name.strip()
+    if not new_title:
+        return False
+
+    new_base = sanitize_filename(new_title)
+    target = old_path.parent / f"{new_base}.md"
+    if target != old_path:
+        counter = 2
+        while target.exists():
+            target = old_path.parent / f"{new_base} {counter}.md"
+            counter += 1
+        old_path.rename(target)
+        item["file"] = target
+
+    # Update YAML `title:` only if it already exists or if the filename had to be sanitized
+    text = item["file"].read_text(encoding="utf-8")
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        end_idx = -1
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                end_idx = i
+                break
+        if end_idx != -1:
+            safe_title = new_title.replace('"', '\\"')
+            replaced_title = False
+            for i in range(1, end_idx):
+                if re.match(r"^title\s*:", lines[i], re.I):
+                    lines[i] = f'title: "{safe_title}"'
+                    replaced_title = True
+                    break
+            if not replaced_title and new_base != new_title:
+                lines.insert(end_idx, f'title: "{safe_title}"')
+                replaced_title = True
+            if replaced_title:
+                item["file"].write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    item["title"] = new_title
+    return True
+
+
 def reschedule_in_obsidian(item: dict, new_due: str, new_time: str = None):
     text = item["file"].read_text(encoding="utf-8")
     lines = text.splitlines()
@@ -783,11 +829,278 @@ def reschedule_in_obsidian(item: dict, new_due: str, new_time: str = None):
     item["file"].write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+SHOPPING_HISTORY_FILENAME = ".puretasks-shopping-history.json"
+SHOPPING_CHECKBOX_RE = re.compile(r"^(\s*)-\s+\[([ xX])\]\s+(.*)$")
+SHOPPING_CATALOG_RE = re.compile(r"^\s*(?:-\s+(?:\[[ xX]\]\s+)?)?(.*?)(?:\s+@([^\s@][^@]*?))?\s*$")
+
+
+def _norm_shop_key(s: str) -> str:
+    return re.sub(r"\s+", " ", s.strip().lower())
+
+
+def parse_shopping_catalog_stores(shopping_dir: Path) -> dict:
+    """Return { normalized_item_title -> default_store_name } from _Catalog.md."""
+    cat_file = shopping_dir / "_Catalog.md"
+    mapping = {}
+    if not cat_file.exists():
+        return mapping
+    in_fm = False
+    for idx, line in enumerate(cat_file.read_text(encoding="utf-8").splitlines()):
+        s = line.strip()
+        if idx == 0 and s == "---":
+            in_fm = True
+            continue
+        if in_fm:
+            if s == "---":
+                in_fm = False
+            continue
+        if not s.startswith("- "):
+            continue
+        m = SHOPPING_CATALOG_RE.match(s)
+        if not m:
+            continue
+        title = (m.group(1) or "").strip()
+        store = (m.group(2) or "").strip()
+        if title and store:
+            mapping[_norm_shop_key(title)] = store
+    return mapping
+
+
+def record_shopping_purchase(tasks_dir: Path, title: str, store: str, today: str):
+    hist_path = tasks_dir / SHOPPING_HISTORY_FILENAME
+    entries = []
+    if hist_path.exists():
+        try:
+            raw = json.loads(hist_path.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                entries = raw
+        except Exception:
+            entries = []
+    key = _norm_shop_key(title)
+    if not any(e.get("date") == today and _norm_shop_key(str(e.get("item", ""))) == key for e in entries):
+        entries.append({"date": today, "item": title, "store": store})
+        hist_path.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+
+
+def parse_shopping_stores(shopping_dir: Path):
+    """Return (open_by_key, store_names_by_lower) from Pure Tasks/Shopping/*.md."""
+    open_by_key = {}
+    store_names = {}
+    if not shopping_dir.exists():
+        return open_by_key, store_names
+    for md in sorted(shopping_dir.glob("*.md")):
+        if md.stem.startswith("_"):
+            continue
+        store = md.stem
+        store_names[store.lower()] = store
+        lines = md.read_text(encoding="utf-8").splitlines()
+        in_fm = False
+        for idx, line in enumerate(lines):
+            if idx == 0 and line.strip() == "---":
+                in_fm = True
+                continue
+            if in_fm:
+                if line.strip() == "---":
+                    in_fm = False
+                continue
+            m = SHOPPING_CHECKBOX_RE.match(line)
+            if not m:
+                continue
+            completed = m.group(2).lower() == "x"
+            title = m.group(3).strip()
+            if not title or completed:
+                continue
+            key = _norm_shop_key(title)
+            if key not in open_by_key:
+                open_by_key[key] = {
+                    "title": title,
+                    "store": store,
+                    "file": md,
+                    "line": idx,
+                }
+    return open_by_key, store_names
+
+
+def add_shopping_item_obsidian(shopping_dir: Path, title: str, store: str):
+    shopping_dir.mkdir(parents=True, exist_ok=True)
+    target = shopping_dir / f"{store}.md"
+    key = _norm_shop_key(title)
+    if not target.exists():
+        target.write_text(f"- [ ] {title}\n", encoding="utf-8")
+        return
+    lines = target.read_text(encoding="utf-8").splitlines()
+    for i, line in enumerate(lines):
+        m = SHOPPING_CHECKBOX_RE.match(line)
+        if m and _norm_shop_key(m.group(3)) == key:
+            if m.group(2).lower() == "x":
+                lines[i] = f"- [ ] {title}"
+                target.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
+            return
+    while lines and not lines[-1].strip():
+        lines.pop()
+    lines.append(f"- [ ] {title}")
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def mark_shopping_item_completed_obsidian(item: dict, tasks_dir: Path, today: str) -> bool:
+    md: Path = item["file"]
+    if not md.exists():
+        return False
+    lines = md.read_text(encoding="utf-8").splitlines()
+    key = _norm_shop_key(item["title"])
+    for i, line in enumerate(lines):
+        m = SHOPPING_CHECKBOX_RE.match(line)
+        if m and m.group(2) == " " and _norm_shop_key(m.group(3)) == key:
+            lines[i] = f"{m.group(1)}- [x] {m.group(3).strip()}"
+            md.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
+            record_shopping_purchase(tasks_dir, item["title"], item["store"], today)
+            return True
+    return False
+
+
+def rename_shopping_item_obsidian(item: dict, new_title: str) -> bool:
+    md: Path = item["file"]
+    if not md.exists():
+        return False
+    lines = md.read_text(encoding="utf-8").splitlines()
+    key = _norm_shop_key(item["title"])
+    for i, line in enumerate(lines):
+        m = SHOPPING_CHECKBOX_RE.match(line)
+        if m and m.group(2) == " " and _norm_shop_key(m.group(3)) == key:
+            lines[i] = f"{m.group(1)}- [ ] {new_title}"
+            md.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
+            item["title"] = new_title
+            return True
+    return False
+
+
+def sync_shopping(tasks_dir: Path, shopping_list_name: str, sync_state: dict, today: str) -> str:
+    shopping_dir = tasks_dir / "Shopping"
+    shopping_dir.mkdir(parents=True, exist_ok=True)
+    shop_synced: dict = sync_state.get("shopping_synced_ids", {})
+
+    state = run_bridge("read", {"listName": shopping_list_name})
+    catalog_stores = parse_shopping_catalog_stores(shopping_dir)
+    obs_open, store_names = parse_shopping_stores(shopping_dir)
+
+    # 1. Pull completed reminders -> mark [x] in Obsidian + log purchase history
+    completed_ids = []
+    pulled_done = 0
+    for r in state.get("completed", []):
+        rid = r["id"]
+        completed_ids.append(rid)
+        names_to_try = []
+        if r.get("name"):
+            names_to_try.append(r["name"].strip())
+        prev = shop_synced.get(rid)
+        if isinstance(prev, dict) and prev.get("title"):
+            names_to_try.append(prev["title"])
+        for nm in names_to_try:
+            k = _norm_shop_key(nm)
+            obs_item = obs_open.get(k)
+            if obs_item and mark_shopping_item_completed_obsidian(obs_item, tasks_dir, today):
+                obs_open.pop(k, None)
+                pulled_done += 1
+                break
+        shop_synced.pop(rid, None)
+
+    # 2. Reconcile open reminders <-> Obsidian Shopping store files
+    imported = 0
+    renamed = 0
+    to_update = []
+    remove_ids = list(completed_ids)
+    rem_open_keys = set()
+
+    for r in state.get("open", []):
+        rid = r["id"]
+        name = (r.get("name") or "").strip()
+        if not name:
+            continue
+        key = _norm_shop_key(name)
+        note_store = (r.get("body") or "").strip()
+        prev = shop_synced.get(rid)
+        prev_title = prev.get("title") if isinstance(prev, dict) else None
+        is_known = (rid in shop_synced) or (key in obs_open)
+
+        if not is_known:
+            # Brand new item added directly in Apple Reminders / Siri
+            if note_store and note_store.lower() in store_names:
+                target_store = store_names[note_store.lower()]
+            elif key in catalog_stores:
+                target_store = catalog_stores[key]
+                if note_store != target_store:
+                    to_update.append({"id": rid, "body": target_store})
+            else:
+                target_store = "Unassigned"
+            add_shopping_item_obsidian(shopping_dir, name, target_store)
+            obs_open[key] = {
+                "title": name,
+                "store": target_store,
+                "file": shopping_dir / f"{target_store}.md",
+                "line": -1,
+            }
+            shop_synced[rid] = {"title": name, "store": target_store}
+            rem_open_keys.add(key)
+            imported += 1
+        else:
+            obs_item = obs_open.get(key)
+            # Check if renamed in Apple Reminders
+            if not obs_item and prev_title and _norm_shop_key(prev_title) != key:
+                prev_key = _norm_shop_key(prev_title)
+                prev_item = obs_open.get(prev_key)
+                if prev_item and rename_shopping_item_obsidian(prev_item, name):
+                    obs_open.pop(prev_key, None)
+                    obs_open[key] = prev_item
+                    obs_item = prev_item
+                    renamed += 1
+
+            if not obs_item:
+                # Checked off or deleted in Obsidian -> remove from Apple Reminders
+                remove_ids.append(rid)
+                shop_synced.pop(rid, None)
+            else:
+                desired_note = "" if obs_item["store"].lower() == "unassigned" else obs_item["store"]
+                if note_store != desired_note:
+                    to_update.append({"id": rid, "body": desired_note})
+                shop_synced[rid] = {"title": obs_item["title"], "store": obs_item["store"]}
+                rem_open_keys.add(key)
+
+    # 3. Push open Obsidian shopping items not yet in Apple Reminders
+    to_add = []
+    for key, item in obs_open.items():
+        if key not in rem_open_keys:
+            desired_note = "" if item["store"].lower() == "unassigned" else item["store"]
+            entry = {"title": item["title"]}
+            if desired_note:
+                entry["body"] = desired_note
+            to_add.append(entry)
+
+    res = run_bridge(
+        "apply",
+        {
+            "listName": shopping_list_name,
+            "toAdd": to_add,
+            "toUpdate": to_update,
+            "removeIds": remove_ids,
+        },
+    )
+
+    active_ids = {r["id"] for r in state.get("open", [])} - set(remove_ids)
+    sync_state["shopping_synced_ids"] = {k: v for k, v in shop_synced.items() if k in active_ids}
+
+    return (
+        f"shopping: +{imported} from Reminders, {pulled_done} bought, "
+        f"{renamed} renamed, +{res.get('added', 0)} pushed, {res.get('removed', 0)} removed"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--vault", default="/Users/Steve/GitHub/Sandbox")
     parser.add_argument("--folder", default="Pure Tasks")
     parser.add_argument("--list", default="Pure Tasks")
+    parser.add_argument("--shopping-list", default="Shopping")
+    parser.add_argument("--no-shopping", action="store_true")
     parser.add_argument("--no-git", action="store_true")
     args = parser.parse_args()
 
@@ -808,8 +1121,15 @@ def main():
     state = run_bridge("read", {"listName": args.list})
 
     # 1. Pull Apple Watch / Reminders completions back into Obsidian
-    completed_names = {r["name"] for r in state.get("completed", []) if r.get("name")}
-    completed_ids = [r["id"] for r in state.get("completed", [])]
+    completed_names = set()
+    completed_ids = []
+    for r in state.get("completed", []):
+        cid = r["id"]
+        completed_ids.append(cid)
+        if r.get("name"):
+            completed_names.add(r["name"].strip())
+        if cid in synced_ids and synced_ids[cid]:
+            completed_names.add(synced_ids[cid])
     pulled = 0
     if completed_names:
         all_tasks = parse_vault_tasks(tasks_dir)
@@ -820,13 +1140,14 @@ def main():
     for cid in completed_ids:
         synced_ids.pop(cid, None)
 
-    # 2. Import NEW open reminders added directly in Apple Reminders ("Pure Tasks" list)
-    #    and pull due-date reschedules made in Reminders back into Obsidian
+    # 2. Import NEW open reminders added directly in Apple Reminders ("Pure Tasks" list),
+    #    pull title renames and due-date reschedules made in Reminders back into Obsidian
     all_tasks = parse_vault_tasks(tasks_dir)
     open_tasks_by_title = {t["title"]: t for t in all_tasks if not t["completed"]}
     open_obsidian_titles = set(open_tasks_by_title.keys())
 
     imported = 0
+    renamed = 0
     rescheduled = 0
     to_update = []
     remove_ids = list(completed_ids)
@@ -841,6 +1162,7 @@ def main():
             continue
         rem_due = r.get("dueDate")
         rem_body = r.get("body", "")
+        prev_name = synced_ids.get(rid)
         is_known = (rid in synced_ids) or has_legacy_marker(rem_body) or (name in open_obsidian_titles)
 
         if not is_known:
@@ -861,8 +1183,19 @@ def main():
             if has_legacy_marker(rem_body):
                 to_update.append({"id": rid, "body": ""})
 
-            # Already-synced reminder: check if user rescheduled it to a future date in Reminders
+            # Already-synced reminder: check if user renamed it in Apple Reminders
             obs_item = open_tasks_by_title.get(name)
+            if not obs_item and prev_name and prev_name != name:
+                prev_item = open_tasks_by_title.get(prev_name)
+                if prev_item and rename_in_obsidian(prev_item, name):
+                    open_tasks_by_title.pop(prev_name, None)
+                    open_obsidian_titles.discard(prev_name)
+                    open_tasks_by_title[name] = prev_item
+                    open_obsidian_titles.add(name)
+                    obs_item = prev_item
+                    renamed += 1
+
+            # Check if user rescheduled it to a future date in Reminders
             if (
                 obs_item
                 and rem_due
@@ -915,13 +1248,20 @@ def main():
     # Prune synced_ids to only items still relevant
     active_ids = {r["id"] for r in state.get("open", [])} - set(remove_ids)
     sync_state["synced_ids"] = {k: v for k, v in synced_ids.items() if k in active_ids}
+
+    shop_summary = ""
+    if not args.no_shopping and args.shopping_list:
+        shop_summary = sync_shopping(tasks_dir, args.shopping_list, sync_state, today)
+
     save_sync_state(sync_state)
 
     summary = (
         f"imported {imported} new, pulled {pulled} completed, "
-        f"rescheduled {rescheduled}, pushed {res.get('added', 0)} today, "
+        f"renamed {renamed}, rescheduled {rescheduled}, pushed {res.get('added', 0)} today, "
         f"cleaned {res.get('removed', 0)} stale, cleared {res.get('updated', 0)} notes"
     )
+    if shop_summary:
+        summary = f"{summary}; {shop_summary}"
 
     # 4. Commit and push any changes in the Pure Tasks folder back to git
     pushed_git = False

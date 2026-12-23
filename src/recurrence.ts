@@ -1,3 +1,18 @@
+export function normalizeRecurrenceLabel(rec: string | null | undefined): string {
+  const raw = (rec || "").trim();
+  if (!raw) return "";
+  const low = raw.toLowerCase();
+  if (low === "daily" || low === "every day" || low === "every 1 day") return "Daily";
+  if (low === "weekdays" || low === "every weekday" || low === "every workday") return "Weekdays";
+  if (low === "weekends" || low === "every weekend") return "Weekends";
+  if (low === "weekly" || low === "every week" || low === "every 1 week") return "Weekly";
+  if (low === "biweekly" || low === "every 2 weeks") return "Every 2 Weeks";
+  if (low === "monthly" || low === "every month" || low === "every 1 month") return "Monthly";
+  if (low === "quarterly" || low === "every 3 months") return "Quarterly";
+  if (low === "yearly" || low === "annually" || low === "every year" || low === "every 1 year") return "Yearly";
+  return raw.replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+}
+
 const DAY_MAP: Record<string, number> = {
   sun: 0, sunday: 0,
   mon: 1, monday: 1,
@@ -442,7 +457,9 @@ function nextWeekdayDate(targetDay: number, forceNextWeek: boolean): string {
  *          (next|this) Monday..Sunday, Jan 15 (2027), MM/DD(/YY), YYYY-MM-DD
  * - Time: at 9am, at 14:30, 9:30pm
  */
-export function parseQuickAdd(raw: string): QuickAddParsed {
+export type QuickAddTokenKind = "date" | "recurrence" | "priority" | "project";
+
+export function parseQuickAdd(raw: string, ignore?: Set<QuickAddTokenKind>): QuickAddParsed {
   let text = raw.trim();
   let dueDate: string | null = null;
   let dueTime: string | null = null;
@@ -452,141 +469,152 @@ export function parseQuickAdd(raw: string): QuickAddParsed {
   let sectionHint: string | null = null;
 
   // 1. Project (#Home) and Section (/Property)
-  const projMatch = text.match(/(?:^|\s)#([A-Za-z0-9_-]+)/);
-  if (projMatch) {
-    projectHint = projMatch[1];
-    text = text.replace(projMatch[0], " ").trim();
-  }
-  const secMatch = text.match(/(?:^|\s)\/([A-Za-z0-9_-]+)/);
-  if (secMatch) {
-    sectionHint = secMatch[1];
-    text = text.replace(secMatch[0], " ").trim();
+  if (!ignore?.has("project")) {
+    const projMatch = text.match(/(?:^|\s)#([A-Za-z0-9_-]+)/);
+    if (projMatch) {
+      projectHint = projMatch[1];
+      text = text.replace(projMatch[0], " ").trim();
+    }
+    const secMatch = text.match(/(?:^|\s)\/([A-Za-z0-9_-]+)/);
+    if (secMatch) {
+      sectionHint = secMatch[1];
+      text = text.replace(secMatch[0], " ").trim();
+    }
   }
 
   // 2. Priority (p0..p4, matching 0 - Someday .. 4 - Critical)
-  const prioMatch = text.match(/(?:^|\s)p([0-4])(?=\s|$)/i);
-  if (prioMatch) {
-    priority = parseInt(prioMatch[1], 10) as 0 | 1 | 2 | 3 | 4;
-    text = text.replace(prioMatch[0], " ").trim();
+  if (!ignore?.has("priority")) {
+    const prioMatch = text.match(/(?:^|\s)p([0-4])(?=\s|$)/i);
+    if (prioMatch) {
+      priority = parseInt(prioMatch[1], 10) as 0 | 1 | 2 | 3 | 4;
+      text = text.replace(prioMatch[0], " ").trim();
+    }
   }
 
   // 3. Time ("at 9am", "at 2:30pm", "at 14:00", "8:30am", "9:30pm", "2pm")
-  const timeMatch = text.match(/(?:\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b|\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b)/i);
-  if (timeMatch) {
-    let hr = parseInt(timeMatch[1] ?? timeMatch[4], 10);
-    const minStr = timeMatch[2] ?? timeMatch[5];
-    const min = minStr ? parseInt(minStr, 10) : 0;
-    const ampm = (timeMatch[3] ?? timeMatch[6])?.toLowerCase();
-    if (ampm === "pm" && hr < 12) hr += 12;
-    if (ampm === "am" && hr === 12) hr = 0;
-    dueTime = `${String(hr).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
-    text = text.replace(timeMatch[0], " ").trim();
+  if (!ignore?.has("date")) {
+    const timeMatch = text.match(/(?:\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b|\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b)/i);
+    if (timeMatch) {
+      let hr = parseInt(timeMatch[1] ?? timeMatch[4], 10);
+      const minStr = timeMatch[2] ?? timeMatch[5];
+      const min = minStr ? parseInt(minStr, 10) : 0;
+      const ampm = (timeMatch[3] ?? timeMatch[6])?.toLowerCase();
+      if (ampm === "pm" && hr < 12) hr += 12;
+      if (ampm === "am" && hr === 12) hr = 0;
+      dueTime = `${String(hr).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+      text = text.replace(timeMatch[0], " ").trim();
+    }
   }
 
   // 4. Recurrence ("every ..." or standalone daily/weekly/monthly/yearly/weekends/weekdays)
-  const everyMatch = text.match(
-    /\b(every!?\s+(?:(?:1st|first|2nd|second|3rd|third|4th|fourth|last)\s+(?:day|workday|weekday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+of\s+(?:the\s+(?:month|year)|[a-z,\s]+))?|\d{1,2}(?:st|nd|rd|th)\s+(?:day\s+)?of\s+(?:the\s+)?month|\d+\s+(?:days?|weekdays?|workdays?|weeks?|months?|years?)(?:\s+on\s+(?:the\s+)?(?:(?:1st|first|2nd|second|3rd|third|4th|fourth|last)\s+[a-z]+(?:\s+of\s+[a-z]+)?|\d{1,2}(?:st|nd|rd|th)?|[a-z]+\s+\d{1,2}(?:st|nd|rd|th)?|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s*(?:,|and)\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday))*))?|(?:week|month|year)\s+on\s+(?:the\s+)?(?:(?:1st|first|2nd|second|3rd|third|4th|fourth|last)\s+[a-z]+(?:\s+of\s+[a-z]+)?|\d{1,2}(?:st|nd|rd|th)?|[a-z]+\s+\d{1,2}(?:st|nd|rd|th)?|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s*(?:,|and)\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday))*)|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s*(?:,|and)\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday))*|day|week|month|year|weekend|workday|weekday|last\s+day|last\s+workday|[a-z]+\s+\d{1,2}(?:\s*,\s*[a-z]+\s+\d{1,2})*))\b/i
-  );
-  if (everyMatch) {
-    recurrence = everyMatch[1].trim();
-    text = text.replace(everyMatch[0], " ").trim();
-  } else {
-    const simpleRec = text.match(/\b(daily|weekly|monthly|yearly|weekends|weekdays)\b/i);
-    if (simpleRec) {
-      const map: Record<string, string> = {
-        daily: "every day",
-        weekly: "every week",
-        monthly: "every month",
-        yearly: "every year",
-        weekends: "every weekend",
-        weekdays: "every workday",
-      };
-      recurrence = map[simpleRec[1].toLowerCase()];
-      text = text.replace(simpleRec[0], " ").trim();
-    }
-  }
-
-  // 5. Explicit ISO date YYYY-MM-DD
-  const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
-  if (isoMatch) {
-    dueDate = isoMatch[1];
-    text = text.replace(isoMatch[0], " ").trim();
-  }
-
-  // 6. Relative dates: today/tod, tomorrow/tom, next week, in N days/weeks/months
-  const now = parseDateISO(todayISO());
-  if (!dueDate && /\b(today|tod)\b/i.test(text)) {
-    dueDate = todayISO();
-    text = text.replace(/\b(today|tod)\b/i, " ").trim();
-  } else if (!dueDate && /\b(tomorrow|tom)\b/i.test(text)) {
-    dueDate = formatDateISO(addDays(now, 1));
-    text = text.replace(/\b(tomorrow|tom)\b/i, " ").trim();
-  } else if (!dueDate && /\bnext\s+week\b/i.test(text)) {
-    dueDate = formatDateISO(addDays(now, 7));
-    text = text.replace(/\bnext\s+week\b/i, " ").trim();
-  } else if (!dueDate) {
-    const inMatch = text.match(/\bin\s+(\d+)\s+(day|days|week|weeks|month|months)\b/i);
-    if (inMatch) {
-      const n = parseInt(inMatch[1], 10);
-      const u = inMatch[2].toLowerCase();
-      if (u.startsWith("day")) dueDate = formatDateISO(addDays(now, n));
-      else if (u.startsWith("week")) dueDate = formatDateISO(addDays(now, n * 7));
-      else if (u.startsWith("month")) dueDate = formatDateISO(addMonthsClamped(now, n));
-      text = text.replace(inMatch[0], " ").trim();
-    }
-  }
-
-  // 7. Month + Day ("Jan 15", "Mar 2 2027", "April 1")
-  if (!dueDate) {
-    const mdMatch = text.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:(?:,?\s+)(\d{4}))?\b/i);
-    if (mdMatch) {
-      const m = MONTH_MAP[mdMatch[1].toLowerCase()];
-      const day = parseInt(mdMatch[2], 10);
-      let year = mdMatch[3] ? parseInt(mdMatch[3], 10) : now.getFullYear();
-      let candidate = new Date(year, m, day, 12, 0, 0, 0);
-      if (!mdMatch[3] && candidate.getTime() < now.getTime()) {
-        candidate = new Date(year + 1, m, day, 12, 0, 0, 0);
+  if (!ignore?.has("recurrence")) {
+    const everyMatch = text.match(
+      /\b(every!?\s+(?:(?:1st|first|2nd|second|3rd|third|4th|fourth|last)\s+(?:day|workday|weekday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+of\s+(?:the\s+(?:month|year)|[a-z,\s]+))?|\d{1,2}(?:st|nd|rd|th)\s+(?:day\s+)?of\s+(?:the\s+)?month|\d+\s+(?:days?|weekdays?|workdays?|weeks?|months?|years?)(?:\s+on\s+(?:the\s+)?(?:(?:1st|first|2nd|second|3rd|third|4th|fourth|last)\s+[a-z]+(?:\s+of\s+[a-z]+)?|\d{1,2}(?:st|nd|rd|th)?|[a-z]+\s+\d{1,2}(?:st|nd|rd|th)?|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s*(?:,|and)\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday))*))?|(?:week|month|year)\s+on\s+(?:the\s+)?(?:(?:1st|first|2nd|second|3rd|third|4th|fourth|last)\s+[a-z]+(?:\s+of\s+[a-z]+)?|\d{1,2}(?:st|nd|rd|th)?|[a-z]+\s+\d{1,2}(?:st|nd|rd|th)?|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s*(?:,|and)\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday))*)|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s*(?:,|and)\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday))*|day|week|month|year|weekend|workday|weekday|last\s+day|last\s+workday|[a-z]+\s+\d{1,2}(?:\s*,\s*[a-z]+\s+\d{1,2})*))\b/i
+    );
+    if (everyMatch) {
+      recurrence = normalizeRecurrenceLabel(everyMatch[1].trim());
+      text = text.replace(everyMatch[0], " ").trim();
+    } else {
+      const simpleRec = text.match(/\b(daily|weekly|monthly|yearly|weekends|weekdays)\b/i);
+      if (simpleRec) {
+        const map: Record<string, string> = {
+          daily: "Daily",
+          weekly: "Weekly",
+          monthly: "Monthly",
+          yearly: "Yearly",
+          weekends: "Weekends",
+          weekdays: "Weekdays",
+        };
+        recurrence = map[simpleRec[1].toLowerCase()];
+        text = text.replace(simpleRec[0], " ").trim();
       }
-      dueDate = formatDateISO(candidate);
-      text = text.replace(mdMatch[0], " ").trim();
     }
   }
 
-  // 8. Slash date (MM/DD or MM/DD/YY or MM/DD/YYYY)
-  if (!dueDate) {
-    const slashMatch = text.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
-    if (slashMatch) {
-      const m = parseInt(slashMatch[1], 10) - 1;
-      const d = parseInt(slashMatch[2], 10);
-      let y = now.getFullYear();
-      if (slashMatch[3]) {
-        y = parseInt(slashMatch[3], 10);
-        if (y < 100) y += 2000;
-      }
-      let candidate = new Date(y, m, d, 12, 0, 0, 0);
-      if (!slashMatch[3] && candidate.getTime() < now.getTime()) {
-        candidate = new Date(y + 1, m, d, 12, 0, 0, 0);
-      }
-      dueDate = formatDateISO(candidate);
-      text = text.replace(slashMatch[0], " ").trim();
+  // 5–9. Dates
+  if (!ignore?.has("date")) {
+    // 5. Explicit ISO date YYYY-MM-DD
+    const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+    if (isoMatch) {
+      dueDate = isoMatch[1];
+      text = text.replace(isoMatch[0], " ").trim();
     }
-  }
 
-  // 9. Weekday ("next Friday", "Monday", "this Sat")
-  if (!dueDate) {
-    const wdMatch = text.match(/\b(?:(next|this)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b/i);
-    if (wdMatch) {
-      const forceNext = wdMatch[1]?.toLowerCase() === "next";
-      const wd = DAY_MAP[wdMatch[2].toLowerCase()];
-      if (wd !== undefined) {
-        dueDate = nextWeekdayDate(wd, forceNext);
-        text = text.replace(wdMatch[0], " ").trim();
+    // 6. Relative dates: today/tod, tomorrow/tom, next week, in N days/weeks/months
+    const now = parseDateISO(todayISO());
+    if (!dueDate && /\b(today|tod)\b/i.test(text)) {
+      dueDate = todayISO();
+      text = text.replace(/\b(today|tod)\b/i, " ").trim();
+    } else if (!dueDate && /\b(tomorrow|tom)\b/i.test(text)) {
+      dueDate = formatDateISO(addDays(now, 1));
+      text = text.replace(/\b(tomorrow|tom)\b/i, " ").trim();
+    } else if (!dueDate && /\bnext\s+week\b/i.test(text)) {
+      dueDate = formatDateISO(addDays(now, 7));
+      text = text.replace(/\bnext\s+week\b/i, " ").trim();
+    } else if (!dueDate) {
+      const inMatch = text.match(/\bin\s+(\d+)\s+(day|days|week|weeks|month|months)\b/i);
+      if (inMatch) {
+        const n = parseInt(inMatch[1], 10);
+        const u = inMatch[2].toLowerCase();
+        if (u.startsWith("day")) dueDate = formatDateISO(addDays(now, n));
+        else if (u.startsWith("week")) dueDate = formatDateISO(addDays(now, n * 7));
+        else if (u.startsWith("month")) dueDate = formatDateISO(addMonthsClamped(now, n));
+        text = text.replace(inMatch[0], " ").trim();
+      }
+    }
+
+    // 7. Month + Day ("Jan 15", "Mar 2 2027", "April 1")
+    if (!dueDate) {
+      const mdMatch = text.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:(?:,?\s+)(\d{4}))?\b/i);
+      if (mdMatch) {
+        const m = MONTH_MAP[mdMatch[1].toLowerCase()];
+        const day = parseInt(mdMatch[2], 10);
+        let year = mdMatch[3] ? parseInt(mdMatch[3], 10) : now.getFullYear();
+        let candidate = new Date(year, m, day, 12, 0, 0, 0);
+        if (!mdMatch[3] && candidate.getTime() < now.getTime()) {
+          candidate = new Date(year + 1, m, day, 12, 0, 0, 0);
+        }
+        dueDate = formatDateISO(candidate);
+        text = text.replace(mdMatch[0], " ").trim();
+      }
+    }
+
+    // 8. Slash date (MM/DD or MM/DD/YY or MM/DD/YYYY)
+    if (!dueDate) {
+      const slashMatch = text.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+      if (slashMatch) {
+        const m = parseInt(slashMatch[1], 10) - 1;
+        const d = parseInt(slashMatch[2], 10);
+        let y = now.getFullYear();
+        if (slashMatch[3]) {
+          y = parseInt(slashMatch[3], 10);
+          if (y < 100) y += 2000;
+        }
+        let candidate = new Date(y, m, d, 12, 0, 0, 0);
+        if (!slashMatch[3] && candidate.getTime() < now.getTime()) {
+          candidate = new Date(y + 1, m, d, 12, 0, 0, 0);
+        }
+        dueDate = formatDateISO(candidate);
+        text = text.replace(slashMatch[0], " ").trim();
+      }
+    }
+
+    // 9. Weekday ("next Friday", "Monday", "this Sat")
+    if (!dueDate) {
+      const wdMatch = text.match(/\b(?:(next|this)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b/i);
+      if (wdMatch) {
+        const forceNext = wdMatch[1]?.toLowerCase() === "next";
+        const wd = DAY_MAP[wdMatch[2].toLowerCase()];
+        if (wd !== undefined) {
+          dueDate = nextWeekdayDate(wd, forceNext);
+          text = text.replace(wdMatch[0], " ").trim();
+        }
       }
     }
   }
 
   // If recurring was specified with no explicit date, default to today
-  if (recurrence && !dueDate) {
+  if (recurrence && !dueDate && !ignore?.has("date")) {
     dueDate = todayISO();
   }
 

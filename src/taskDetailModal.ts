@@ -27,6 +27,7 @@ import {
   writeTaskNoteBody,
 } from "./parser";
 import { addDays, formatDateISO, formatOrdinal, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
+import { getAllVaultTags, openTagsPopover } from "./quickAddModal";
 
 const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const FULL_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -84,7 +85,7 @@ export class TaskDetailModal extends Modal {
   private calYear: number;
   private calMonth: number;
   private addingSubtask = false;
-  private addingTag = false;
+  private activeTagsPopoverCleanup: (() => void) | null = null;
   private addingType = false;
   private editingTime = false;
   private noteBody = "";
@@ -136,6 +137,8 @@ export class TaskDetailModal extends Modal {
   }
 
   onClose(): void {
+    this.activeTagsPopoverCleanup?.();
+    this.activeTagsPopoverCleanup = null;
     if (this.mdComponent) {
       this.mdComponent.unload();
       this.mdComponent = null;
@@ -302,7 +305,12 @@ export class TaskDetailModal extends Modal {
         cls: "pt-detail-sub-head",
         text: `Sub-tasks (${doneCount}/${task.subtasks.length})`,
       });
+      let lastHeading: string | undefined = undefined;
       for (const sub of task.subtasks) {
+        if (sub.heading && sub.heading !== lastHeading) {
+          subWrap.createDiv({ cls: "pt-subtask-heading", text: sub.heading });
+          lastHeading = sub.heading;
+        }
         const sRow = subWrap.createDiv({ cls: `pt-subtask-row ${sub.completed ? "is-done" : ""}` });
         const sCb = sRow.createEl("button", {
           cls: `pt-subtask-check ${sub.completed ? "is-checked" : ""}`,
@@ -501,7 +509,7 @@ export class TaskDetailModal extends Modal {
           })(); });
           const tagChips = sugBox.createDiv({ cls: "pt-tag-suggestions" });
           for (const tg of res.tags) {
-            const tBtn = tagChips.createEl("button", { cls: "pt-tag-sug", text: `+ #${tg}` });
+            const tBtn = tagChips.createEl("button", { cls: "pt-tag-sug", text: `+ ${tg}` });
             tBtn.addEventListener("click", () => { void (async () => {
               const remaining = (res.tags || []).filter((x) => x !== tg);
               this.aiResult = { ...res, tags: remaining.length ? remaining : undefined };
@@ -531,8 +539,7 @@ export class TaskDetailModal extends Modal {
       this.editingNotes = false;
       await writeTaskNoteBody(this.app, this.task, nextVal);
       this.noteSavedFlash = true;
-      await this.onChanged();
-      this.render();
+      await this.reloadTask();
       window.setTimeout(() => {
         this.noteSavedFlash = false;
         if (this.modalEl.isConnected) {
@@ -859,22 +866,58 @@ export class TaskDetailModal extends Modal {
     }
     const addTagIconBtn = tagHeadActs.createEl("button", {
       cls: "pt-mini-btn",
-      attr: { title: "Add tag", "aria-label": "Add tag" },
+      attr: { title: "Add or toggle tags", "aria-label": "Add or toggle tags" },
     });
     setIcon(addTagIconBtn, "plus");
-    addTagIconBtn.addEventListener("click", () => {
-      this.addingTag = !this.addingTag;
-      this.render();
+    addTagIconBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.activeTagsPopoverCleanup?.();
+      const pureTasksTags = Array.from(new Set(this.allTasks.flatMap((t) => t.tags))).sort((a, b) => a.localeCompare(b));
+      let currentTags = [...task.tags];
+
+      this.activeTagsPopoverCleanup = openTagsPopover({
+        triggerEl: addTagIconBtn,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+        pureTasksTags,
+        getVaultTags: () => getAllVaultTags(this.app),
+        includeFullVault: Boolean(this.plugin.settings.includeVaultTags),
+        onToggleIncludeFullVault: (val) => {
+          this.plugin.settings.includeVaultTags = val;
+          void this.plugin.saveSettings();
+        },
+        selectedTags: currentTags,
+        onToggleTag: (tg, nextChecked) => {
+          currentTags = nextChecked
+            ? Array.from(new Set([...currentTags, tg]))
+            : currentTags.filter((x) => x !== tg);
+          void (async () => {
+            await updateTaskTags(this.app, task, currentTags);
+            await this.reloadTask();
+          })();
+        },
+        onClearTags: () => {
+          currentTags = [];
+          void (async () => {
+            await updateTaskTags(this.app, task, []);
+            await this.reloadTask();
+          })();
+        },
+        onClose: () => {
+          this.activeTagsPopoverCleanup = null;
+        },
+      });
     });
 
     const tagList = tagField.createDiv({ cls: "pt-detail-tags" });
     for (const tag of task.tags) {
       const chip = tagList.createSpan({ cls: "pt-tag-chip" });
-      chip.createSpan({ text: `#${tag}` });
+      chip.createSpan({ text: tag });
       const rm = chip.createEl("button", {
         cls: "pt-tag-rm",
         text: "×",
-        attr: { title: `Remove #${tag}`, "aria-label": `Remove ${tag}` },
+        attr: { title: `Remove ${tag}`, "aria-label": `Remove ${tag}` },
       });
       rm.addEventListener("click", () => { void (async () => {
         const nextTags = task.tags.filter((x) => x !== tag);
@@ -904,63 +947,13 @@ export class TaskDetailModal extends Modal {
       });
       const sugWrap = aiTagBox.createDiv({ cls: "pt-tag-suggestions" });
       for (const tg of this.aiTagSuggestions) {
-        const sBtn = sugWrap.createEl("button", { cls: "pt-tag-sug", text: `+ #${tg}` });
+        const sBtn = sugWrap.createEl("button", { cls: "pt-tag-sug", text: `+ ${tg}` });
         sBtn.addEventListener("click", () => { void (async () => {
           this.aiTagSuggestions = this.aiTagSuggestions.filter((x) => x !== tg);
           await updateTaskTags(this.app, task, Array.from(new Set([...task.tags, tg])));
           await this.reloadTask();
         })(); });
       }
-    }
-
-    if (this.addingTag) {
-      const tagForm = tagField.createDiv({ cls: "pt-detail-tag-form" });
-      const tagInput = tagForm.createEl("input", {
-        cls: "pt-quick-input pt-detail-mini-input",
-        attr: { type: "text", placeholder: "Type tag and press Enter..." },
-      });
-
-      // Suggest existing vault tags not yet on this task
-      const existingTagSet = new Set<string>();
-      for (const t of this.allTasks) {
-        for (const tg of t.tags) {
-          if (!task.tags.includes(tg)) existingTagSet.add(tg);
-        }
-      }
-      const suggestions = Array.from(existingTagSet).sort((a, b) => a.localeCompare(b));
-
-      const commitTag = async (raw: string) => {
-        const clean = raw.trim().replace(/^#/, "");
-        if (!clean) {
-          this.addingTag = false;
-          this.render();
-          return;
-        }
-        const nextTags = Array.from(new Set([...task.tags, clean]));
-        this.addingTag = false;
-        await updateTaskTags(this.app, task, nextTags);
-        await this.reloadTask();
-      };
-
-      tagInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          void commitTag(tagInput.value);
-        } else if (e.key === "Escape") {
-          this.addingTag = false;
-          this.render();
-        }
-      });
-
-      if (suggestions.length > 0) {
-        const sugWrap = tagForm.createDiv({ cls: "pt-tag-suggestions" });
-        for (const s of suggestions.slice(0, 12)) {
-          const sBtn = sugWrap.createEl("button", { cls: "pt-tag-sug", text: `#${s}` });
-          sBtn.addEventListener("click", () => { void commitTag(s); });
-        }
-      }
-
-      window.setTimeout(() => tagInput.focus(), 10);
     }
   }
 
@@ -1139,9 +1132,9 @@ export class TaskDetailModal extends Modal {
       const monthName = FULL_MONTHS[refDate.getMonth()];
 
       const presets: Array<{ label: string; rule: string }> = [
-        { label: "Every day", rule: "every day" },
+        { label: "Daily", rule: "Daily" },
         { label: `Every week on ${dowName}`, rule: `every week on ${dowName}` },
-        { label: "Every weekday (Mon - Fri)", rule: "every weekday" },
+        { label: "Weekdays (Mon - Fri)", rule: "Weekdays" },
         { label: `Every month on the ${dayOrd}`, rule: `every month on the ${dayOrd}` },
         { label: `Every year on ${monthName} ${dayOrd}`, rule: `every year on ${monthName} ${dayOrd}` },
       ];

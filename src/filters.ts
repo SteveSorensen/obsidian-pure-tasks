@@ -124,13 +124,22 @@ function stringifyYamlValue(val: unknown): string {
   return String(val).trim();
 }
 
-function matchTextOp(haystack: string, op: FilterOperator, needle: string): boolean {
-  if (op === "is") return haystack === needle;
-  if (op === "is_not") return haystack !== needle;
-  if (op === "contains") return haystack.includes(needle);
-  if (op === "not_contains") return !haystack.includes(needle);
-  if (op === "starts_with") return haystack.startsWith(needle);
-  if (op === "ends_with") return haystack.endsWith(needle);
+function splitFilterValues(raw: string, stripHash = false): string[] {
+  return raw
+    .split(",")
+    .map((s) => (stripHash ? s.trim().replace(/^#+/, "") : s.trim()).toLowerCase())
+    .filter(Boolean);
+}
+
+function matchTextOp(haystack: string, op: FilterOperator, rawVal: string): boolean {
+  const parts = splitFilterValues(rawVal);
+  if (parts.length === 0) return true;
+  if (op === "is") return parts.some((p) => haystack === p);
+  if (op === "is_not") return parts.every((p) => haystack !== p);
+  if (op === "contains") return parts.some((p) => haystack.includes(p));
+  if (op === "not_contains") return parts.every((p) => !haystack.includes(p));
+  if (op === "starts_with") return parts.some((p) => haystack.startsWith(p));
+  if (op === "ends_with") return parts.some((p) => haystack.endsWith(p));
   return true;
 }
 
@@ -214,21 +223,14 @@ export function evaluateFilterRule(
       const tags = task.tags.map((t) => t.toLowerCase());
       if (rule.operator === "has_any") return tags.length > 0;
       if (rule.operator === "has_none") return tags.length === 0;
-      const needle = val.replace(/^#/, "");
-      if (rule.operator === "includes") return tags.includes(needle);
-      if (rule.operator === "excludes") return !tags.includes(needle);
-      if (rule.operator === "contains") return tags.some((t) => t.includes(needle));
-      if (rule.operator === "not_contains") return !tags.some((t) => t.includes(needle));
-      if (rule.operator === "contains_any" || rule.operator === "contains_all") {
-        const parts = needle
-          .split(",")
-          .map((s) => s.trim().replace(/^#/, ""))
-          .filter(Boolean);
-        if (parts.length === 0) return true;
-        return rule.operator === "contains_any"
-          ? parts.some((p) => tags.includes(p))
-          : parts.every((p) => tags.includes(p));
-      }
+      const parts = splitFilterValues(val, true);
+      if (parts.length === 0) return true;
+      if (rule.operator === "includes") return parts.some((p) => tags.includes(p));
+      if (rule.operator === "excludes") return parts.every((p) => !tags.includes(p));
+      if (rule.operator === "contains") return parts.some((p) => tags.some((t) => t.includes(p)));
+      if (rule.operator === "not_contains") return parts.every((p) => !tags.some((t) => t.includes(p)));
+      if (rule.operator === "contains_any") return parts.some((p) => tags.includes(p));
+      if (rule.operator === "contains_all") return parts.every((p) => tags.includes(p));
       return true;
     }
 
@@ -253,12 +255,14 @@ export function evaluateFilterRule(
 
       if (Array.isArray(rawVal)) {
         const lowerArr = rawVal.map((x) => String(x).trim().toLowerCase());
-        if (rule.operator === "is") return lowerArr.includes(val);
-        if (rule.operator === "is_not") return !lowerArr.includes(val);
-        if (rule.operator === "contains") return lowerArr.some((x) => x.includes(val));
-        if (rule.operator === "not_contains") return !lowerArr.some((x) => x.includes(val));
-        if (rule.operator === "starts_with") return lowerArr.some((x) => x.startsWith(val));
-        if (rule.operator === "ends_with") return lowerArr.some((x) => x.endsWith(val));
+        const parts = splitFilterValues(val);
+        if (parts.length === 0) return true;
+        if (rule.operator === "is") return parts.some((p) => lowerArr.includes(p));
+        if (rule.operator === "is_not") return parts.every((p) => !lowerArr.includes(p));
+        if (rule.operator === "contains") return parts.some((p) => lowerArr.some((x) => x.includes(p)));
+        if (rule.operator === "not_contains") return parts.every((p) => !lowerArr.some((x) => x.includes(p)));
+        if (rule.operator === "starts_with") return parts.some((p) => lowerArr.some((x) => x.startsWith(p)));
+        if (rule.operator === "ends_with") return parts.some((p) => lowerArr.some((x) => x.endsWith(p)));
       } else {
         const str = stringifyYamlValue(rawVal).toLowerCase();
         return matchTextOp(str, rule.operator, val);

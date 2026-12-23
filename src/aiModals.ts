@@ -135,7 +135,7 @@ export class BrainDumpModal extends Modal {
           meta.createSpan({ cls: `pt-pill pt-prio-${d.priority}`, text: PRIORITY_LABELS[d.priority] });
         }
         for (const tag of d.tags) {
-          meta.createSpan({ cls: "pt-tag-chip", text: `#${tag}` });
+          meta.createSpan({ cls: "pt-tag-chip", text: tag });
         }
       }
 

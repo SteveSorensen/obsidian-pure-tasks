@@ -3,7 +3,7 @@
   "name": "Pure Tasks",
   "version": "2.0.2",
   "minAppVersion": "1.13.0",
-  "description": "A calm, plain-text YAML task manager with recurring schedules, saved filters, List/Board/Calendar/Table views, Spotlight search, and a random task picker wheel.",
+  "description": "A clean, plain-text task manager built on one Markdown note per task with YAML frontmatter. Organize projects, recurring schedules, and saved filters across list, board, calendar, and table views—with Spotlight search and a random task picker.",
   "author": "Steve Sorensen",
   "authorUrl": "https://github.com/SteveSorensen",
   "isDesktopOnly": false

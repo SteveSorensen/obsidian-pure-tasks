@@ -111,6 +111,11 @@ export default class PureTasksPlugin extends Plugin {
       DEFAULT_SETTINGS.dateColors,
       saved?.dateColors ?? {}
     );
+    this.settings.surfaces = Object.assign(
+      {},
+      DEFAULT_SETTINGS.surfaces,
+      saved?.surfaces ?? {}
+    );
     if (!saved?.wheelPalette || (saved.wheelPalette as string) === "vibrant") {
       this.settings.wheelPalette = "decide";
     }
@@ -125,6 +130,13 @@ export default class PureTasksPlugin extends Plugin {
     }
     if (!Array.isArray(saved?.favoriteProjects)) {
       this.settings.favoriteProjects = [];
+    }
+    if (saved && !saved.visiblePropertiesMigrated) {
+      const merged = new Set(Array.isArray(saved.visibleProperties) ? saved.visibleProperties : []);
+      merged.add("date");
+      merged.add("subtasks");
+      this.settings.visibleProperties = Array.from(merged);
+      this.settings.visiblePropertiesMigrated = true;
     }
   }
 
