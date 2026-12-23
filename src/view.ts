@@ -5222,7 +5222,7 @@ export class PureTasksView extends ItemView {
   private renderEmptyState(bodyEl: HTMLElement): void {
     if (
       this.filter.kind === "smart" &&
-      this.filter.smart === "today" &&
+      (this.filter.smart === "today" || this.filter.smart === "inbox") &&
       this.plugin.settings.showTodayEmptyArt !== false
     ) {
       const wrap = bodyEl.createDiv({ cls: "pt-empty pt-empty-today" });
@@ -5230,7 +5230,7 @@ export class PureTasksView extends ItemView {
         cls: "pt-empty-today-art",
         attr: {
           src: TODAY_EMPTY_ART_DATA_URL,
-          alt: "All clear for today",
+          alt: "All Clear for Today",
           draggable: "false",
         },
       });

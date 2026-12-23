@@ -4329,6 +4329,10 @@ body.is-mobile .pt-fl-row {
   transition: none;
 }
 
+.pure-tasks-root.pt-tray-frameless .pt-row.is-swipeable {
+  background: var(--background-primary);
+}
+
 .pt-swipe-actions {
   position: absolute;
   top: 0;
@@ -4337,12 +4341,16 @@ body.is-mobile .pt-fl-row {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 12px;
-  padding: 0 14px;
+  gap: 10px;
+  padding: 0 10px;
   background: var(--background-secondary);
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms var(--pt-ease);
+}
+
+.pure-tasks-root.pt-tray-frameless .pt-swipe-actions {
+  background: transparent;
 }
 
 .pt-swipe-wrap.is-swipe-active .pt-swipe-actions {
@@ -4355,10 +4363,10 @@ body.is-mobile .pt-fl-row {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   padding: 0;
   height: auto;
-  min-width: 48px;
+  min-width: 44px;
   border: none;
   background: transparent;
   box-shadow: none;
@@ -4366,8 +4374,8 @@ body.is-mobile .pt-fl-row {
 }
 
 .pt-swipe-circ {
-  width: 40px;
-  height: 40px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -4376,8 +4384,8 @@ body.is-mobile .pt-fl-row {
 }
 
 .pt-swipe-circ svg {
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
 }
 
 .pt-swipe-act.is-date .pt-swipe-circ {
@@ -4393,7 +4401,7 @@ body.is-mobile .pt-fl-row {
 }
 
 .pt-swipe-lbl {
-  font-size: calc(var(--pt-base) * 0.667);
+  font-size: 10px;
   font-weight: 500;
   color: var(--text-muted);
   line-height: 1;

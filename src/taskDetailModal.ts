@@ -27,7 +27,7 @@ import {
   writeTaskNoteBody,
 } from "./parser";
 import { addDays, formatDateISO, formatOrdinal, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
-import { getAllVaultTags, openTagsPopover } from "./quickAddModal";
+import { getAllVaultTags, openProjectTypePopover, openTagsPopover } from "./quickAddModal";
 
 const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const FULL_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -629,21 +629,28 @@ export class TaskDetailModal extends Modal {
     }
     projBtn.createSpan({ text: task.projectName });
     projBtn.addEventListener("click", (e) => {
-      const menu = new Menu();
-      for (const p of this.projects) {
-        menu.addItem((item) =>
-          item
-            .setTitle(p.name)
-            .setIcon(p.icon || (p.isInbox ? "inbox" : "hash"))
-            .setChecked(p.folderPath === task.projectFolder)
-            .onClick(() => { void (async () => {
-              if (p.folderPath === task.projectFolder) return;
-              const nextPath = await moveTask(this.app, task, p.folderPath, task.section);
+      e.stopPropagation();
+      this.activeTagsPopoverCleanup?.();
+      this.activeTagsPopoverCleanup = openProjectTypePopover({
+        triggerEl: projBtn,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        accentColor: this.plugin.settings.accentColor,
+        projects: this.projects,
+        selectedFolder: task.projectFolder,
+        selectedType: task.section,
+        onSelect: (p, typeName) => {
+          void (async () => {
+            if (p.folderPath !== task.projectFolder) {
+              const nextPath = await moveTask(this.app, task, p.folderPath, typeName);
               await this.reloadTask(nextPath);
-            })(); })
-        );
-      }
-      menu.showAtMouseEvent(e);
+            } else if (typeName !== task.section) {
+              await updateTaskType(this.app, task, typeName || null);
+              await this.reloadTask();
+            }
+          })();
+        },
+      });
     });
 
     // 2. Type (YAML type / section)
