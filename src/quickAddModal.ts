@@ -139,7 +139,7 @@ export function getAllVaultTags(app: App): string[] {
   for (const file of app.vault.getMarkdownFiles()) {
     const cache = app.metadataCache.getFileCache(file);
     if (!cache) continue;
-    const fm = cache.frontmatter as Record<string, unknown> | undefined;
+    const fm: Record<string, unknown> | undefined = cache.frontmatter;
     const fmTags: unknown = fm?.tags ?? fm?.tag;
     if (Array.isArray(fmTags)) {
       for (const t of fmTags) {
