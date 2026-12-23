@@ -37,9 +37,27 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
 - **Git Workflow (Non-Negotiable)**: Never run `git add`, `git commit`, or `git push` in `PureTasks` or `Phoenix` unless Steve explicitly asks.
 - **iPad Test Cycle**: When Steve asks to test on iPad, deploy to `Phoenix`, then commit and push **Phoenix only** (leaving `PureTasks` uncommitted until testing finishes).
 
-## Release Checklist (Only When Explicitly Approved)
+## Publish-Ready Repo Standard
 
-1. Run `npm run build` and verify `0` `!important`, `0` `transition: all`, `0` `:has()`, no unused symbols or unsafe `any` assignments, and `manifest.json` description compliance.
-2. Bump version `X.Y.Z` in `manifest.json`, `package.json`, `package-lock.json` (root and `packages[""]` if present), and `versions.json` (`"X.Y.Z": "<minAppVersion>"`).
-3. Re-run `npm run build` and deploy to `Sandbox` and `Phoenix`.
-4. Commit, tag `X.Y.Z` (exact SemVer, no `v` prefix), and push `origin main` and `origin X.Y.Z`.
+Every `Pure*` plugin repo must include these required artifacts before its first public release:
+- **`.github/workflows/release.yml`**: Triggered on SemVer tags (`[0-9]+.[0-9]+.[0-9]+`, no `v` prefix), Node 22, `npm ci`, `npm run build`, `actions/attest-build-provenance@v2` (`main.js`, `styles.css`), and `softprops/action-gh-release@v2` attaching `main.js`, `manifest.json`, and `styles.css` with `generate_release_notes: true`.
+- **`package-lock.json`**: Committed so GitHub Actions `npm ci` reproduces `main.js` byte-for-byte for Obsidian Build Verification.
+- **`manifest.json`**: Includes `id`, `name`, `version`, `minAppVersion`, `description` (≤ 250 chars, never containing `"Obsidian"`), `author: "Steve Sorensen"`, `authorUrl: "https://github.com/SteveSorensen"`, `fundingUrl: "https://buymeacoffee.com/stevesorensen"`, and `isDesktopOnly: false`.
+- **`versions.json` & `LICENSE`**: Every released `X.Y.Z` mapped to `minAppVersion` in `versions.json`, plus MIT `LICENSE`.
+- **`README.md` & `assets/`**: Clear architectural intro paragraph, **Buy Me a Coffee** badge (`https://buymeacoffee.com/stevesorensen`) immediately below the intro, cleanly cropped screenshots in `assets/` (no OS/desktop edges), and concise feature + installation sections.
+- **`scripts/deploy.mjs`**: Copies `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/<id>/` (defaulting to `/Users/Steve/GitHub/Sandbox`).
+
+## Publish / Release Workflow (When Steve Says "Publish" or "Release")
+
+1. Check the latest git tag (`git tag --sort=-v:refname | head -n 5`) and increment the version (`X.Y.Z`, patch increment by default unless Steve specifies minor/major).
+2. Run pre-release compliance checks: `npm run build` (`tsc -noEmit` + `esbuild`), `0` `!important`, `0` `transition: all`, `0` `:has()`, no unused symbols, no unsafe `any` assignments or unnecessary `as` casts, and `manifest.json` description ≤ 250 chars without `"Obsidian"`.
+3. Bump `X.Y.Z` across `manifest.json`, `package.json`, `package-lock.json` (root and `packages[""]` if present), and `versions.json` (`"X.Y.Z": "<minAppVersion>"`).
+4. Re-run `npm run build` and deploy locally to `/Users/Steve/GitHub/Sandbox` and `/Users/Steve/GitHub/Phoenix`.
+5. Commit, create an exact SemVer tag `X.Y.Z` (no `v` prefix), and push `origin main` and `origin X.Y.Z` to GitHub.
+
+## Fix Scanner Issues & Re-Publish Workflow
+
+When Steve shares Obsidian community scanner warnings/errors and asks to fix and re-publish:
+1. Fix every reported warning, error, and recommendation cleanly.
+2. Add any newly discovered scanner rule/pitfall to `AGENTS.md` across all `Pure*` plugin repos (`PureTasks`, `PureNode`, `PureEPUB`) so future releases avoid it.
+3. Increment to the next patch tag (`X.Y.(Z+1)`), run the full **Publish / Release Workflow** above, and push any updated `AGENTS.md` files.
