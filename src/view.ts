@@ -250,6 +250,16 @@ export class PureTasksView extends ItemView {
       if (e.key === "Shift") finishShiftHoldSelect();
     });
     this.registerDomEvent(window, "blur", finishShiftHoldSelect);
+    // Prevent Obsidian Mobile's workspace horizontal swipe gesture from opening
+    // the left/right sidebars while swiping task rows or scrolling boards in Pure Tasks.
+    const stopMobileDrawerSwipe = (e: TouchEvent) => {
+      if (!Platform.isMobile && !document.body.classList.contains("is-mobile")) return;
+      e.stopPropagation();
+    };
+    this.registerDomEvent(this.contentEl, "touchstart", stopMobileDrawerSwipe, { passive: true });
+    this.registerDomEvent(this.contentEl, "touchmove", stopMobileDrawerSwipe, { passive: true });
+    this.registerDomEvent(this.contentEl, "touchend", stopMobileDrawerSwipe, { passive: true });
+    this.registerDomEvent(this.contentEl, "touchcancel", stopMobileDrawerSwipe, { passive: true });
     let lastBodyDark = document.body.classList.contains("theme-dark");
     this.bodyThemeObserver = new MutationObserver(() => {
       const nowDark = document.body.classList.contains("theme-dark");
@@ -1541,6 +1551,42 @@ export class PureTasksView extends ItemView {
   }
 
   private renderSidebar(sidebar: HTMLElement): void {
+    const attachNavDrop = (
+      el: HTMLElement,
+      onDropTasks: (dropped: PureTask[]) => Promise<void>
+    ) => {
+      el.addEventListener("dragover", (e) => {
+        if (this.draggingSectionName) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        el.addClass("is-drag-over");
+      });
+      el.addEventListener("dragleave", (e) => {
+        if (!el.contains(e.relatedTarget as Node | null)) {
+          el.removeClass("is-drag-over");
+        }
+      });
+      el.addEventListener("drop", (e) => {
+        void (async () => {
+          e.preventDefault();
+          e.stopPropagation();
+          el.removeClass("is-drag-over");
+          if (this.draggingSectionName) return;
+          const taskId = e.dataTransfer?.getData("text/plain") || this.draggingTaskId;
+          this.draggingTaskId = null;
+          if (!taskId || taskId.startsWith("section:")) return;
+          const dragged = this.tasks.find((x) => x.id === taskId && x.isYamlNote);
+          if (!dragged) return;
+          const targets =
+            this.selectedTaskIds.size > 1 && this.selectedTaskIds.has(dragged.id)
+              ? this.tasks.filter((x) => x.isYamlNote && this.selectedTaskIds.has(x.id))
+              : [dragged];
+          await onDropTasks(targets);
+        })();
+      });
+    };
+
     // Todoist-style vertical Smart Views (Search blends seamlessly at top)
     const smartList = sidebar.createDiv({ cls: "pt-nav-list pt-smart-list" });
     const searchRow = smartList.createDiv({
@@ -1572,7 +1618,7 @@ export class PureTasksView extends ItemView {
       const row = smartList.createDiv({ cls: `pt-nav-item ${active ? "is-active" : ""}` });
       const ico = row.createSpan({ cls: "pt-nav-ico" });
       setIcon(ico, s.icon);
-      if (!active) ico.style.color = s.color;
+      if (!active && !this.plugin.settings.monochromeSidebar) ico.style.color = s.color;
       row.createSpan({ cls: "pt-nav-name", text: s.label });
       if (s.count > 0) {
         row.createSpan({ cls: "pt-nav-count", text: String(s.count) });
@@ -1582,6 +1628,30 @@ export class PureTasksView extends ItemView {
         this.sidebarOpenMobile = false;
         this.render();
       });
+
+      if (s.key === "today") {
+        attachNavDrop(row, async (dropped) => {
+          const today = todayISO();
+          for (const t of dropped) {
+            await updateTaskDue(this.app, t, today);
+          }
+          await this.refresh();
+        });
+      } else if (s.key === "scheduled") {
+        attachNavDrop(row, async (dropped) => {
+          this.openDropScheduleModal(dropped);
+        });
+      } else if (s.key === "inbox") {
+        const inboxProj = this.projects.find((p) => p.isInbox);
+        if (inboxProj) {
+          attachNavDrop(row, async (dropped) => {
+            for (const t of dropped) {
+              await moveTask(this.app, t, inboxProj.folderPath, "");
+            }
+            await this.refresh();
+          });
+        }
+      }
     }
 
     // Shopping nav item (optional module controlled in plugin settings)
@@ -1681,13 +1751,19 @@ export class PureTasksView extends ItemView {
         const row = favList.createDiv({ cls: `pt-nav-item ${active ? "is-active" : ""}` });
         const ico = row.createSpan({ cls: "pt-nav-ico" });
         setIcon(ico, p.icon || "hash");
-        if (!active) ico.style.color = p.color;
+        if (!active && !this.plugin.settings.monochromeSidebar) ico.style.color = p.color;
         row.createSpan({ cls: "pt-nav-name", text: p.name });
         if (p.openCount > 0) row.createSpan({ cls: "pt-nav-count", text: String(p.openCount) });
         row.addEventListener("click", () => {
           this.filter = { kind: "project", folderPath: p.folderPath, name: p.name };
           this.sidebarOpenMobile = false;
           this.render();
+        });
+        attachNavDrop(row, async (dropped) => {
+          for (const t of dropped) {
+            await moveTask(this.app, t, p.folderPath, t.projectFolder === p.folderPath ? t.section : "");
+          }
+          await this.refresh();
         });
       }
     }
@@ -1716,7 +1792,7 @@ export class PureTasksView extends ItemView {
 
         const ico = row.createSpan({ cls: "pt-nav-ico" });
         setIcon(ico, p.icon || "hash");
-        if (!active) ico.style.color = p.color;
+        if (!active && !this.plugin.settings.monochromeSidebar) ico.style.color = p.color;
 
         row.createSpan({ cls: "pt-nav-name", text: p.name });
 
@@ -1732,6 +1808,12 @@ export class PureTasksView extends ItemView {
         row.addEventListener("contextmenu", (e) => {
           e.preventDefault();
           this.showProjectMenu(e, p);
+        });
+        attachNavDrop(row, async (dropped) => {
+          for (const t of dropped) {
+            await moveTask(this.app, t, p.folderPath, t.projectFolder === p.folderPath ? t.section : "");
+          }
+          await this.refresh();
         });
       }
     }
@@ -2482,19 +2564,22 @@ export class PureTasksView extends ItemView {
         const row = prioList.createDiv({ cls: "pt-pop-row" });
         row.createSpan({ cls: "pt-pop-label", text: PRIORITY_LABELS[lvl] });
         const col = pColors[lvl] || DEFAULT_PRIORITY_COLORS[lvl];
-        const swatch = row.createEl("button", {
+        const swatch = row.createEl("label", {
           cls: "pt-prio-color-btn",
           attr: { title: `Change color for ${PRIORITY_LABELS[lvl]}` },
         });
-        swatch.style.backgroundColor = col;
-        const picker = row.createEl("input", {
-          cls: "pt-hidden-color-input",
-          attr: { type: "color", value: /^#[0-9a-f]{6}$/i.test(col) ? col : DEFAULT_PRIORITY_COLORS[lvl] },
+        swatch.setCssStyles({ backgroundColor: col });
+        const picker = swatch.createEl("input", {
+          cls: "pt-color-overlay-input",
+          attr: {
+            type: "color",
+            value: /^#[0-9a-f]{6}$/i.test(col) ? col : DEFAULT_PRIORITY_COLORS[lvl],
+            "aria-label": `Change color for ${PRIORITY_LABELS[lvl]}`,
+          },
         });
-        swatch.addEventListener("click", () => picker.click());
         picker.addEventListener("input", () => {
-          swatch.style.backgroundColor = picker.value;
-          this.contentEl.style.setProperty(`--pt-prio-${lvl}`, picker.value);
+          swatch.setCssStyles({ backgroundColor: picker.value });
+          this.contentEl.setCssProps({ [`--pt-prio-${lvl}`]: picker.value });
         });
         picker.addEventListener("change", () => { void (async () => {
           this.plugin.settings.priorityColors = {
@@ -2525,19 +2610,22 @@ export class PureTasksView extends ItemView {
         const row = dateList.createDiv({ cls: "pt-pop-row" });
         row.createSpan({ cls: "pt-pop-label", text: item.label });
         const col = dColors[item.key] || DEFAULT_DATE_COLORS[item.key];
-        const swatch = row.createEl("button", {
+        const swatch = row.createEl("label", {
           cls: "pt-prio-color-btn",
           attr: { title: `Change color for ${item.label}` },
         });
-        swatch.style.backgroundColor = col;
-        const picker = row.createEl("input", {
-          cls: "pt-hidden-color-input",
-          attr: { type: "color", value: /^#[0-9a-f]{6}$/i.test(col) ? col : DEFAULT_DATE_COLORS[item.key] },
+        swatch.setCssStyles({ backgroundColor: col });
+        const picker = swatch.createEl("input", {
+          cls: "pt-color-overlay-input",
+          attr: {
+            type: "color",
+            value: /^#[0-9a-f]{6}$/i.test(col) ? col : DEFAULT_DATE_COLORS[item.key],
+            "aria-label": `Change color for ${item.label}`,
+          },
         });
-        swatch.addEventListener("click", () => picker.click());
         picker.addEventListener("input", () => {
-          swatch.style.backgroundColor = picker.value;
-          this.contentEl.style.setProperty(`--pt-date-${item.key}`, picker.value);
+          swatch.setCssStyles({ backgroundColor: picker.value });
+          this.contentEl.setCssProps({ [`--pt-date-${item.key}`]: picker.value });
         });
         picker.addEventListener("change", () => { void (async () => {
           this.plugin.settings.dateColors = {
@@ -2587,16 +2675,19 @@ export class PureTasksView extends ItemView {
         row.createSpan({ cls: "pt-pop-label", text: item.label });
         const isFrameless = Boolean(surf[item.framelessKey]);
         const col = surf[item.colorKey] || item.fallbackHex;
-        const swatch = row.createEl("button", {
+        const swatch = row.createEl("label", {
           cls: `pt-prio-color-btn pt-surface-swatch ${isFrameless ? "is-dimmed" : ""}`,
-          attr: { type: "button", title: `Change color for ${item.label}` },
+          attr: { title: `Change color for ${item.label}` },
         });
         swatch.setCssStyles({ backgroundColor: surf[item.colorKey] || `var(${item.cssVar})` });
-        const picker = row.createEl("input", {
-          cls: "pt-hidden-color-input",
-          attr: { type: "color", value: /^#[0-9a-f]{6}$/i.test(col) ? col : item.fallbackHex },
+        const picker = swatch.createEl("input", {
+          cls: "pt-color-overlay-input",
+          attr: {
+            type: "color",
+            value: /^#[0-9a-f]{6}$/i.test(col) ? col : item.fallbackHex,
+            "aria-label": `Change color for ${item.label}`,
+          },
         });
-        swatch.addEventListener("click", () => picker.click());
         picker.addEventListener("input", () => {
           swatch.setCssStyles({ backgroundColor: picker.value });
           swatch.removeClass("is-dimmed");
@@ -2831,7 +2922,7 @@ export class PureTasksView extends ItemView {
       }
     );
 
-    // Visible Properties section (Bases-style card/row properties)
+    // Visible Properties section (clean 2-column toggle grid)
     pop.createDiv({ cls: "pt-pop-heading pt-pop-divider", text: "Properties" });
     const propsWrap = pop.createDiv({ cls: "pt-pop-props" });
     const activeProps = new Set(this.plugin.settings.visibleProperties || []);
@@ -2839,14 +2930,19 @@ export class PureTasksView extends ItemView {
       const isOn = activeProps.has(prop.key);
       const chip = propsWrap.createEl("button", {
         cls: `pt-prop-chip ${isOn ? "is-active" : ""}`,
-        text: prop.label,
+        attr: { type: "button", "aria-pressed": isOn ? "true" : "false" },
       });
+      chip.createSpan({ cls: "pt-prop-chip-lbl", text: prop.label });
+      const checkEl = chip.createSpan({ cls: "pt-prop-chip-check" });
+      setIcon(checkEl, "check");
       chip.addEventListener("click", () => { void (async () => {
         const next = new Set(this.plugin.settings.visibleProperties || []);
         if (next.has(prop.key)) next.delete(prop.key);
         else next.add(prop.key);
         this.plugin.settings.visibleProperties = Array.from(next);
-        chip.toggleClass("is-active", next.has(prop.key));
+        const nowOn = next.has(prop.key);
+        chip.toggleClass("is-active", nowOn);
+        chip.setAttr("aria-pressed", nowOn ? "true" : "false");
         await this.plugin.saveSettings();
       })(); });
     }
@@ -4322,6 +4418,81 @@ export class PureTasksView extends ItemView {
     this.renderTaskArea(bodyEl);
   }
 
+  private openDropScheduleModal(targets: PureTask[]): void {
+    const modal = new Modal(this.app);
+    modal.modalEl.addClass("pt-modal");
+    const label =
+      targets.length === 1 ? `Schedule "${targets[0].title}"` : `Schedule ${targets.length} tasks`;
+    modal.titleEl.setText(label);
+    const body = modal.contentEl;
+    body.addClass("pt-bulk-modal");
+
+    const applyDate = async (val: string | null) => {
+      modal.close();
+      for (const t of targets) {
+        await updateTaskDue(this.app, t, val);
+      }
+      await this.refresh();
+    };
+
+    const today = todayISO();
+    const tomorrow = formatDateISO(addDays(parseDateISO(today), 1));
+    const dow = parseDateISO(today).getDay();
+    const daysToSat = dow === 6 ? 7 : 6 - dow;
+    const weekend = formatDateISO(addDays(parseDateISO(today), daysToSat));
+    const nextWeek = formatDateISO(addDays(parseDateISO(today), 7));
+
+    const quickRow = body.createDiv({ cls: "pt-drop-sched-pills" });
+    for (const [text, iso] of [
+      ["Tomorrow", tomorrow],
+      ["This Weekend", weekend],
+      ["Next Week", nextWeek],
+      ["No Date", null],
+    ] as Array<[string, string | null]>) {
+      const btn = quickRow.createEl("button", {
+        cls: "pt-btn",
+        text,
+        attr: { type: "button" },
+      });
+      btn.addEventListener("click", () => {
+        void applyDate(iso);
+      });
+    }
+
+    const row = body.createDiv({ cls: "pt-bulk-modal-row" });
+    const input = row.createEl("input", {
+      type: "date",
+      cls: "pt-bulk-date-input",
+      value: targets.length === 1 && targets[0].dueDate ? targets[0].dueDate : tomorrow,
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        void applyDate(input.value || null);
+      }
+    });
+
+    const footer = body.createDiv({ cls: "pt-bulk-modal-footer" });
+    const cancelBtn = footer.createEl("button", {
+      cls: "pt-btn",
+      text: "Cancel",
+      attr: { type: "button" },
+    });
+    cancelBtn.addEventListener("click", () => modal.close());
+
+    const applyBtn = footer.createEl("button", {
+      cls: "mod-cta",
+      text: "Schedule",
+      attr: { type: "button" },
+    });
+    applyBtn.addEventListener("click", () => {
+      void applyDate(input.value || null);
+    });
+
+    modal.open();
+    window.setTimeout(() => input.focus(), 10);
+  }
+
   private openBulkDateModal(selected: PureTask[]): void {
     const modal = new Modal(this.app);
     modal.titleEl.setText(`Set due date (${selected.length} ${selected.length === 1 ? "task" : "tasks"})`);
@@ -4646,6 +4817,8 @@ export class PureTasksView extends ItemView {
 
   private renderTaskArea(bodyEl: HTMLElement): void {
     bodyEl.empty();
+    bodyEl.removeClass("is-cal-view");
+    bodyEl.removeClass("is-board-view");
     const list = this.getFilteredTasks();
     this.lastRenderedTaskIds = list.filter((t) => t.isYamlNote).map((t) => t.id);
 
@@ -5034,6 +5207,7 @@ export class PureTasksView extends ItemView {
         this.renderSwimlaneBoard(bodyEl, boardBuckets);
         return;
       }
+      bodyEl.addClass("is-board-view");
       const board = bodyEl.createDiv({ cls: "pt-board" });
       board.setCssProps({ "--pt-board-col-w": `${this.plugin.settings.boardColWidth ?? 280}px` });
       for (const bucket of boardBuckets) {
@@ -5564,6 +5738,7 @@ export class PureTasksView extends ItemView {
   }
 
   private renderCalendarView(bodyEl: HTMLElement, list: PureTask[]): void {
+    bodyEl.addClass("is-cal-view");
     const today = todayISO();
     const monthNames = [
       "January", "February", "March", "April", "May", "June",
@@ -6203,6 +6378,7 @@ export class PureTasksView extends ItemView {
             }
           }
           if (direction === "h") {
+            e.stopPropagation();
             e.preventDefault();
             const raw = baseOffset + dx;
             const clamped = Math.max(-actionWidth - 22, Math.min(0, raw));

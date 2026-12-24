@@ -87,23 +87,26 @@ export class ProjectStyleModal extends Modal {
 
     // Custom full-spectrum color picker chip at the far right
     const isCustomInit = !COLOR_SWATCHES.some((sw) => sw.hex.toLowerCase() === this.selectedColor.toLowerCase());
-    const customBtn = swatchRow.createEl("button", {
-      cls: `pt-swatch ${isCustomInit ? "is-selected" : "pt-swatch-custom"}`,
+    const customBtn = swatchRow.createEl("label", {
+      cls: `pt-swatch pt-swatch-overlay-host ${isCustomInit ? "is-selected" : "pt-swatch-custom"}`,
       attr: { title: "Custom color...", "aria-label": "Custom color" },
     });
     if (isCustomInit) {
-      customBtn.style.backgroundColor = this.selectedColor;
+      customBtn.setCssStyles({ backgroundColor: this.selectedColor });
     }
     swatchEls.push(customBtn);
-    const customInput = contentEl.createEl("input", {
-      cls: "pt-hidden-color-input",
-      attr: { type: "color", value: /^#[0-9a-f]{6}$/i.test(this.selectedColor) ? this.selectedColor : "#2c2299" },
+    const customInput = customBtn.createEl("input", {
+      cls: "pt-color-overlay-input",
+      attr: {
+        type: "color",
+        value: /^#[0-9a-f]{6}$/i.test(this.selectedColor) ? this.selectedColor : "#2c2299",
+        "aria-label": "Custom color",
+      },
     });
-    customBtn.addEventListener("click", () => customInput.click());
     customInput.addEventListener("input", () => {
       this.selectedColor = customInput.value;
       customBtn.removeClass("pt-swatch-custom");
-      customBtn.style.backgroundColor = customInput.value;
+      customBtn.setCssStyles({ backgroundColor: customInput.value });
       swatchEls.forEach((el) => el.removeClass("is-selected"));
       customBtn.addClass("is-selected");
       updatePreview();

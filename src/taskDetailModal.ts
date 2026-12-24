@@ -369,6 +369,48 @@ export class TaskDetailModal extends Modal {
       }
     });
 
+    if (isAiEnabled(this.plugin.settings)) {
+      const aiBtn = titleRow.createEl("button", {
+        cls: `pt-inline-add-btn pt-ai-sub-btn pt-ai-title-btn ${this.aiPanelOpen ? "is-active" : ""}`,
+        attr: { title: "Ask AI about this task" },
+      });
+      const aiIco = aiBtn.createSpan({ cls: "pt-inline-add-ico" });
+      setIcon(aiIco, "sparkles");
+      aiBtn.createSpan({ text: this.aiLoading ? "Thinking..." : "Ask AI" });
+      aiBtn.addEventListener("click", () => {
+        new PureAiModal(this.app, {
+          title: "Pure Tasks AI",
+          targetLabel: "Task",
+          targetValue: task.title,
+          placeholder: "Pick an AI Skill above or ask AI to break down, plan, or tag this task...",
+          settings: this.plugin.settings,
+          saveSettings: () => this.plugin.saveSettings(),
+          defaultSkills: TASK_AI_SKILLS,
+          onRun: async (instruction) => {
+            const body = this.noteBodyLoaded
+              ? this.noteBody
+              : await readTaskNoteBody(this.app, this.task);
+            const res = await askTaskAssistant(this.plugin.settings, this.task, instruction, {
+              noteBody: body,
+              existingVaultTags: this.collectVaultTags(),
+            });
+            const hasAnything =
+              Boolean(res.noteContent) ||
+              Boolean(res.subtasks?.length) ||
+              Boolean(res.tags?.length);
+            if (!hasAnything) {
+              return { emptyMessage: "AI returned no changes for this prompt." };
+            }
+            this.aiPrompt = instruction;
+            this.aiResult = res;
+            this.aiPanelOpen = true;
+            this.render();
+            return { close: true };
+          },
+        }).open();
+      });
+    }
+
     // Subtasks
     const subWrap = leftPane.createDiv({ cls: "pt-detail-subtasks" });
     if (task.subtasks.length > 0) {
@@ -439,48 +481,6 @@ export class TaskDetailModal extends Modal {
         this.addingSubtask = true;
         this.render();
       });
-
-      if (isAiEnabled(this.plugin.settings)) {
-        const aiBtn = subActs.createEl("button", {
-          cls: `pt-inline-add-btn pt-ai-sub-btn ${this.aiPanelOpen ? "is-active" : ""}`,
-          attr: { title: "Ask AI about this task" },
-        });
-        const aiIco = aiBtn.createSpan({ cls: "pt-inline-add-ico" });
-        setIcon(aiIco, "sparkles");
-        aiBtn.createSpan({ text: this.aiLoading ? "Thinking..." : "Ask AI" });
-        aiBtn.addEventListener("click", () => {
-          new PureAiModal(this.app, {
-            title: "Pure Tasks AI",
-            targetLabel: "Task",
-            targetValue: task.title,
-            placeholder: "Pick an AI Skill above or ask AI to break down, plan, or tag this task...",
-            settings: this.plugin.settings,
-            saveSettings: () => this.plugin.saveSettings(),
-            defaultSkills: TASK_AI_SKILLS,
-            onRun: async (instruction) => {
-              const body = this.noteBodyLoaded
-                ? this.noteBody
-                : await readTaskNoteBody(this.app, this.task);
-              const res = await askTaskAssistant(this.plugin.settings, this.task, instruction, {
-                noteBody: body,
-                existingVaultTags: this.collectVaultTags(),
-              });
-              const hasAnything =
-                Boolean(res.noteContent) ||
-                Boolean(res.subtasks?.length) ||
-                Boolean(res.tags?.length);
-              if (!hasAnything) {
-                return { emptyMessage: "AI returned no changes for this prompt." };
-              }
-              this.aiPrompt = instruction;
-              this.aiResult = res;
-              this.aiPanelOpen = true;
-              this.render();
-              return { close: true };
-            },
-          }).open();
-        });
-      }
     }
 
     // Inline context-aware AI Assistant drawer
@@ -1103,7 +1103,7 @@ export class TaskDetailModal extends Modal {
       cls: "pt-dp-nl-input",
       attr: {
         type: "text",
-        placeholder: 'Type a date or repeat (e.g. "every Saturday")',
+        placeholder: "Type date or pattern",
         value: task.recurrence || "",
       },
     });
