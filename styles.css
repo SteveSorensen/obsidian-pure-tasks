@@ -4408,7 +4408,6 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
 .theme-dark .pt-detail-modal-shell .pt-detail-note-rendered :is(h1, h2, h3, h4) a,
 .theme-dark .pt-detail-modal-shell .pt-detail-note-rendered :is(h1, h2, h3, h4) a.internal-link {
   color: #f1f5f9;
-  text-decoration-color: rgba(241, 245, 249, 0.45);
 }
 
 .pt-detail-note-rendered p,

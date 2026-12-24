@@ -25,7 +25,7 @@ cd /Users/Steve/GitHub/PureTasks \
   && npx tsc --noEmit --skipLibCheck --noUnusedLocals \
   && npm run build \
   && ./node_modules/.bin/esbuild styles.css --log-level=warning >/dev/null \
-  && ! rg -n "!important|transition: all|:has\(" styles.css \
+  && ! rg -n "!important|transition: all|:has\(|text-decoration-(color|thickness|style)" styles.css \
   && ! rg -n "innerHTML|outerHTML|document\.createElement\(|activeLeaf" src/ \
   && ! rg -n "\.style\.[a-zA-Z]+\s*=\s*(\"|'|true|false)" src/ \
   && ! rg -n "\.\./" package-lock.json \
