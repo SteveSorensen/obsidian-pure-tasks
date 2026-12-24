@@ -85,9 +85,9 @@ import {
 } from "./shoppingView";
 import { formatPomodoroTime } from "./pomodoroEngine";
 import {
-  createInitialPomodoroState,
-  PomodoroWorkspaceState,
-  renderPomodoroWorkspace,
+  createInitialPomodoroDashboardState,
+  PomodoroDashboardState,
+  renderDashboardPomodoroTiles,
 } from "./pomodoroView";
 
 export const VIEW_TYPE_PURE_TASKS = "pure-tasks-view";
@@ -127,10 +127,9 @@ export class PureTasksView extends ItemView {
     totalCompleted: 0,
   };
   private shoppingState: ShoppingViewState = createInitialShoppingState();
-  private pomodoroState: PomodoroWorkspaceState = createInitialPomodoroState();
-  private pomodoroWorkspaceUnsub: (() => void) | null = null;
+  private pomodoroDashState: PomodoroDashboardState = createInitialPomodoroDashboardState();
   private pomodoroChromeUnsub: (() => void) | null = null;
-  private pomoNavCountEl: HTMLElement | null = null;
+  private pendingScrollToFocus = false;
 
   private filter: ViewFilter = { kind: "smart", smart: "today" };
   private layout: LayoutMode = "list";
@@ -293,6 +292,8 @@ export class PureTasksView extends ItemView {
 
   onClose(): Promise<void> {
     this.closeColumnMenu();
+    this.pomodoroChromeUnsub?.();
+    this.pomodoroChromeUnsub = null;
     if (this.bodyThemeObserver) {
       this.bodyThemeObserver.disconnect();
       this.bodyThemeObserver = null;
@@ -308,8 +309,9 @@ export class PureTasksView extends ItemView {
     return this.tasks;
   }
 
-  openPomodoroView(): void {
-    this.filter = { kind: "pomodoro" };
+  openDashboardView(scrollToFocus = false): void {
+    this.filter = { kind: "dashboard" };
+    this.pendingScrollToFocus = scrollToFocus;
     this.sidebarOpenMobile = false;
     this.render();
   }
@@ -803,6 +805,127 @@ export class PureTasksView extends ItemView {
     e.stopPropagation();
     if (!task.isYamlNote) return;
     this.openTaskEditor(task, true);
+  }
+
+  private isPureNodeInstalled(): boolean {
+    const pluginsApi = (
+      this.app as unknown as {
+        plugins?: { enabledPlugins?: Set<string>; getPlugin?: (id: string) => unknown };
+      }
+    ).plugins;
+    return Boolean(
+      pluginsApi?.enabledPlugins?.has("pure-node") || pluginsApi?.getPlugin?.("pure-node")
+    );
+  }
+
+  private async openTaskInPureNode(task: PureTask): Promise<void> {
+    const targetFile = this.app.vault.getAbstractFileByPath(task.filePath);
+    if (!(targetFile instanceof TFile)) return;
+    const leaf = this.app.workspace.getLeaf("tab");
+    await leaf.setViewState({
+      type: "pure-node-view",
+      active: true,
+      state: { file: targetFile.path },
+    });
+    await this.app.workspace.revealLeaf(leaf);
+  }
+
+  private showTaskProjectMenu(
+    e: MouseEvent,
+    task: PureTask,
+    triggerEl: HTMLElement | null = null
+  ): void {
+    e.stopPropagation();
+    if (!task.isYamlNote) return;
+    this.closeColumnMenu();
+    this.activeColumnMenuCleanup = openProjectTypePopover({
+      triggerEl,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+      projects: this.projects,
+      selectedFolder: task.projectFolder,
+      selectedType: task.section,
+      onSelect: (p, sec) => {
+        void (async () => {
+          await moveTask(this.app, task, p.folderPath, sec);
+          await this.refresh();
+        })();
+      },
+      onCreateProject: async (name) =>
+        createProjectEntry(this.app, this.plugin.settings.tasksFolder, this.projects, name),
+      onCreateSection: async (proj, secName) => {
+        await this.addSectionToProject(proj.folderPath, secName);
+      },
+    });
+  }
+
+  private showTaskContextMenu(e: MouseEvent, task: PureTask): void {
+    const menu = new Menu();
+    if (task.isYamlNote) {
+      menu.addItem((item) =>
+        item
+          .setTitle("Project")
+          .setIcon("folder")
+          .onClick(() => this.showTaskProjectMenu(e, task, null))
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle("Status")
+          .setIcon("circle-dot")
+          .onClick(() => this.showStatusMenu(e, task))
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle("Priority")
+          .setIcon("flag")
+          .onClick(() => this.showPriorityMenu(e, task))
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle("Tags")
+          .setIcon("tag")
+          .onClick(() => this.showTagsMenu(e, task))
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle("Date")
+          .setIcon("calendar")
+          .onClick(() => this.showDateMenu(e, task))
+      );
+      menu.addSeparator();
+    }
+    menu.addItem((item) =>
+      item
+        .setTitle("Open in Markdown")
+        .setIcon("file-text")
+        .onClick(() => {
+          void this.app.workspace.openLinkText(task.filePath, "", false);
+        })
+    );
+    if (this.isPureNodeInstalled()) {
+      menu.addItem((item) =>
+        item
+          .setTitle("Open in Pure Node")
+          .setIcon("git-fork")
+          .onClick(() => {
+            void this.openTaskInPureNode(task);
+          })
+      );
+    }
+    menu.addSeparator();
+    menu.addItem((item) =>
+      item
+        .setTitle("Delete Task")
+        .setIcon("trash-2")
+        .onClick(() => {
+          void (async () => {
+            await deleteTask(this.app, task);
+            await this.refresh();
+          })();
+        })
+    );
+    menu.showAtMouseEvent(e);
   }
 
   private resetAddDrawerToContext(presetDueDate?: string | null): void {
@@ -1742,26 +1865,6 @@ export class PureTasksView extends ItemView {
       this.render();
     });
 
-    // Pomodoro nav item (optional module controlled in plugin settings)
-    this.pomoNavCountEl = null;
-    if (this.plugin.settings.enablePomodoroModule !== false) {
-      const pomoActive = this.filter.kind === "pomodoro";
-      const pomoRow = smartList.createDiv({ cls: `pt-nav-item ${pomoActive ? "is-active" : ""}` });
-      const pomoIco = pomoRow.createSpan({ cls: "pt-nav-ico" });
-      setIcon(pomoIco, "timer");
-      pomoRow.createSpan({ cls: "pt-nav-name", text: "Pomodoro" });
-      const snap = this.plugin.pomodoro.getSnapshot();
-      this.pomoNavCountEl = pomoRow.createSpan({
-        cls: `pt-nav-count pt-pomo-nav-time ${snap.status === "running" ? "is-running" : ""}`,
-        text: snap.status !== "idle" ? formatPomodoroTime(snap.remainingSec) : "",
-      });
-      pomoRow.addEventListener("click", () => {
-        this.filter = { kind: "pomodoro" };
-        this.sidebarOpenMobile = false;
-        this.render();
-      });
-    }
-
     // Random Task Wheel picker right under Dashboard
     const pickRow = smartList.createDiv({
       cls: "pt-nav-item",
@@ -2072,8 +2175,6 @@ export class PureTasksView extends ItemView {
         ? "Filters & Tags"
         : this.filter.kind === "dashboard"
         ? "Dashboard"
-        : this.filter.kind === "pomodoro"
-        ? "Pomodoro"
         : this.filter.kind === "shopping"
         ? "Shopping"
         : this.filter.kind === "savedFilter"
@@ -2089,7 +2190,6 @@ export class PureTasksView extends ItemView {
       this.filter.kind !== "templates" &&
       this.filter.kind !== "filtersHome" &&
       this.filter.kind !== "dashboard" &&
-      this.filter.kind !== "pomodoro" &&
       this.filter.kind !== "shopping" &&
       this.filter.kind !== "completedDrilldown";
     this.resultCountEl =
@@ -2231,7 +2331,7 @@ export class PureTasksView extends ItemView {
     if (this.plugin.settings.enablePomodoroModule !== false) {
       const snap = this.plugin.pomodoro.getSnapshot();
       pomoHdrBtn = actions.createEl("button", {
-        cls: `pt-icon-btn pt-header-icon-btn pt-pomo-hdr-btn ${snap.status === "running" ? "is-running" : ""} ${snap.phase !== "work" ? "is-break" : ""}`,
+        cls: `pt-icon-btn pt-header-icon-btn pt-pomo-hdr-btn ${snap.status === "running" ? "is-running" : ""} ${snap.phase === "shortBreak" ? "is-break" : ""} ${snap.phase === "longBreak" ? "is-long-break" : ""}`,
         attr: {
           title:
             snap.status !== "idle"
@@ -2243,6 +2343,7 @@ export class PureTasksView extends ItemView {
       pomoHdrBtn.setCssProps({
         "--pt-pomo-focus": snap.settings.focusColor,
         "--pt-pomo-break": snap.settings.breakColor,
+        "--pt-pomo-long-break": snap.settings.longBreakColor,
       });
       setIcon(pomoHdrBtn, "timer");
       pomoHdrBtn.addEventListener("click", (e) => {
@@ -2251,27 +2352,25 @@ export class PureTasksView extends ItemView {
       });
     }
 
-    if (this.pomoNavCountEl || pomoHdrBtn) {
-      this.pomodoroChromeUnsub?.();
+    this.pomodoroChromeUnsub?.();
+    this.pomodoroChromeUnsub = null;
+    if (pomoHdrBtn) {
+      const hdrBtn = pomoHdrBtn;
       this.pomodoroChromeUnsub = this.plugin.pomodoro.subscribe((snap) => {
-        if (this.pomoNavCountEl) {
-          this.pomoNavCountEl.toggleClass("is-running", snap.status === "running");
-          this.pomoNavCountEl.setText(snap.status !== "idle" ? formatPomodoroTime(snap.remainingSec) : "");
-        }
-        if (pomoHdrBtn) {
-          pomoHdrBtn.toggleClass("is-running", snap.status === "running");
-          pomoHdrBtn.toggleClass("is-break", snap.phase !== "work");
-          pomoHdrBtn.setCssProps({
-            "--pt-pomo-focus": snap.settings.focusColor,
-            "--pt-pomo-break": snap.settings.breakColor,
-          });
-          pomoHdrBtn.setAttr(
-            "title",
-            snap.status !== "idle"
-              ? `Pomodoro (${formatPomodoroTime(snap.remainingSec)})`
-              : "Pomodoro Timer"
-          );
-        }
+        hdrBtn.toggleClass("is-running", snap.status === "running");
+        hdrBtn.toggleClass("is-break", snap.phase === "shortBreak");
+        hdrBtn.toggleClass("is-long-break", snap.phase === "longBreak");
+        hdrBtn.setCssProps({
+          "--pt-pomo-focus": snap.settings.focusColor,
+          "--pt-pomo-break": snap.settings.breakColor,
+          "--pt-pomo-long-break": snap.settings.longBreakColor,
+        });
+        hdrBtn.setAttr(
+          "title",
+          snap.status !== "idle"
+            ? `Pomodoro (${formatPomodoroTime(snap.remainingSec)})`
+            : "Pomodoro Timer"
+        );
       });
     }
 
@@ -2409,28 +2508,6 @@ export class PureTasksView extends ItemView {
       this.renderFiltersHomeView(bodyEl);
     } else if (this.filter.kind === "dashboard") {
       this.renderDashboardView(bodyEl);
-    } else if (this.filter.kind === "pomodoro") {
-      this.pomodoroWorkspaceUnsub = renderPomodoroWorkspace({
-        container: bodyEl,
-        engine: this.plugin.pomodoro,
-        state: this.pomodoroState,
-        tasks: this.tasks,
-        log: this.plugin.settings.pomodoroLog || [],
-        onToggleTaskComplete: async (task) => {
-          await toggleTaskComplete(this.app, task, this.plugin.settings.tasksFolder);
-          await this.refresh();
-        },
-        onOpenTask: (task) => {
-          this.openTaskEditor(task);
-        },
-        onChangeFace: (face) => {
-          this.plugin.settings.pomodoro.timerFace = face;
-          void this.plugin.saveSettings();
-        },
-        onRerender: () => {
-          this.render();
-        },
-      });
     } else if (this.filter.kind === "shopping") {
       renderShoppingWorkspace(
         bodyEl,
@@ -3560,11 +3637,7 @@ export class PureTasksView extends ItemView {
       });
       dateBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.pomodoroWorkspaceUnsub?.();
-    this.pomodoroWorkspaceUnsub = null;
-    this.pomodoroChromeUnsub?.();
-    this.pomodoroChromeUnsub = null;
-    this.activeColumnMenuCleanup?.();
+        this.activeColumnMenuCleanup?.();
         this.activeColumnMenuCleanup = openDatePopover({
           app: this.app,
           triggerEl: dateBtn,
@@ -4558,7 +4631,27 @@ export class PureTasksView extends ItemView {
       top.createSpan({ cls: "pt-dash-break-cnt", text: String(cnt) });
       const bar = row.createDiv({ cls: "pt-dash-break-track" });
       const fill = bar.createDiv({ cls: `pt-dash-break-fill pt-dash-prio-${lvl}` });
-      fill.style.width = `${Math.round((cnt / maxPr) * 100)}%`;
+      fill.setCssProps({ width: `${Math.round((cnt / maxPr) * 100)}%` });
+    }
+
+    // Focus & Pomodoro analytics tiles (matching Dashboard tile styling)
+    if (this.plugin.settings.enablePomodoroModule !== false) {
+      const focusSec = renderDashboardPomodoroTiles({
+        parent: dash,
+        log: this.plugin.settings.pomodoroLog || [],
+        engine: this.plugin.pomodoro,
+        state: this.pomodoroDashState,
+        onRerender: () => this.renderDashboardView(bodyEl),
+        onOpenTimer: (triggerEl, clientX, clientY) => {
+          this.plugin.togglePomodoroPopover(triggerEl, clientX, clientY);
+        },
+      });
+      if (this.pendingScrollToFocus) {
+        this.pendingScrollToFocus = false;
+        window.requestAnimationFrame(() => {
+          focusSec.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      }
     }
   }
 
@@ -6464,56 +6557,73 @@ export class PureTasksView extends ItemView {
     let closeSwipe: (() => void) | null = null;
     let swipeOpen = false;
     let justSwiped = false;
+    let swipeTray: HTMLElement | null = null;
 
     if (enableSwipe) {
       const tray = rowHost.createDiv({ cls: "pt-swipe-actions" });
-      if (task.isYamlNote) {
-        const dateBtn = tray.createEl("button", {
-          cls: "pt-swipe-act is-date",
-          attr: { "aria-label": "Set date" },
+      swipeTray = tray;
+      const addSwipeAct = (
+        cls: string,
+        icon: string,
+        label: string,
+        onTap: (e: MouseEvent, btn: HTMLButtonElement) => void
+      ) => {
+        const btn = tray.createEl("button", {
+          cls: `pt-swipe-act ${cls}`,
+          attr: { type: "button", title: label, "aria-label": label },
         });
-        const dateCirc = dateBtn.createSpan({ cls: "pt-swipe-circ" });
-        setIcon(dateCirc, "calendar");
-        dateBtn.createSpan({ cls: "pt-swipe-lbl", text: "Date" });
-        dateBtn.addEventListener("click", (e) => {
+        setIcon(btn, icon);
+        btn.addEventListener("click", (e) => {
           e.stopPropagation();
           closeSwipe?.();
-          this.openTaskEditor(task, true);
+          onTap(e, btn);
         });
+        return btn;
+      };
 
-        const prioBtn = tray.createEl("button", {
-          cls: "pt-swipe-act is-prio",
-          attr: { "aria-label": "Set priority" },
-        });
-        const prioCirc = prioBtn.createSpan({ cls: "pt-swipe-circ" });
-        setIcon(prioCirc, "flag");
-        prioBtn.createSpan({ cls: "pt-swipe-lbl", text: "Priority" });
-        prioBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          closeSwipe?.();
-          this.showPriorityMenu(e, task);
+      if (task.isYamlNote) {
+        addSwipeAct("is-project", "folder", "Project", (e, btn) =>
+          this.showTaskProjectMenu(e, task, btn)
+        );
+        addSwipeAct("is-status", "circle-dot", "Status", (e) => this.showStatusMenu(e, task));
+        addSwipeAct("is-prio", "flag", "Priority", (e) => this.showPriorityMenu(e, task));
+        addSwipeAct("is-tags", "tag", "Tags", (e) => this.showTagsMenu(e, task));
+        addSwipeAct("is-date", "calendar", "Date", (e) => this.showDateMenu(e, task));
+      }
+
+      addSwipeAct("is-markdown", "file-text", "Open in Markdown", () => {
+        void this.app.workspace.openLinkText(task.filePath, "", false);
+      });
+
+      if (this.isPureNodeInstalled()) {
+        addSwipeAct("is-pure-node", "git-fork", "Open in Pure Node", () => {
+          void this.openTaskInPureNode(task);
         });
       }
 
-      const delBtn = tray.createEl("button", {
-        cls: "pt-swipe-act is-del",
-        attr: { "aria-label": "Delete task" },
+      addSwipeAct("is-del", "trash-2", "Delete Task", () => {
+        void (async () => {
+          await deleteTask(this.app, task);
+          await this.refresh();
+        })();
       });
-      const delCirc = delBtn.createSpan({ cls: "pt-swipe-circ" });
-      setIcon(delCirc, "trash-2");
-      delBtn.createSpan({ cls: "pt-swipe-lbl", text: "Delete" });
-      delBtn.addEventListener("click", (e) => { void (async () => {
-        e.stopPropagation();
-        closeSwipe?.();
-        await deleteTask(this.app, task);
-        await this.refresh();
-      })(); });
     }
 
     const row = rowHost.createDiv({
       cls: `pt-row ${task.completed ? "is-done" : ""} ${compact ? "is-card" : ""} ${isExpanded ? "is-expanded" : ""} ${enableSwipe ? "is-swipeable" : ""} ${isSelected ? "is-selected" : ""}`,
       attr: task.isYamlNote ? { "data-task-id": task.id } : undefined,
     });
+
+    if (!Platform.isMobile) {
+      row.addEventListener("contextmenu", (e) => {
+        if (e.defaultPrevented) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest("input, textarea, .pt-check")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.showTaskContextMenu(e, task);
+      });
+    }
 
     if (task.isYamlNote && this.filter.kind !== "active") {
       row.addEventListener("click", (e) => {
@@ -6532,7 +6642,12 @@ export class PureTasksView extends ItemView {
     }
 
     if (enableSwipe) {
-      const actionWidth = task.isYamlNote ? 196 : 74;
+      const getActionWidth = (): number => {
+        const fallback = swipeTray ? swipeTray.childElementCount * 44 + 16 : 96;
+        const measured = swipeTray && swipeTray.scrollWidth > 0 ? swipeTray.scrollWidth : fallback;
+        const maxWidth = rowHost.clientWidth > 160 ? rowHost.clientWidth - 48 : measured;
+        return Math.min(measured, maxWidth);
+      };
       let startX = 0;
       let startY = 0;
       let baseOffset = 0;
@@ -6542,7 +6657,7 @@ export class PureTasksView extends ItemView {
       const applyOffset = (x: number) => {
         currentX = x;
         rowHost.toggleClass("is-swipe-active", x < 0);
-        row.style.transform = x === 0 ? "" : `translateX(${x}px)`;
+        row.setCssStyles({ transform: x === 0 ? "" : `translateX(${x}px)` });
       };
 
       closeSwipe = () => {
@@ -6560,7 +6675,7 @@ export class PureTasksView extends ItemView {
         }
         swipeOpen = true;
         row.removeClass("is-swiping");
-        applyOffset(-actionWidth);
+        applyOffset(-getActionWidth());
         this.activeSwipeClose = closeSwipe;
       };
 
@@ -6573,7 +6688,7 @@ export class PureTasksView extends ItemView {
           }
           startX = e.touches[0].clientX;
           startY = e.touches[0].clientY;
-          baseOffset = swipeOpen ? -actionWidth : 0;
+          baseOffset = swipeOpen ? -getActionWidth() : 0;
           currentX = baseOffset;
           direction = "none";
         },
@@ -6601,6 +6716,7 @@ export class PureTasksView extends ItemView {
           if (direction === "h") {
             e.stopPropagation();
             e.preventDefault();
+            const actionWidth = getActionWidth();
             const raw = baseOffset + dx;
             const clamped = Math.max(-actionWidth - 22, Math.min(0, raw));
             applyOffset(clamped);
@@ -6615,7 +6731,8 @@ export class PureTasksView extends ItemView {
         window.setTimeout(() => {
           justSwiped = false;
         }, 260);
-        if (currentX < -actionWidth * 0.38) {
+        const actionWidth = getActionWidth();
+        if (currentX < -Math.min(actionWidth * 0.35, 72)) {
           openSwipe();
         } else {
           closeSwipe?.();

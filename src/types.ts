@@ -524,7 +524,6 @@ export type ViewFilter =
   | { kind: "tag"; tag: string }
   | { kind: "templates" }
   | { kind: "dashboard" }
-  | { kind: "pomodoro" }
   | { kind: "completedDrilldown"; scope: "today" | "week" | "month" | "year" | "streak"; label: string }
   | { kind: "shopping" }
   | { kind: "active"; filePath: string; name: string };

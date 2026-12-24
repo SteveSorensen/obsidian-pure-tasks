@@ -85,16 +85,8 @@ export default class PureTasksPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: "open-pomodoro",
-      name: "Open Pomodoro view",
-      callback: () => {
-        void this.openPomodoroFullView();
-      },
-    });
-
-    this.addCommand({
       id: "open-pomodoro-popover",
-      name: "Open Pomodoro mini timer",
+      name: "Open Pomodoro timer",
       callback: () => {
         this.togglePomodoroPopover(this.pomodoroStatusBarEl, window.innerWidth - 180, 56);
       },
@@ -312,8 +304,8 @@ export default class PureTasksPlugin extends Plugin {
         await toggleTaskComplete(this.app, task, this.settings.tasksFolder);
         this.refreshOpenViews();
       },
-      onOpenFullView: () => {
-        void this.openPomodoroFullView();
+      onOpenDashboard: () => {
+        void this.openDashboardFocusSection();
       },
       onOpenSettings: () => {
         this.openPomodoroSettings();
@@ -328,11 +320,11 @@ export default class PureTasksPlugin extends Plugin {
     });
   }
 
-  public async openPomodoroFullView(): Promise<void> {
+  public async openDashboardFocusSection(): Promise<void> {
     await this.activateView();
     const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)[0];
     if (leaf?.view instanceof PureTasksView) {
-      leaf.view.openPomodoroView();
+      leaf.view.openDashboardView(true);
     }
   }
 

@@ -214,7 +214,7 @@ export class PureTasksSettingTab extends PluginSettingTab {
       },
       {
         name: "Enable Pomodoro module",
-        desc: "Show the Pomodoro Focus Studio, Reports, floating mini timer, and status bar countdown.",
+        desc: "Show the floating Pomodoro timer, status bar countdown, and Focus analytics tiles on the Dashboard.",
         control: {
           type: "toggle",
           key: "enablePomodoroModule",
