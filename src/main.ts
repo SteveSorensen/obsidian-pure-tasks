@@ -1,8 +1,9 @@
-import { Plugin, WorkspaceLeaf } from "obsidian";
+import { MarkdownView, Menu, Notice, Plugin, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 import { DEFAULT_SETTINGS, PureTasksSettings } from "./types";
 import { PureTasksView, VIEW_TYPE_PURE_TASKS } from "./view";
 import { PureTasksSettingTab } from "./settings";
 import { QuickAddModal } from "./quickAddModal";
+import { migrateTypeToSectionFrontmatter } from "./parser";
 
 export default class PureTasksPlugin extends Plugin {
   settings: PureTasksSettings = DEFAULT_SETTINGS;
@@ -73,6 +74,133 @@ export default class PureTasksPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("create", scheduleRefresh));
     this.registerEvent(this.app.vault.on("delete", scheduleRefresh));
     this.registerEvent(this.app.vault.on("rename", scheduleRefresh));
+
+    // Add one-click "Open in Pure Tasks" header action on Markdown views
+    const attachMdBtns = () => this.attachMarkdownHeaderButtons();
+    this.registerEvent(this.app.workspace.on("active-leaf-change", attachMdBtns));
+    this.registerEvent(this.app.workspace.on("file-open", attachMdBtns));
+    this.registerEvent(this.app.workspace.on("layout-change", attachMdBtns));
+    this.app.workspace.onLayoutReady(() => {
+      attachMdBtns();
+      if (!this.settings.migratedTypeToSection) {
+        void (async () => {
+          try {
+            await migrateTypeToSectionFrontmatter(this.app, this.settings);
+            this.settings.migratedTypeToSection = true;
+            await this.saveSettings();
+            this.refreshOpenViews();
+          } catch {
+            // Non-fatal: will retry on next startup
+          }
+        })();
+      }
+    });
+  }
+
+  private attachMarkdownHeaderButtons(): void {
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (!(leaf.view instanceof MarkdownView)) return;
+      const view = leaf.view;
+      const existing = view.containerEl.querySelector(".pure-tasks-switch-action");
+      if (existing) return;
+      const btn = view.addAction("check-circle-2", "Open in Pure Tasks", (evt) => {
+        if (view.file) {
+          void this.handleOpenFileInPureTasks(view.file, evt);
+        }
+      });
+      btn.addClass("pure-tasks-switch-action");
+    });
+  }
+
+  public async handleOpenFileInPureTasks(file: TFile, evt?: MouseEvent): Promise<void> {
+    const tasksRoot = this.settings.tasksFolder.replace(/\/+$/, "");
+    const inTasksFolder = file.path.startsWith(`${tasksRoot}/`);
+    const cache = this.app.metadataCache.getFileCache(file);
+    const fm: Record<string, unknown> | undefined = cache?.frontmatter;
+    const isExternalTracked = Boolean(fm && (fm["pure-task"] === true || fm["pure_task"] === true));
+
+    if (inTasksFolder || isExternalTracked) {
+      await this.openFileInPureTasksView(file.path);
+      return;
+    }
+
+    // External note (e.g., Books/ or Resources/): offer Track in Place vs Move to Pure Tasks
+    const menu = new Menu();
+    menu.addItem((item) =>
+      item
+        .setTitle("Track in Place (External)")
+        .setIcon("link")
+        .onClick(() => {
+          void (async () => {
+            await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
+              frontmatter["pure-task"] = true;
+              if (!frontmatter.status) frontmatter.status = "Todo";
+            });
+            new Notice(`Tracking "${file.basename}" in Pure Tasks (External).`);
+            await this.openFileInPureTasksView(file.path);
+          })();
+        })
+    );
+
+    // Discover Pure Tasks project folders for "Move to Pure Tasks"
+    const projectFolders: TFolder[] = [];
+    const rootAbstract = this.app.vault.getAbstractFileByPath(tasksRoot);
+    const skipNames = new Set(["templates", "active", "shopping"]);
+    if (rootAbstract instanceof TFolder) {
+      for (const child of rootAbstract.children) {
+        if (child instanceof TFolder && !skipNames.has(child.name.toLowerCase())) {
+          projectFolders.push(child);
+        }
+      }
+      projectFolders.sort((a, b) => {
+        if (a.name.toLowerCase() === "inbox") return -1;
+        if (b.name.toLowerCase() === "inbox") return 1;
+        return a.name.localeCompare(b.name);
+      });
+    }
+
+    if (projectFolders.length > 0) {
+      menu.addSeparator();
+      for (const folder of projectFolders) {
+        menu.addItem((item) =>
+          item
+            .setTitle(`Move to ${folder.name}`)
+            .setIcon(folder.name.toLowerCase() === "inbox" ? "inbox" : "folder-input")
+            .onClick(() => {
+              void (async () => {
+                let targetPath = `${folder.path}/${file.name}`;
+                let idx = 2;
+                while (this.app.vault.getAbstractFileByPath(targetPath)) {
+                  targetPath = `${folder.path}/${file.basename} ${idx++}.md`;
+                }
+                await this.app.fileManager.processFrontMatter(
+                  file,
+                  (frontmatter: Record<string, unknown>) => {
+                    if (!frontmatter.status) frontmatter.status = "Todo";
+                  }
+                );
+                await this.app.fileManager.renameFile(file, targetPath);
+                new Notice(`Moved "${file.basename}" to ${folder.name}.`);
+                await this.openFileInPureTasksView(targetPath);
+              })();
+            })
+        );
+      }
+    }
+
+    if (evt) {
+      menu.showAtMouseEvent(evt);
+    } else {
+      menu.showAtPosition({ x: Math.round(window.innerWidth / 2), y: 120 });
+    }
+  }
+
+  private async openFileInPureTasksView(filePath: string): Promise<void> {
+    await this.activateView();
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)[0];
+    if (leaf?.view instanceof PureTasksView) {
+      await leaf.view.openTaskByPath(filePath);
+    }
   }
 
   onunload(): void {

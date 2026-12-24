@@ -592,3 +592,40 @@ export async function removeCatalogItem(
   lines.splice(lineNumber, 1);
   await app.vault.modify(file, lines.join("\n"));
 }
+
+export async function updateCatalogItem(
+  app: App,
+  shoppingFolder: string,
+  original: CatalogItem,
+  next: { title: string; department: string; defaultStore: string | null }
+): Promise<void> {
+  const cleanTitle = next.title.trim();
+  const cleanDept = next.department.trim() || original.department || "General";
+  if (!cleanTitle) return;
+
+  const cleanFolder = shoppingFolder.replace(/\/+$/, "");
+  const catPath = `${cleanFolder}/${CATALOG_FILENAME}`;
+  const file = app.vault.getAbstractFileByPath(catPath);
+  if (!(file instanceof TFile)) return;
+
+  const suffix =
+    next.defaultStore && normalizeKey(next.defaultStore) !== normalizeKey(UNASSIGNED_STORE)
+      ? ` @${next.defaultStore.trim()}`
+      : "";
+  const updatedLine = `- ${cleanTitle}${suffix}`;
+
+  // Same aisle -> edit in place
+  if (normalizeKey(cleanDept) === normalizeKey(original.department)) {
+    const content = await app.vault.read(file);
+    const lines = content.split(/\r?\n/);
+    if (original.lineNumber >= 0 && original.lineNumber < lines.length) {
+      lines[original.lineNumber] = updatedLine;
+      await app.vault.modify(file, lines.join("\n"));
+    }
+    return;
+  }
+
+  // Moved to a different aisle -> remove old line, then insert under target ## Aisle
+  await removeCatalogItem(app, shoppingFolder, original.lineNumber);
+  await addCatalogItem(app, shoppingFolder, cleanTitle, cleanDept, next.defaultStore);
+}

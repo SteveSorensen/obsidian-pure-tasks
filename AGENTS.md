@@ -14,6 +14,7 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
   - Use **Title Case** for custom menus, popovers, and context actions.
   - Keep controls consistent across views (unified top-right toolbar `+`, `View`, `Multi-Select`, `Sparkles`; sticky Add Drawer; Frameless & Surface CSS variables `--pt-surface-tray`, `--pt-surface-sidebar`).
   - Always verify desktop and iPad (`body.is-mobile`) alignment and touch targets.
+- **Shared Pure AI Kit (`src/aiKit/`)**: Canonical shared AI core, modal UI, editable Skills manager, and CSS live in `/Users/Steve/GitHub/PureKit/ai/`. Edit there and run `node /Users/Steve/GitHub/PureKit/sync.mjs` to sync identically across `PureTasks`, `PureNode`, and `PureEPUB` (never hand-diverge `src/aiKit/`).
 - **Manifest Compliance**: Keep `manifest.json` `description` under 250 characters and never include the word `"Obsidian"`.
 
 ## README & Assets Standards
@@ -48,6 +49,8 @@ Every `Pure*` plugin repo must include these required artifacts before its first
 - **`scripts/deploy.mjs`**: Copies `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/<id>/` (defaulting to `/Users/Steve/GitHub/Sandbox`).
 
 ## Publish / Release Workflow (When Steve Says "Publish" or "Release")
+
+> **Pre-Publish Gate (Mandatory)**: Before tagging or pushing a release, verify every item in **Publish-Ready Repo Standard** and **Code & Obsidian Review Standards** (`0` `!important`, `0` `transition: all`, `0` `:has()`, `0` `innerHTML`/`outerHTML`, clean `tsc --noUnusedLocals`, `.github/workflows/release.yml`, `package-lock.json`, complete `manifest.json`, `README.md` with Buy Me a Coffee, and cropped screenshots in `assets/`), and run the repo's live UI QA checklist (`.agents/skills/qa-test-plan/SKILL.md`) against `/Users/Steve/GitHub/Sandbox` when browser/UI verification is available. **If anything is missing or failing, stop and caution Steve with the exact gap list before publishing.**
 
 1. Check the latest git tag (`git tag --sort=-v:refname | head -n 5`) and increment the version (`X.Y.Z`, patch increment by default unless Steve specifies minor/major).
 2. Run pre-release compliance checks: `npm run build` (`tsc -noEmit` + `esbuild`), `0` `!important`, `0` `transition: all`, `0` `:has()`, no unused symbols, no unsafe `any` assignments or unnecessary `as` casts, and `manifest.json` description ≤ 250 chars without `"Obsidian"`.

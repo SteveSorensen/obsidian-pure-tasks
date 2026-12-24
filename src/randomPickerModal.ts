@@ -78,6 +78,23 @@ export class RandomTaskPickerModal extends Modal {
     super(app);
     this.plugin = plugin;
     this.cb = cb;
+    const saved = plugin.settings.pickerPrefs;
+    if (saved) {
+      this.selectedPriorities = new Set(saved.priorities ?? []);
+      this.excludedProjects = new Set(saved.excludedProjects ?? []);
+      this.todayOnly = Boolean(saved.todayOnly);
+      this.excludeRecurring = Boolean(saved.excludeRecurring);
+    }
+  }
+
+  private savePickerPrefs(): void {
+    this.plugin.settings.pickerPrefs = {
+      priorities: Array.from(this.selectedPriorities),
+      excludedProjects: Array.from(this.excludedProjects),
+      todayOnly: this.todayOnly,
+      excludeRecurring: this.excludeRecurring,
+    };
+    void this.plugin.saveData(this.plugin.settings);
   }
 
   onOpen(): void {
@@ -381,6 +398,7 @@ export class RandomTaskPickerModal extends Modal {
           this.excludedProjects.clear();
         }
         this.winner = null;
+        this.savePickerPrefs();
         updateSummary();
         this.syncFilterToggleState();
         this.rebuildWheelPreview();
@@ -407,7 +425,9 @@ export class RandomTaskPickerModal extends Modal {
           if (checked) this.excludedProjects.add(p.folderPath);
           else this.excludedProjects.delete(p.folderPath);
           this.winner = null;
+          this.savePickerPrefs();
           updateSummary();
+          this.syncFilterToggleState();
           this.rebuildWheelPreview();
           this.renderResult();
           renderMenu();
@@ -450,6 +470,7 @@ export class RandomTaskPickerModal extends Modal {
 
   private onFiltersChanged(): void {
     this.winner = null;
+    this.savePickerPrefs();
     this.renderFilters();
     this.syncFilterToggleState();
     this.rebuildWheelPreview();

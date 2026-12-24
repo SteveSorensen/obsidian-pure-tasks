@@ -313,8 +313,10 @@ export function computeNextOccurrence(currentDueISO: string | null, ruleRaw: str
   }
 
   if (rule === "every week" || rule === "weekly") return finalize(addDays(base, 7));
+  if (rule === "biweekly") return finalize(addDays(base, 14));
   if (rule === "every month" || rule === "monthly") return finalize(addMonthsClamped(base, 1));
-  if (rule === "every year" || rule === "yearly") return finalize(addMonthsClamped(base, 12));
+  if (rule === "quarterly") return finalize(addMonthsClamped(base, 3));
+  if (rule === "every year" || rule === "yearly" || rule === "annually") return finalize(addMonthsClamped(base, 12));
 
   if (rule === "every last day" || rule === "every last day of the month" || rule === "every last day of month") {
     const thisLast = lastDayOfMonth(base.getFullYear(), base.getMonth());
@@ -515,13 +517,16 @@ export function parseQuickAdd(raw: string, ignore?: Set<QuickAddTokenKind>): Qui
       recurrence = normalizeRecurrenceLabel(everyMatch[1].trim());
       text = text.replace(everyMatch[0], " ").trim();
     } else {
-      const simpleRec = text.match(/\b(daily|weekly|monthly|yearly|weekends|weekdays)\b/i);
+      const simpleRec = text.match(/\b(daily|weekly|biweekly|monthly|quarterly|yearly|annually|weekends|weekdays)\b/i);
       if (simpleRec) {
         const map: Record<string, string> = {
           daily: "Daily",
           weekly: "Weekly",
+          biweekly: "Every 2 Weeks",
           monthly: "Monthly",
+          quarterly: "Quarterly",
           yearly: "Yearly",
+          annually: "Yearly",
           weekends: "Weekends",
           weekdays: "Weekdays",
         };

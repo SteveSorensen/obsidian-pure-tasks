@@ -1,8 +1,38 @@
 import { App, Menu, Modal, Notice, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
-import { createOrMergeTaskNote, loadVaultData } from "./parser";
+import { createOrMergeTaskNote, createProjectFolder, loadVaultData } from "./parser";
 import { addDays, formatDateISO, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
 import { PRIORITY_LABELS, PriorityLevel, PureProject } from "./types";
+
+export async function createProjectEntry(
+  app: App,
+  tasksFolder: string,
+  projects: PureProject[],
+  rawName: string
+): Promise<PureProject | null> {
+  const trimmed = rawName.trim();
+  if (!trimmed) return null;
+  const created = await createProjectFolder(app, tasksFolder, trimmed);
+  const existing = projects.find(
+    (p) => p.folderPath.toLowerCase() === created.folderPath.toLowerCase()
+  );
+  if (existing) return existing;
+  const nextProj: PureProject = {
+    name: created.name,
+    folderPath: created.folderPath,
+    icon: "hash",
+    color: "#6b7280",
+    sections: [],
+    openCount: 0,
+    isInbox: created.name.toLowerCase() === "inbox",
+  };
+  projects.push(nextProj);
+  projects.sort((a, b) => {
+    if (a.isInbox !== b.isInbox) return a.isInbox ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+  return nextProj;
+}
 
 export function openProjectTypePopover(opts: {
   triggerEl: HTMLElement | null;
@@ -13,6 +43,8 @@ export function openProjectTypePopover(opts: {
   selectedFolder: string;
   selectedType: string;
   onSelect: (project: PureProject, typeName: string) => void;
+  onCreateProject?: (name: string) => Promise<PureProject | null>;
+  onCreateSection?: (project: PureProject, sectionName: string) => void | Promise<void>;
 }): () => void {
   const rect = opts.triggerEl?.getBoundingClientRect();
   const hostEl = (opts.triggerEl?.closest(".modal-container") as HTMLElement | null) ?? document.body;
@@ -30,18 +62,125 @@ export function openProjectTypePopover(opts: {
   setIcon(searchIco, "search");
   const filterInput = searchWrap.createEl("input", {
     cls: "pt-pp-search",
-    attr: { type: "text", placeholder: "Filter projects & types…", "aria-label": "Filter projects and types" },
+    attr: { type: "text", placeholder: "Filter projects & sections…", "aria-label": "Filter projects and sections" },
   });
 
   const listEl = pop.createDiv({ cls: "pt-pp-list" });
+  const footerEl = opts.onCreateProject ? pop.createDiv({ cls: "pt-pp-footer" }) : null;
 
+  let addingSubForFolder: string | null = null;
+  let addingProject = false;
   let closed = false;
+
   const cleanup = () => {
     if (closed) return;
     closed = true;
     document.removeEventListener("mousedown", onOutside);
     document.removeEventListener("keydown", onKey);
     pop.remove();
+  };
+
+  const clampPosition = () => {
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+  };
+
+  const renderFooter = () => {
+    if (!footerEl || !opts.onCreateProject) return;
+    footerEl.empty();
+
+    if (addingProject) {
+      const form = footerEl.createDiv({ cls: "pt-pp-inline-form" });
+      const inp = form.createEl("input", {
+        cls: "pt-pp-inline-input",
+        attr: { type: "text", placeholder: "New project name…", "aria-label": "New project name" },
+      });
+      const addBtn = form.createEl("button", {
+        cls: "pt-pp-inline-add",
+        text: "Add",
+        attr: { type: "button" },
+      });
+
+      const submitProject = async () => {
+        const name = inp.value.trim();
+        if (!name || !opts.onCreateProject) return;
+        addBtn.disabled = true;
+        try {
+          const created = await opts.onCreateProject(name);
+          if (created) {
+            cleanup();
+            opts.onSelect(created, "");
+          } else {
+            addBtn.disabled = false;
+          }
+        } catch (err) {
+          addBtn.disabled = false;
+          const msg = err instanceof Error ? err.message : String(err);
+          new Notice(`Could not create project: ${msg}`);
+        }
+      };
+
+      addBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void submitProject();
+      });
+      inp.addEventListener("keydown", (ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          void submitProject();
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          addingProject = false;
+          renderFooter();
+          filterInput.focus();
+        }
+      });
+      window.setTimeout(() => inp.focus(), 0);
+      return;
+    }
+
+    const rawQ = filterInput.value.trim();
+    const exactMatch =
+      rawQ.length > 0 &&
+      opts.projects.some((p) => p.name.toLowerCase() === rawQ.toLowerCase());
+
+    const btn = footerEl.createEl("button", {
+      cls: "pt-col-pop-item pt-pp-new-proj-btn",
+      attr: { type: "button" },
+    });
+    const plusIco = btn.createSpan({ cls: "pt-col-pop-ico" });
+    setIcon(plusIco, "folder-plus");
+    btn.createSpan({
+      cls: "pt-col-pop-lbl",
+      text: rawQ && !exactMatch ? `Create project "${rawQ}"` : "New Project",
+    });
+
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (rawQ && !exactMatch && opts.onCreateProject) {
+        btn.disabled = true;
+        void opts.onCreateProject(rawQ).then((created) => {
+          if (created) {
+            cleanup();
+            opts.onSelect(created, "");
+          } else {
+            btn.disabled = false;
+          }
+        });
+      } else {
+        addingSubForFolder = null;
+        addingProject = true;
+        renderList();
+        renderFooter();
+        clampPosition();
+      }
+    });
   };
 
   const renderList = () => {
@@ -61,8 +200,9 @@ export function openProjectTypePopover(opts: {
       }
       renderedGroups++;
 
+      const projRow = listEl.createDiv({ cls: "pt-pp-proj-row" });
       const projSelected = opts.selectedFolder === p.folderPath && !opts.selectedType;
-      const projBtn = listEl.createEl("button", {
+      const projBtn = projRow.createEl("button", {
         cls: `pt-col-pop-item pt-pp-proj-item ${projSelected ? "is-selected" : ""}`,
         attr: { type: "button" },
       });
@@ -78,6 +218,70 @@ export function openProjectTypePopover(opts: {
         cleanup();
         opts.onSelect(p, "");
       });
+
+      const addSubBtn = projRow.createEl("button", {
+        cls: "pt-pp-add-sub-btn",
+        attr: {
+          type: "button",
+          title: `Add section to ${p.name}`,
+          "aria-label": `Add section to ${p.name}`,
+        },
+      });
+      setIcon(addSubBtn, "plus");
+      addSubBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        addingProject = false;
+        addingSubForFolder = addingSubForFolder === p.folderPath ? null : p.folderPath;
+        renderList();
+        renderFooter();
+        clampPosition();
+      });
+
+      if (addingSubForFolder === p.folderPath) {
+        const subForm = listEl.createDiv({ cls: "pt-pp-inline-form pt-pp-sub-form" });
+        const subInp = subForm.createEl("input", {
+          cls: "pt-pp-inline-input",
+          attr: {
+            type: "text",
+            placeholder: `New section for ${p.name}…`,
+            "aria-label": `New section for ${p.name}`,
+          },
+        });
+        const subAddBtn = subForm.createEl("button", {
+          cls: "pt-pp-inline-add",
+          text: "Add",
+          attr: { type: "button" },
+        });
+        const submitSub = () => {
+          const secName = subInp.value.trim();
+          if (!secName) return;
+          if (!p.sections.some((s) => s.toLowerCase() === secName.toLowerCase())) {
+            p.sections.push(secName);
+          }
+          const matched =
+            p.sections.find((s) => s.toLowerCase() === secName.toLowerCase()) ?? secName;
+          void opts.onCreateSection?.(p, matched);
+          cleanup();
+          opts.onSelect(p, matched);
+        };
+        subAddBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          submitSub();
+        });
+        subInp.addEventListener("keydown", (ev) => {
+          ev.stopPropagation();
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            submitSub();
+          } else if (ev.key === "Escape") {
+            ev.preventDefault();
+            addingSubForFolder = null;
+            renderList();
+            filterInput.focus();
+          }
+        });
+        window.setTimeout(() => subInp.focus(), 0);
+      }
 
       for (const sec of matchingTypes) {
         const typeSelected = opts.selectedFolder === p.folderPath && opts.selectedType === sec;
@@ -101,26 +305,32 @@ export function openProjectTypePopover(opts: {
     }
 
     if (renderedGroups === 0) {
-      listEl.createDiv({ cls: "pt-pp-empty", text: "No matching projects or types" });
+      listEl.createDiv({ cls: "pt-pp-empty", text: "No matching projects or sections" });
     }
   };
 
-  filterInput.addEventListener("input", renderList);
-  renderList();
-
-  const popRect = pop.getBoundingClientRect();
-  const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
-  const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
-  pop.setCssProps({
-    "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
-    "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+  filterInput.addEventListener("input", () => {
+    renderList();
+    renderFooter();
   });
+  renderList();
+  renderFooter();
+  clampPosition();
 
   const onOutside = (ev: MouseEvent) => {
     if (!pop.contains(ev.target as Node)) cleanup();
   };
   const onKey = (ev: KeyboardEvent) => {
     if (ev.key === "Escape") {
+      if (addingSubForFolder || addingProject) {
+        ev.stopPropagation();
+        addingSubForFolder = null;
+        addingProject = false;
+        renderList();
+        renderFooter();
+        filterInput.focus();
+        return;
+      }
       ev.stopPropagation();
       cleanup();
     }
@@ -548,6 +758,17 @@ export class QuickAddModal extends Modal {
             this.pickedSection = sec;
             renderPills();
             updatePreview();
+          },
+          onCreateProject: async (name) =>
+            createProjectEntry(this.app, this.plugin.settings.tasksFolder, this.projects, name),
+          onCreateSection: async (proj, secName) => {
+            const map = this.plugin.settings.projectSections ?? {};
+            const arr = map[proj.folderPath] ?? [];
+            if (!arr.some((s) => s.toLowerCase() === secName.toLowerCase())) {
+              map[proj.folderPath] = [...arr, secName];
+              this.plugin.settings.projectSections = map;
+              await this.plugin.saveSettings();
+            }
           },
         });
       });

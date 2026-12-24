@@ -492,7 +492,7 @@ export class FilterEditorModal extends Modal {
       this.defaultGroupMode,
       [
         { val: "", text: "Keep current" },
-        { val: "default", text: "Type" },
+        { val: "default", text: "Section" },
         { val: "none", text: "None" },
         { val: "status", text: "Status" },
         { val: "project", text: "Project" },
@@ -510,7 +510,7 @@ export class FilterEditorModal extends Modal {
       [
         { val: "", text: "Keep current" },
         { val: "none", text: "None" },
-        { val: "section", text: "Type" },
+        { val: "section", text: "Section" },
         { val: "project", text: "Project" },
         { val: "priority", text: "Priority" },
         { val: "tag", text: "Tag" },

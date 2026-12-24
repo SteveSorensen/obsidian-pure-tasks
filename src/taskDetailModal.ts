@@ -1,6 +1,41 @@
-import { App, Component, MarkdownRenderer, Menu, Modal, Notice, setIcon } from "obsidian";
+import { App, Component, MarkdownRenderer, Menu, Modal, Notice, TFile, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { askTaskAssistant, isAiEnabled, suggestTagsForTask, TaskAiResult } from "./ai";
+import { PureAiModal } from "./aiKit/pureAiModal";
+import { PureAiSkill } from "./aiKit/pureAiTypes";
+
+const TASK_AI_SKILLS: PureAiSkill[] = [
+  {
+    id: "subtasks",
+    label: "Break into Sub-tasks",
+    prompt: "Break this task down into 4 to 6 concrete, ordered sub-tasks based on the full note.",
+  },
+  {
+    id: "next-step",
+    label: "Clarify Next Physical Step",
+    prompt: "Identify the single clearest next physical action to move this task forward and add it as a sub-task (with a brief note if helpful).",
+  },
+  {
+    id: "action-plan",
+    label: "Draft Execution Plan",
+    prompt: "Write a clean, concise execution plan in noteContent and propose 3 to 5 key milestone sub-tasks.",
+  },
+  {
+    id: "tags",
+    label: "Suggest Tags",
+    prompt: "Suggest 2 to 4 relevant tags for this task, strongly preferring my existing vault tags when they fit.",
+  },
+  {
+    id: "summarize-notes",
+    label: "Summarize & Clean Up Notes",
+    prompt: "Summarize and tighten the existing note content into a crisp, scannable reference in noteContent.",
+  },
+  {
+    id: "blockers",
+    label: "Identify Blockers & Risks",
+    prompt: "List the top 3 to 5 potential blockers, prerequisites, or risks for completing this task as sub-tasks or a short note.",
+  },
+];
 import {
   DEFAULT_PRIORITY_COLORS,
   PRIORITY_LABELS,
@@ -27,7 +62,12 @@ import {
   writeTaskNoteBody,
 } from "./parser";
 import { addDays, formatDateISO, formatOrdinal, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
-import { getAllVaultTags, openProjectTypePopover, openTagsPopover } from "./quickAddModal";
+import {
+  createProjectEntry,
+  getAllVaultTags,
+  openProjectTypePopover,
+  openTagsPopover,
+} from "./quickAddModal";
 
 const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const FULL_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -234,6 +274,38 @@ export class TaskDetailModal extends Modal {
     }
 
     const topActs = topBar.createDiv({ cls: "pt-detail-top-acts" });
+
+    // Optional Pure Node integration: show Mind Map button if Pure Node plugin is installed/enabled
+    const pluginsApi = (
+      this.app as unknown as {
+        plugins?: { enabledPlugins?: Set<string>; getPlugin?: (id: string) => unknown };
+      }
+    ).plugins;
+    const hasPureNode = Boolean(
+      pluginsApi?.enabledPlugins?.has("pure-node") || pluginsApi?.getPlugin?.("pure-node")
+    );
+    if (hasPureNode) {
+      const openNodeBtn = topActs.createEl("button", {
+        cls: "pt-mini-btn",
+        attr: { title: "Open in Pure Node", "aria-label": "Open in Pure Node" },
+      });
+      setIcon(openNodeBtn, "git-fork");
+      openNodeBtn.addEventListener("click", () => {
+        void (async () => {
+          const targetFile = this.app.vault.getAbstractFileByPath(task.filePath);
+          if (!(targetFile instanceof TFile)) return;
+          this.close();
+          const leaf = this.app.workspace.getLeaf("tab");
+          await leaf.setViewState({
+            type: "pure-node-view",
+            active: true,
+            state: { file: targetFile.path },
+          });
+          this.app.workspace.revealLeaf(leaf);
+        })();
+      });
+    }
+
     const openNoteBtn = topActs.createEl("button", {
       cls: "pt-mini-btn",
       attr: { title: "Open Markdown note", "aria-label": "Open Markdown note" },
@@ -371,14 +443,42 @@ export class TaskDetailModal extends Modal {
       if (isAiEnabled(this.plugin.settings)) {
         const aiBtn = subActs.createEl("button", {
           cls: `pt-inline-add-btn pt-ai-sub-btn ${this.aiPanelOpen ? "is-active" : ""}`,
-          attr: { title: "Ask AI about this note" },
+          attr: { title: "Ask AI about this task" },
         });
         const aiIco = aiBtn.createSpan({ cls: "pt-inline-add-ico" });
         setIcon(aiIco, "sparkles");
         aiBtn.createSpan({ text: this.aiLoading ? "Thinking..." : "Ask AI" });
         aiBtn.addEventListener("click", () => {
-          this.aiPanelOpen = !this.aiPanelOpen;
-          this.render();
+          new PureAiModal(this.app, {
+            title: "Pure Tasks AI",
+            targetLabel: "Task",
+            targetValue: task.title,
+            placeholder: "Pick an AI Skill above or ask AI to break down, plan, or tag this task...",
+            settings: this.plugin.settings,
+            saveSettings: () => this.plugin.saveSettings(),
+            defaultSkills: TASK_AI_SKILLS,
+            onRun: async (instruction) => {
+              const body = this.noteBodyLoaded
+                ? this.noteBody
+                : await readTaskNoteBody(this.app, this.task);
+              const res = await askTaskAssistant(this.plugin.settings, this.task, instruction, {
+                noteBody: body,
+                existingVaultTags: this.collectVaultTags(),
+              });
+              const hasAnything =
+                Boolean(res.noteContent) ||
+                Boolean(res.subtasks?.length) ||
+                Boolean(res.tags?.length);
+              if (!hasAnything) {
+                return { emptyMessage: "AI returned no changes for this prompt." };
+              }
+              this.aiPrompt = instruction;
+              this.aiResult = res;
+              this.aiPanelOpen = true;
+              this.render();
+              return { close: true };
+            },
+          }).open();
         });
       }
     }
@@ -650,22 +750,40 @@ export class TaskDetailModal extends Modal {
             }
           })();
         },
+        onCreateProject: async (name) =>
+          createProjectEntry(this.app, this.plugin.settings.tasksFolder, this.projects, name),
+        onCreateSection: async (proj, secName) => {
+          const map = this.plugin.settings.projectSections ?? {};
+          const arr = map[proj.folderPath] ?? [];
+          if (!arr.some((s) => s.toLowerCase() === secName.toLowerCase())) {
+            map[proj.folderPath] = [...arr, secName];
+            this.plugin.settings.projectSections = map;
+            await this.plugin.saveSettings();
+          }
+        },
       });
     });
 
-    // 2. Type (YAML type / section)
+    // 2. Section (YAML section)
     const typeField = rightPane.createDiv({ cls: "pt-detail-field" });
-    typeField.createDiv({ cls: "pt-detail-label", text: "Type" });
+    typeField.createDiv({ cls: "pt-detail-label", text: "Section" });
     if (this.addingType) {
       const tRow = typeField.createDiv({ cls: "pt-detail-inline-form" });
       const tInput = tRow.createEl("input", {
         cls: "pt-quick-input pt-detail-mini-input",
-        attr: { type: "text", placeholder: "New type..." },
+        attr: { type: "text", placeholder: "New section..." },
       });
       const saveT = async () => {
         const val = tInput.value.trim();
         this.addingType = false;
         if (val) {
+          const map = this.plugin.settings.projectSections ?? {};
+          const arr = map[task.projectFolder] ?? [];
+          if (!arr.some((s) => s.toLowerCase() === val.toLowerCase())) {
+            map[task.projectFolder] = [...arr, val];
+            this.plugin.settings.projectSections = map;
+            await this.plugin.saveSettings();
+          }
           await updateTaskType(this.app, task, val);
           await this.reloadTask();
         } else {
@@ -694,8 +812,15 @@ export class TaskDetailModal extends Modal {
       typeBtn.addEventListener("click", (e) => {
         const menu = new Menu();
         const typeSet = new Set<string>();
+        if (currentProj) {
+          for (const sec of currentProj.sections) {
+            if (sec) typeSet.add(sec);
+          }
+        }
         for (const t of this.allTasks) {
-          if (t.isYamlNote && t.section) typeSet.add(t.section);
+          if (t.isYamlNote && t.section && t.projectFolder === task.projectFolder) {
+            typeSet.add(t.section);
+          }
         }
         const sortedTypes = Array.from(typeSet).sort((a, b) => a.localeCompare(b));
         for (const val of sortedTypes) {
@@ -712,14 +837,14 @@ export class TaskDetailModal extends Modal {
         }
         if (sortedTypes.length > 0) menu.addSeparator();
         menu.addItem((item) =>
-          item.setTitle("Add new type...").setIcon("plus").onClick(() => {
+          item.setTitle("Add new section...").setIcon("plus").onClick(() => {
             this.addingType = true;
             this.render();
           })
         );
         if (task.section) {
           menu.addItem((item) =>
-            item.setTitle("Clear type").setIcon("x-circle").onClick(() => { void (async () => {
+            item.setTitle("Clear section").setIcon("x-circle").onClick(() => { void (async () => {
               await updateTaskType(this.app, task, null);
               await this.reloadTask();
             })(); })

@@ -644,7 +644,7 @@ def parse_vault_tasks(tasks_dir: Path):
             items.append({
                 "file": md,
                 "project": sub.name,
-                "section": fm.get("type") or fm.get("section") or "",
+                "section": fm.get("section") or fm.get("type") or "",
                 "priority": parse_priority_num(fm.get("priority", "")),
                 "completed": completed,
                 "title": fm.get("title") or md.stem,
@@ -713,6 +713,11 @@ def complete_in_obsidian(item: dict, tasks_dir: Path):
                     break
             if not replaced:
                 lines.insert(end_idx, f"due: {next_due}")
+                end_idx += 1
+            # Reset checked subtasks back to open for the next recurring cycle
+            for i in range(end_idx + 1, len(lines)):
+                if re.match(r"^\s*-\s+\[[xX]\]\s+", lines[i]):
+                    lines[i] = re.sub(r"^(\s*-\s+\[)[xX](\])", r"\1 \2", lines[i])
         else:
             replaced = False
             for i in range(1, end_idx):
@@ -759,14 +764,23 @@ def rename_in_obsidian(item: dict, new_name: str) -> bool:
     new_base = sanitize_filename(new_title)
     target = old_path.parent / f"{new_base}.md"
     if target != old_path:
-        counter = 2
-        while target.exists():
-            target = old_path.parent / f"{new_base} {counter}.md"
-            counter += 1
-        old_path.rename(target)
-        item["file"] = target
+        # If the desired filename is already taken (e.g. by an archived/Done task with the same name)
+        # and the current file is already a disambiguated copy ("Name 2.md"), keep it in place
+        # instead of endlessly incrementing 2 -> 3 -> 4, and store the real title in YAML frontmatter.
+        already_disambiguated = bool(re.match(rf"^{re.escape(new_base)}\s+\d+$", old_path.stem))
+        if target.exists() and already_disambiguated:
+            target = old_path
+        else:
+            counter = 2
+            while target.exists() and target != old_path:
+                target = old_path.parent / f"{new_base} {counter}.md"
+                counter += 1
+            if target != old_path:
+                old_path.rename(target)
+                item["file"] = target
 
-    # Update YAML `title:` only if it already exists or if the filename had to be sanitized
+    # Update YAML `title:` if it already exists OR if the final filename stem differs from new_title
+    # (due to sanitization or collision counter like "Task 2.md")
     text = item["file"].read_text(encoding="utf-8")
     lines = text.splitlines()
     if lines and lines[0].strip() == "---":
@@ -783,7 +797,7 @@ def rename_in_obsidian(item: dict, new_name: str) -> bool:
                     lines[i] = f'title: "{safe_title}"'
                     replaced_title = True
                     break
-            if not replaced_title and new_base != new_title:
+            if not replaced_title and item["file"].stem != new_title:
                 lines.insert(end_idx, f'title: "{safe_title}"')
                 replaced_title = True
             if replaced_title:
@@ -791,6 +805,67 @@ def rename_in_obsidian(item: dict, new_name: str) -> bool:
 
     item["title"] = new_title
     return True
+
+
+def reopen_in_obsidian(item: dict, new_due: str = None, new_time: str = None):
+    text = item["file"].read_text(encoding="utf-8")
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        fm = ["---", "status: Todo"]
+        if new_due:
+            fm.append(f"due: {new_due}")
+        if new_time:
+            fm.append(f'due_time: "{new_time}"')
+        fm.append("---")
+        item["file"].write_text("\n".join(fm + lines) + "\n", encoding="utf-8")
+        item["completed"] = False
+        item["dueDate"] = new_due
+        item["dueTime"] = new_time
+        return
+
+    end_idx = -1
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end_idx = i
+            break
+    if end_idx == -1:
+        return
+
+    # Remove completed_date, reset status -> Todo, and update due/due_time if provided
+    new_fm = ["---"]
+    replaced_status = False
+    replaced_due = False
+    replaced_time = False
+    for i in range(1, end_idx):
+        line = lines[i]
+        if re.match(r"^completed_date\s*:", line, re.I):
+            continue
+        if re.match(r"^status\s*:", line, re.I):
+            new_fm.append("status: Todo")
+            replaced_status = True
+        elif new_due and re.match(r"^due\s*:", line, re.I):
+            new_fm.append(f"due: {new_due}")
+            replaced_due = True
+        elif new_time and re.match(r"^due_time\s*:", line, re.I):
+            new_fm.append(f'due_time: "{new_time}"')
+            replaced_time = True
+        else:
+            new_fm.append(line)
+
+    if not replaced_status:
+        new_fm.append("status: Todo")
+    if new_due and not replaced_due:
+        new_fm.append(f"due: {new_due}")
+    if new_time and not replaced_time:
+        new_fm.append(f'due_time: "{new_time}"')
+
+    out_lines = new_fm + lines[end_idx:]
+    item["file"].write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    item["completed"] = False
+    if new_due:
+        item["dueDate"] = new_due
+    if new_time:
+        item["dueTime"] = new_time
 
 
 def reschedule_in_obsidian(item: dict, new_due: str, new_time: str = None):
@@ -1024,12 +1099,8 @@ def sync_shopping(tasks_dir: Path, shopping_list_name: str, sync_state: dict, to
 
         if not is_known:
             # Brand new item added directly in Apple Reminders / Siri
-            if note_store and note_store.lower() in store_names:
-                target_store = store_names[note_store.lower()]
-            elif key in catalog_stores:
+            if key in catalog_stores:
                 target_store = catalog_stores[key]
-                if note_store != target_store:
-                    to_update.append({"id": rid, "body": target_store})
             else:
                 target_store = "Unassigned"
             add_shopping_item_obsidian(shopping_dir, name, target_store)
@@ -1059,21 +1130,18 @@ def sync_shopping(tasks_dir: Path, shopping_list_name: str, sync_state: dict, to
                 remove_ids.append(rid)
                 shop_synced.pop(rid, None)
             else:
-                desired_note = "" if obs_item["store"].lower() == "unassigned" else obs_item["store"]
-                if note_store != desired_note:
-                    to_update.append({"id": rid, "body": desired_note})
+                # Clear legacy store-name notes left over from earlier syncs without touching custom user notes
+                if note_store and note_store.lower() in store_names:
+                    to_update.append({"id": rid, "body": ""})
                 shop_synced[rid] = {"title": obs_item["title"], "store": obs_item["store"]}
                 rem_open_keys.add(key)
 
-    # 3. Push open Obsidian shopping items not yet in Apple Reminders
-    to_add = []
-    for key, item in obs_open.items():
-        if key not in rem_open_keys:
-            desired_note = "" if item["store"].lower() == "unassigned" else item["store"]
-            entry = {"title": item["title"]}
-            if desired_note:
-                entry["body"] = desired_note
-            to_add.append(entry)
+    # 3. Push open Obsidian shopping items not yet in Apple Reminders (no store name in notes)
+    to_add = [
+        {"title": item["title"]}
+        for key, item in obs_open.items()
+        if key not in rem_open_keys
+    ]
 
     res = run_bridge(
         "apply",
@@ -1145,8 +1213,14 @@ def main():
     all_tasks = parse_vault_tasks(tasks_dir)
     open_tasks_by_title = {t["title"]: t for t in all_tasks if not t["completed"]}
     open_obsidian_titles = set(open_tasks_by_title.keys())
+    completed_tasks_by_lower = {
+        t["title"].strip().lower(): t
+        for t in all_tasks
+        if t["completed"] and t["title"].strip() not in completed_names
+    }
 
     imported = 0
+    reopened = 0
     renamed = 0
     rescheduled = 0
     to_update = []
@@ -1166,16 +1240,25 @@ def main():
         is_known = (rid in synced_ids) or has_legacy_marker(rem_body) or (name in open_obsidian_titles)
 
         if not is_known:
-            # User created this reminder directly in Apple Reminders
-            create_inbox_task(tasks_dir, r)
-            open_obsidian_titles.add(name)
-            imported += 1
+            # If a completed task with the same title already exists in Obsidian, reopen it
+            # instead of creating a duplicate note in Inbox.
+            comp_item = completed_tasks_by_lower.pop(name.lower(), None)
+            if comp_item:
+                reopen_in_obsidian(comp_item, rem_due, r.get("dueTime"))
+                open_tasks_by_title[comp_item["title"]] = comp_item
+                open_obsidian_titles.add(comp_item["title"])
+                reopened += 1
+            else:
+                # User created a brand-new reminder directly in Apple Reminders
+                create_inbox_task(tasks_dir, r)
+                open_obsidian_titles.add(name)
+                imported += 1
 
             # Keep in Reminders if due Today/Overdue (track by ID without modifying notes);
-            # otherwise remove now that it's safely captured in Obsidian Inbox
+            # otherwise remove now that it's safely captured in Obsidian
             if rem_due and rem_due <= today:
-                synced_ids[rid] = name
-                kept_open_titles.add(name)
+                synced_ids[rid] = comp_item["title"] if comp_item else name
+                kept_open_titles.add(comp_item["title"] if comp_item else name)
             else:
                 remove_ids.append(rid)
         else:
@@ -1256,7 +1339,7 @@ def main():
     save_sync_state(sync_state)
 
     summary = (
-        f"imported {imported} new, pulled {pulled} completed, "
+        f"imported {imported} new, reopened {reopened}, pulled {pulled} completed, "
         f"renamed {renamed}, rescheduled {rescheduled}, pushed {res.get('added', 0)} today, "
         f"cleaned {res.get('removed', 0)} stale, cleared {res.get('updated', 0)} notes"
     )

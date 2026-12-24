@@ -1,3 +1,5 @@
+import type { PureAiSkill } from "./aiKit/pureAiTypes";
+
 export type PriorityLevel = 0 | 1 | 2 | 3 | 4;
 
 export const PRIORITY_LABELS: Record<PriorityLevel, string> = {
@@ -194,7 +196,7 @@ export const BUILTIN_VISIBLE_PROPERTIES: Array<{ key: string; label: string }> =
   { key: "priority", label: "Priority" },
   { key: "status", label: "Status" },
   { key: "project", label: "Project" },
-  { key: "section", label: "Type" },
+  { key: "section", label: "Section" },
   { key: "tags", label: "Tags" },
   { key: "subtasks", label: "Subtasks" },
 ];
@@ -342,6 +344,13 @@ export const DEFAULT_AI_MODELS: Record<AiProvider, string> = {
   anthropic: "claude-3-5-haiku-latest",
 };
 
+export interface PickerPreferences {
+  priorities: PriorityLevel[];
+  excludedProjects: string[];
+  todayOnly: boolean;
+  excludeRecurring: boolean;
+}
+
 export interface PureTasksSettings {
   tasksFolder: string;
   templatesFolder: string;
@@ -361,11 +370,15 @@ export interface PureTasksSettings {
   accentColor: string;
   monochromeSidebar: boolean;
   sidebarCollapsed: boolean;
+  sidebarWidth?: number;
   projectStyles: Record<string, ProjectStyle>;
+  projectSections?: Record<string, string[]>;
+  migratedTypeToSection?: boolean;
   priorityColors: Record<PriorityLevel, string>;
   dateColors: DateColors;
   surfaces: SurfaceSettings;
   wheelPalette: WheelPaletteId;
+  pickerPrefs?: PickerPreferences;
   visibleProperties: string[];
   visiblePropertiesMigrated?: boolean;
   boardColWidth?: number;
@@ -376,6 +389,7 @@ export interface PureTasksSettings {
   aiProvider: AiProvider;
   aiApiKey: string;
   aiModel: string;
+  aiSkills?: PureAiSkill[];
 }
 
 export const DEFAULT_SETTINGS: PureTasksSettings = {
@@ -398,6 +412,8 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   monochromeSidebar: true,
   sidebarCollapsed: false,
   projectStyles: {},
+  projectSections: {},
+  migratedTypeToSection: false,
   priorityColors: { ...DEFAULT_PRIORITY_COLORS },
   dateColors: { ...DEFAULT_DATE_COLORS },
   surfaces: { ...DEFAULT_SURFACES },

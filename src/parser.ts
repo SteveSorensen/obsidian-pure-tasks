@@ -1,4 +1,4 @@
-import { App, TFile, TFolder } from "obsidian";
+import { App, Modal, TFile, TFolder, parseYaml } from "obsidian";
 import {
   CompletionLogEntry,
   PRIORITY_YAML_LABELS,
@@ -277,6 +277,17 @@ function normalizeDateField(val: unknown): string | null {
   return m ? m[1] : null;
 }
 
+function parseFrontmatterFromContent(content: string): Record<string, unknown> {
+  const m = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!m) return {};
+  try {
+    const parsed: unknown = parseYaml(m[1]);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function loadVaultData(
   app: App,
   settings: PureTasksSettings
@@ -386,17 +397,16 @@ export async function loadVaultData(
       const proj = ensureProject(projectName, projectFolder, isInbox);
 
       const cache = app.metadataCache.getFileCache(file);
-      const fm = cache?.frontmatter ?? {};
+      const content = await app.vault.cachedRead(file);
+      const fm: Record<string, unknown> = cache?.frontmatter ?? parseFrontmatterFromContent(content);
       const statusRaw = String(fm.status ?? "Todo").trim().toLowerCase();
       if (statusRaw === "archived") continue;
 
       const status = normalizeStatusValue(fm.status);
       const completed = status === "Done" || status === "Canceled";
       const subfolderSection = segments.length > 2 ? segments[1] : "";
-      const section = String(fm.type ?? fm.section ?? subfolderSection ?? "").trim();
+      const section = String(fm.section ?? fm.type ?? subfolderSection ?? "").trim();
       if (section && !proj.sections.includes(section)) proj.sections.push(section);
-
-      const content = await app.vault.cachedRead(file);
       const subtasks = parseBodySubtasks(content);
       const notes = parseBodyNotes(content);
 
@@ -451,7 +461,7 @@ export async function loadVaultData(
 
       const status = normalizeStatusValue(fm.status);
       const completed = status === "Done" || status === "Canceled";
-      const section = String(fm.type ?? fm.section ?? fm.task_type ?? "General").trim();
+      const section = String(fm.section ?? fm.type ?? fm.task_type ?? "General").trim();
       if (section && !proj.sections.includes(section)) proj.sections.push(section);
 
       const content = await app.vault.cachedRead(file);
@@ -483,6 +493,77 @@ export async function loadVaultData(
       });
 
       if (!completed) proj.openCount++;
+      continue;
+    }
+
+    // 5. External notes anywhere in the vault opted in via `pure-task: true`
+    const extCache = app.metadataCache.getFileCache(file);
+    const extFm: Record<string, unknown> | undefined = extCache?.frontmatter;
+    if (extFm && (extFm["pure-task"] === true || extFm["pure_task"] === true)) {
+      const statusRaw = String(extFm.status ?? "Todo").trim().toLowerCase();
+      if (statusRaw === "archived") continue;
+
+      const proj = ensureProject("External", "__external__", false);
+      const status = normalizeStatusValue(extFm.status);
+      const completed = status === "Done" || status === "Canceled";
+      const section = String(extFm.section ?? extFm.type ?? (parentPath || "Vault")).trim();
+      if (section && !proj.sections.includes(section)) proj.sections.push(section);
+
+      const content = await app.vault.cachedRead(file);
+      const subtasks = parseBodySubtasks(content);
+
+      tasks.push({
+        id: file.path,
+        filePath: file.path,
+        lineNumber: -1,
+        projectName: "External",
+        projectFolder: "__external__",
+        section,
+        title: extFm.title ? String(extFm.title).trim() : file.basename,
+        status,
+        completed,
+        dueDate: normalizeDateField(extFm.due),
+        dueTime: extFm.due_time ? String(extFm.due_time).trim() : null,
+        recurrence: extFm.recurrence ? String(extFm.recurrence).trim() : null,
+        priority: parsePriorityValue(extFm.priority),
+        hasPriority:
+          extFm.priority !== undefined &&
+          extFm.priority !== null &&
+          String(extFm.priority).trim() !== "",
+        tags: normalizeTagsField(extFm.tags),
+        notes: [],
+        subtasks,
+        completedDate: normalizeDateField(extFm.completed_date),
+        mtime: file.stat?.mtime,
+        rawFrontmatter: { ...extFm },
+        isActiveChecklist: false,
+        isYamlNote: true,
+      });
+
+      if (!completed) proj.openCount++;
+    }
+  }
+
+  // Merge saved custom/empty sections from plugin settings into each project and preserve custom order
+  const savedSections = settings.projectSections ?? {};
+  for (const proj of projectMap.values()) {
+    const customSecs = savedSections[proj.folderPath];
+    if (Array.isArray(customSecs) && customSecs.length > 0) {
+      const orderMap = new Map<string, number>();
+      customSecs.forEach((sec, idx) => {
+        const clean = String(sec ?? "").trim();
+        if (!clean) return;
+        orderMap.set(clean.toLowerCase(), idx);
+        if (!proj.sections.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+          proj.sections.push(clean);
+        }
+      });
+      proj.sections.sort((a, b) => {
+        const ia = orderMap.has(a.toLowerCase()) ? orderMap.get(a.toLowerCase())! : 9999;
+        const ib = orderMap.has(b.toLowerCase()) ? orderMap.get(b.toLowerCase())! : 9999;
+        if (ia !== ib) return ia - ib;
+        return a.localeCompare(b, undefined, { sensitivity: "base" });
+      });
     }
   }
 
@@ -494,28 +575,157 @@ export async function loadVaultData(
   return { tasks, projects, templates, activeChecklists };
 }
 
+type SubtaskCompletionChoice = "all" | "parent" | "cancel";
+
+class SubtaskCompletionModal extends Modal {
+  private taskTitle: string;
+  private openCount: number;
+  private resolved = false;
+  private resolveFn: (choice: SubtaskCompletionChoice) => void;
+
+  constructor(
+    app: App,
+    taskTitle: string,
+    openCount: number,
+    resolveFn: (choice: SubtaskCompletionChoice) => void
+  ) {
+    super(app);
+    this.taskTitle = taskTitle;
+    this.openCount = openCount;
+    this.resolveFn = resolveFn;
+  }
+
+  private finish(choice: SubtaskCompletionChoice): void {
+    if (this.resolved) return;
+    this.resolved = true;
+    this.close();
+    this.resolveFn(choice);
+  }
+
+  onOpen(): void {
+    const { contentEl, modalEl } = this;
+    contentEl.empty();
+    modalEl.addClass("pt-modal", "pt-subtask-confirm-modal");
+
+    contentEl.createEl("h2", { text: "Open Sub-tasks Remaining" });
+    contentEl.createEl("p", {
+      cls: "pt-modal-sub",
+      text: `"${this.taskTitle}" still has ${this.openCount} open ${
+        this.openCount === 1 ? "sub-task" : "sub-tasks"
+      }. Complete them too?`,
+    });
+
+    const footer = contentEl.createDiv({ cls: "pt-modal-footer" });
+    const cancelBtn = footer.createEl("button", {
+      cls: "pt-btn",
+      text: "Cancel",
+      attr: { type: "button" },
+    });
+    cancelBtn.addEventListener("click", () => this.finish("cancel"));
+
+    const parentBtn = footer.createEl("button", {
+      cls: "pt-btn",
+      text: "Parent Only",
+      attr: { type: "button" },
+    });
+    parentBtn.addEventListener("click", () => this.finish("parent"));
+
+    const allBtn = footer.createEl("button", {
+      cls: "pt-btn pt-btn-primary",
+      text: "Complete All",
+      attr: { type: "button" },
+    });
+    allBtn.addEventListener("click", () => this.finish("all"));
+
+    window.setTimeout(() => allBtn.focus(), 20);
+  }
+
+  onClose(): void {
+    if (!this.resolved) {
+      this.resolved = true;
+      this.resolveFn("cancel");
+    }
+  }
+}
+
+function promptSubtaskCompletion(
+  app: App,
+  taskTitle: string,
+  openCount: number
+): Promise<SubtaskCompletionChoice> {
+  return new Promise((resolve) => {
+    new SubtaskCompletionModal(app, taskTitle, openCount, resolve).open();
+  });
+}
+
+async function setAllBodySubtasksState(
+  app: App,
+  file: TFile,
+  completed: boolean
+): Promise<void> {
+  const content = await app.vault.read(file);
+  const lines = content.split(/\r?\n/);
+  let inFrontmatter = false;
+  let changed = false;
+  const targetBox = completed ? "x" : " ";
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (i === 0 && trimmed === "---") {
+      inFrontmatter = true;
+      continue;
+    }
+    if (inFrontmatter) {
+      if (trimmed === "---") inFrontmatter = false;
+      continue;
+    }
+    const m = lines[i].match(CHECKBOX_RE);
+    if (m) {
+      const currentlyDone = m[2].toLowerCase() === "x";
+      if (currentlyDone !== completed) {
+        lines[i] = lines[i].replace(/^(\s*-\s+\[)[ xX](\])/, `$1${targetBox}$2`);
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    await app.vault.modify(file, lines.join("\n"));
+  }
+}
+
 export async function toggleTaskComplete(
   app: App,
   task: PureTask,
-  tasksFolder = "Pure Tasks"
-): Promise<void> {
+  tasksFolder = "Pure Tasks",
+  opts?: { skipSubtaskPrompt?: boolean; completeSubtasks?: boolean }
+): Promise<boolean> {
   const file = app.vault.getAbstractFileByPath(task.filePath);
-  if (!(file instanceof TFile)) return;
+  if (!(file instanceof TFile)) return false;
 
   if (task.isYamlNote) {
     const today = todayISO();
     const completingNow = !task.completed;
+    const nextDue =
+      completingNow && task.recurrence
+        ? computeNextOccurrence(task.dueDate, task.recurrence)
+        : null;
+    const advancingRecurring = Boolean(completingNow && task.recurrence && nextDue);
+
+    let cascadeSubtasks = Boolean(opts?.completeSubtasks);
+    if (completingNow && !advancingRecurring && !opts?.skipSubtaskPrompt) {
+      const openSubCount = task.subtasks.filter((s) => !s.completed).length;
+      if (openSubCount > 0) {
+        const choice = await promptSubtaskCompletion(app, task.title, openSubCount);
+        if (choice === "cancel") return false;
+        cascadeSubtasks = choice === "all";
+      }
+    }
+
     await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-      if (completingNow && task.recurrence) {
-        const nextDue = computeNextOccurrence(task.dueDate, task.recurrence);
-        if (nextDue) {
-          fm.due = nextDue;
-          fm.status = "Todo";
-          fm.completed_date = today;
-        } else {
-          fm.status = "Done";
-          fm.completed_date = today;
-        }
+      if (advancingRecurring && nextDue) {
+        fm.due = nextDue;
+        fm.status = "Todo";
+        fm.completed_date = today;
       } else if (completingNow) {
         fm.status = "Done";
         fm.completed_date = today;
@@ -524,6 +734,15 @@ export async function toggleTaskComplete(
         delete fm.completed_date;
       }
     });
+
+    if (advancingRecurring && task.subtasks.length > 0) {
+      // Recurring task advanced to next cycle: reset all subtasks back to open
+      await setAllBodySubtasksState(app, file, false);
+    } else if (completingNow && !advancingRecurring && cascadeSubtasks) {
+      // Non-recurring task completed with "Complete All": check off all subtasks
+      await setAllBodySubtasksState(app, file, true);
+    }
+
     if (completingNow) {
       await recordCompletionHistory(app, tasksFolder, {
         date: today,
@@ -535,13 +754,13 @@ export async function toggleTaskComplete(
         recurring: Boolean(task.recurrence),
       });
     }
-    return;
+    return true;
   }
 
   // Active checklist line item (cascade to indented subtasks)
   const content = await app.vault.read(file);
   const lines = content.split(/\r?\n/);
-  if (task.lineNumber < 0 || task.lineNumber >= lines.length) return;
+  if (task.lineNumber < 0 || task.lineNumber >= lines.length) return false;
   const nextBox = task.completed ? " " : "x";
   lines[task.lineNumber] = lines[task.lineNumber].replace(/^(\s*-\s+\[)[ xX](\])/, `$1${nextBox}$2`);
   for (const sub of task.subtasks) {
@@ -550,6 +769,7 @@ export async function toggleTaskComplete(
     }
   }
   await app.vault.modify(file, lines.join("\n"));
+  return true;
 }
 
 export async function toggleSubtask(app: App, task: PureTask, subtask: PureSubtask): Promise<void> {
@@ -714,11 +934,11 @@ export async function updateTaskType(app: App, task: PureTask, newType: string |
 
   await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
     if (newType && newType.trim()) {
-      fm.type = newType.trim();
-      delete fm.section;
-    } else {
+      fm.section = newType.trim();
       delete fm.type;
+    } else {
       delete fm.section;
+      delete fm.type;
     }
   });
 }
@@ -790,8 +1010,8 @@ export async function createOrMergeTaskNote(
     if (existing) {
       await app.fileManager.processFrontMatter(existing, (fm: Record<string, unknown>) => {
         if (section) {
-          fm.type = section;
-          delete fm.section;
+          fm.section = section;
+          delete fm.type;
         }
         if (task.dueDate) fm.due = task.dueDate;
         if (task.dueTime) fm.due_time = task.dueTime;
@@ -826,7 +1046,7 @@ export async function createOrMergeTaskNote(
   if (baseName !== finalTitle) {
     fmLines.push(`title: "${finalTitle.replace(/"/g, '\\"')}"`);
   }
-  if (section) fmLines.push(`type: ${section}`);
+  if (section) fmLines.push(`section: ${section}`);
   if (task.dueDate) fmLines.push(`due: ${task.dueDate}`);
   if (task.dueTime) fmLines.push(`due_time: "${task.dueTime}"`);
   if (task.recurrence) fmLines.push(`recurrence: ${task.recurrence}`);
@@ -896,8 +1116,8 @@ export async function moveTask(
 
   await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
     if (targetSection && targetSection !== "General") {
-      fm.type = targetSection;
-      delete fm.section;
+      fm.section = targetSection;
+      delete fm.type;
     } else {
       delete fm.section;
       delete fm.type;
@@ -946,7 +1166,7 @@ export async function convertSectionToProject(
     const rel = file.path.slice(cleanSource.length + 1);
     const segments = rel.split("/");
     const subSec = segments.length > 1 ? segments[0] : "";
-    const sec = String(fm.type ?? fm.section ?? subSec ?? "").trim().toLowerCase();
+    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim().toLowerCase();
     return sec === targetLower;
   });
 
@@ -981,15 +1201,15 @@ export async function moveSectionToProject(
     const rel = file.path.slice(cleanSource.length + 1);
     const segments = rel.split("/");
     const subSec = segments.length > 1 ? segments[0] : "";
-    const sec = String(fm.type ?? fm.section ?? subSec ?? "").trim().toLowerCase();
+    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim().toLowerCase();
     return sec === targetLower;
   });
 
   for (const file of matchingFiles) {
     await moveFileToFolder(app, file, cleanTarget);
     await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-      fm.type = sectionName;
-      delete fm.section;
+      fm.section = sectionName;
+      delete fm.type;
     });
   }
 
@@ -1015,8 +1235,8 @@ export async function moveProjectToColumn(
   for (const file of files) {
     await moveFileToFolder(app, file, cleanTarget);
     await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-      fm.type = sourceProjectName;
-      delete fm.section;
+      fm.section = sourceProjectName;
+      delete fm.type;
     });
   }
 
@@ -1028,6 +1248,110 @@ export async function moveProjectToColumn(
   return files.length;
 }
 
+/**
+ * Renames a section across all task files in a project folder.
+ */
+export async function renameSectionInProject(
+  app: App,
+  projectFolder: string,
+  oldName: string,
+  newName: string
+): Promise<number> {
+  const cleanSource = projectFolder.replace(/\/+$/, "");
+  const oldLower = oldName.trim().toLowerCase();
+  const trimmedNew = newName.trim();
+  if (!trimmedNew || oldLower === trimmedNew.toLowerCase()) return 0;
+
+  const matchingFiles = app.vault.getMarkdownFiles().filter((file) => {
+    if (!file.path.startsWith(`${cleanSource}/`)) return false;
+    const cache = app.metadataCache.getFileCache(file);
+    const fm = cache?.frontmatter ?? {};
+    const rel = file.path.slice(cleanSource.length + 1);
+    const segments = rel.split("/");
+    const subSec = segments.length > 1 ? segments[0] : "";
+    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim().toLowerCase();
+    return sec === oldLower;
+  });
+
+  for (const file of matchingFiles) {
+    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+      fm.section = trimmedNew;
+      delete fm.type;
+    });
+  }
+  return matchingFiles.length;
+}
+
+/**
+ * Clears a section from all task files in a project folder (moving them back to General).
+ */
+export async function clearSectionInProject(
+  app: App,
+  projectFolder: string,
+  sectionName: string
+): Promise<number> {
+  const cleanSource = projectFolder.replace(/\/+$/, "");
+  const targetLower = sectionName.trim().toLowerCase();
+
+  const matchingFiles = app.vault.getMarkdownFiles().filter((file) => {
+    if (!file.path.startsWith(`${cleanSource}/`)) return false;
+    const cache = app.metadataCache.getFileCache(file);
+    const fm = cache?.frontmatter ?? {};
+    const rel = file.path.slice(cleanSource.length + 1);
+    const segments = rel.split("/");
+    const subSec = segments.length > 1 ? segments[0] : "";
+    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim().toLowerCase();
+    return sec === targetLower;
+  });
+
+  for (const file of matchingFiles) {
+    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+      delete fm.section;
+      delete fm.type;
+    });
+  }
+  return matchingFiles.length;
+}
+
+/**
+ * One-time vault migration: renames legacy YAML `type:` to `section:` across Pure Tasks files.
+ */
+export async function migrateTypeToSectionFrontmatter(
+  app: App,
+  settings: PureTasksSettings
+): Promise<number> {
+  const tasksRoot = settings.tasksFolder.replace(/\/+$/, "");
+  const templatesRoot = settings.templatesFolder.replace(/\/+$/, "");
+  const activeRoot = settings.activeFolder.replace(/\/+$/, "");
+  const shoppingRoot = settings.shoppingFolder ? settings.shoppingFolder.replace(/\/+$/, "") : "";
+
+  let migrated = 0;
+  for (const file of app.vault.getMarkdownFiles()) {
+    if (!file.path.startsWith(`${tasksRoot}/`)) continue;
+    if (
+      file.path.startsWith(`${templatesRoot}/`) ||
+      file.path.startsWith(`${activeRoot}/`) ||
+      (shoppingRoot && file.path.startsWith(`${shoppingRoot}/`))
+    ) {
+      continue;
+    }
+    const cache = app.metadataCache.getFileCache(file);
+    const fm: Record<string, unknown> | undefined = cache?.frontmatter;
+    if (!fm || fm.type === undefined) continue;
+
+    await app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
+      if (frontmatter.type !== undefined) {
+        if (frontmatter.section === undefined && String(frontmatter.type).trim()) {
+          frontmatter.section = String(frontmatter.type).trim();
+        }
+        delete frontmatter.type;
+      }
+    });
+    migrated++;
+  }
+  return migrated;
+}
+
 export async function runTemplate(app: App, template: PureTemplate, activeFolder: string): Promise<string> {
   const src = app.vault.getAbstractFileByPath(template.filePath);
   if (!(src instanceof TFile)) throw new Error("Template not found");
@@ -1037,7 +1361,7 @@ export async function runTemplate(app: App, template: PureTemplate, activeFolder
     await app.vault.createFolder(folder);
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   let targetPath = `${folder}/${template.name} (${today}).md`;
   let counter = 2;
   while (app.vault.getAbstractFileByPath(targetPath)) {
@@ -1127,7 +1451,7 @@ export async function convertSectionToTemplate(
     const rel = file.path.slice(cleanSource.length + 1);
     const segments = rel.split("/");
     const subSec = segments.length > 1 ? segments[0] : "";
-    const sec = String(fm.type ?? fm.section ?? subSec ?? "").trim().toLowerCase();
+    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim().toLowerCase();
     return sec === targetLower;
   });
 
@@ -1186,7 +1510,7 @@ export async function convertProjectToTemplate(
     const rel = file.path.slice(cleanSource.length + 1);
     const segments = rel.split("/");
     const subSec = segments.length > 1 ? segments[0] : "";
-    const sec = String(fm.type ?? fm.section ?? subSec ?? "").trim();
+    const sec = String(fm.section ?? fm.type ?? subSec ?? "").trim();
     const title = String(fm.title ?? file.basename).trim();
     const content = await app.vault.cachedRead(file);
     const subtasks = parseBodySubtasks(content);

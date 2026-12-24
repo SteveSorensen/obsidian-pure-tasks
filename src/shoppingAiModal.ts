@@ -2,10 +2,40 @@ import { App, Modal, Notice, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { AiShoppingSuggestion, aiBuildShoppingList } from "./ai";
 import {
+  DEFAULT_PURE_AI_MODELS,
+  PureAiModelOption,
+  PureAiProvider,
+} from "./aiKit/pureAiTypes";
+import { getCachedPureAiModels, listPureAiModels } from "./aiKit/pureAiCore";
+import {
   ShoppingData,
   UNASSIGNED_STORE,
   addShoppingItem,
 } from "./shopping";
+
+const SHOPPING_AI_SKILLS: Array<{ id: string; label: string; prompt: string }> = [
+  { id: "custom", label: "Custom Prompt", prompt: "" },
+  {
+    id: "weekly",
+    label: "Usual Weekly Restock",
+    prompt: "Build my usual weekly restock list from my purchase history and everyday staples.",
+  },
+  {
+    id: "costco",
+    label: "Costco Bulk Run",
+    prompt: "Suggest a Costco warehouse restock run from my catalog and history.",
+  },
+  {
+    id: "dinners",
+    label: "Healthy Weeknight Dinners",
+    prompt: "Suggest groceries for 4 easy high-protein weeknight dinners using items from my catalog.",
+  },
+  {
+    id: "hosting",
+    label: "Weekend Hosting / BBQ",
+    prompt: "Build a shopping list for hosting dinner and snacks for 6 people using my preferred stores.",
+  },
+];
 
 export class ShoppingAiModal extends Modal {
   private plugin: PureTasksPlugin;
@@ -32,31 +62,69 @@ export class ShoppingAiModal extends Modal {
   onOpen(): void {
     const { contentEl, modalEl } = this;
     contentEl.empty();
-    modalEl.addClass("pt-modal", "pt-shopping-ai-modal");
+    modalEl.addClass("pure-ai-modal-shell");
+    contentEl.addClass("pure-ai-modal");
 
-    const header = contentEl.createDiv({ cls: "pt-modal-header" });
-    const titleWrap = header.createDiv({ cls: "pt-modal-title-row" });
-    const ico = titleWrap.createSpan({ cls: "pt-modal-title-ico" });
+    const head = contentEl.createDiv({ cls: "pure-ai-head" });
+    const titleWrap = head.createDiv({ cls: "pure-ai-title-wrap" });
+    const ico = titleWrap.createSpan({ cls: "pure-ai-ico" });
     setIcon(ico, "sparkles");
-    titleWrap.createEl("h2", { text: "AI Shopping Planner" });
+    titleWrap.createEl("h2", { cls: "pure-ai-title", text: "Pure Tasks Shopping AI" });
 
-    contentEl.createEl("p", {
-      cls: "pt-modal-sub",
-      text: "Describe meals, upcoming events, or ask for your usual restock items. Suggestions use your Pantry catalog and purchase history.",
+    // Consistent 2-column Skill + Model dropdown controls (matches Pure AI Kit)
+    const controls = contentEl.createDiv({ cls: "pure-ai-controls" });
+
+    const skillCol = controls.createDiv({ cls: "pure-ai-field" });
+    skillCol.createDiv({ cls: "pure-ai-field-lbl", text: "AI Skill" });
+    const skillSel = skillCol.createEl("select", { cls: "pure-ai-select" });
+    for (const sk of SHOPPING_AI_SKILLS) {
+      skillSel.createEl("option", { value: sk.id, text: sk.label });
+    }
+
+    const modelCol = controls.createDiv({ cls: "pure-ai-field" });
+    modelCol.createDiv({ cls: "pure-ai-field-lbl", text: "Model" });
+    const modelSel = modelCol.createEl("select", { cls: "pure-ai-select" });
+    const provider: PureAiProvider = this.plugin.settings.aiProvider || "gemini";
+    const savedModel = (this.plugin.settings.aiModel || "").trim() || DEFAULT_PURE_AI_MODELS[provider];
+
+    const populateModels = (models: PureAiModelOption[]) => {
+      modelSel.empty();
+      const ids = new Set(models.map((m) => m.id));
+      if (!ids.has(savedModel)) {
+        modelSel.createEl("option", { value: savedModel, text: savedModel });
+      }
+      for (const m of models) {
+        modelSel.createEl("option", { value: m.id, text: m.label });
+      }
+      modelSel.value = this.plugin.settings.aiModel || savedModel;
+    };
+
+    const cached = getCachedPureAiModels(provider);
+    if (cached) {
+      populateModels(cached);
+    } else {
+      modelSel.createEl("option", { value: savedModel, text: savedModel });
+      void listPureAiModels(provider, this.plugin.settings.aiApiKey)
+        .then((models) => {
+          if (models.length > 0) populateModels(models);
+        })
+        .catch(() => {
+          // Keep current model
+        });
+    }
+
+    modelSel.addEventListener("change", () => {
+      const next = modelSel.value.trim();
+      if (!next) return;
+      this.plugin.settings.aiModel = next;
+      void this.plugin.saveSettings();
     });
 
-    const quickRow = contentEl.createDiv({ cls: "pt-shop-ai-presets" });
-    const presets = [
-      { label: "Usual Weekly Restock", prompt: "Build my usual weekly restock list from my purchase history and everyday staples." },
-      { label: "Costco Bulk Run", prompt: "Suggest a Costco warehouse restock run from my catalog and history." },
-      { label: "Healthy Weeknight Dinners", prompt: "Suggest groceries for 4 easy high-protein weeknight dinners using items from my catalog." },
-    ];
-
     const input = contentEl.createEl("textarea", {
-      cls: "pt-shop-ai-textarea",
+      cls: "pure-ai-textarea",
       attr: {
         rows: "3",
-        placeholder: "e.g. Taco night + usual weekly staples for Costco and Kings...",
+        placeholder: "Pick a Skill above or describe meals & staples (e.g. Taco night + Costco restock)...",
       },
     });
     input.value = this.promptText;
@@ -64,23 +132,19 @@ export class ShoppingAiModal extends Modal {
       this.promptText = input.value;
     });
 
-    for (const p of presets) {
-      const chip = quickRow.createEl("button", {
-        cls: "pt-shop-ai-preset",
-        text: p.label,
-        attr: { type: "button" },
-      });
-      chip.addEventListener("click", () => {
-        this.promptText = p.prompt;
-        input.value = p.prompt;
-        void this.runGenerate(genBtn);
-      });
-    }
+    skillSel.addEventListener("change", () => {
+      const chosen = SHOPPING_AI_SKILLS.find((s) => s.id === skillSel.value);
+      if (chosen) {
+        this.promptText = chosen.prompt;
+        input.value = chosen.prompt;
+        input.focus();
+      }
+    });
 
     const actionRow = contentEl.createDiv({ cls: "pt-shop-ai-action-row" });
     const genBtn = actionRow.createEl("button", {
-      cls: "pt-btn pt-btn-primary",
-      text: "Generate Suggestions",
+      cls: "pure-ai-btn-primary",
+      text: "Generate List",
       attr: { type: "button" },
     });
     genBtn.addEventListener("click", () => {
@@ -96,16 +160,18 @@ export class ShoppingAiModal extends Modal {
 
     this.resultsWrap = contentEl.createDiv({ cls: "pt-shop-ai-results" });
 
-    const footer = contentEl.createDiv({ cls: "pt-modal-footer" });
-    const cancelBtn = footer.createEl("button", {
-      cls: "pt-btn",
+    const footer = contentEl.createDiv({ cls: "pure-ai-footer" });
+    footer.createSpan({ cls: "pure-ai-hint", text: "⌘↵ to generate" });
+    const footerBtns = footer.createDiv({ cls: "pure-ai-footer-btns" });
+    const cancelBtn = footerBtns.createEl("button", {
+      cls: "pure-ai-btn",
       text: "Cancel",
       attr: { type: "button" },
     });
     cancelBtn.addEventListener("click", () => this.close());
 
-    this.footerBtn = footer.createEl("button", {
-      cls: "pt-btn pt-btn-primary",
+    this.footerBtn = footerBtns.createEl("button", {
+      cls: "pure-ai-btn-primary",
       text: "Add Selected",
       attr: { type: "button" },
     });
@@ -171,7 +237,7 @@ export class ShoppingAiModal extends Modal {
     } finally {
       this.loading = false;
       genBtn.disabled = false;
-      genBtn.setText("Generate Suggestions");
+      genBtn.setText("Generate List");
     }
   }
 

@@ -21,7 +21,7 @@ export const FILTER_FIELD_LABELS: Record<FilterField, string> = {
   priority: "Priority",
   status: "Status",
   project: "Project",
-  type: "Type",
+  type: "Section",
   title: "Title",
   recurrence: "Recurrence",
   tags: "Tags",

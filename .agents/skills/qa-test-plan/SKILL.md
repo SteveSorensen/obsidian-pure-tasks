@@ -1,0 +1,69 @@
+---
+name: qa-test-plan
+description: Run a comprehensive live Obsidian UI QA test pass for Pure Tasks inside the Sandbox vault, verifying core views, layouts, sections, shopping, AI skills, dark/light contrast, and reload persistence.
+---
+
+# Pure Tasks — Live UI QA Test Plan
+
+Use this skill whenever asked to QA, smoke-test, or verify **Pure Tasks** before a release or after significant UI/feature changes.
+
+## Non-Negotiable Rules
+
+1. **Test ONLY in `/Users/Steve/GitHub/Sandbox`** — never run automated QA mutations against `/Users/Steve/GitHub/Phoenix`.
+2. **Build & deploy fresh first:**
+   ```bash
+   cd /Users/Steve/GitHub/PureTasks && npx tsc --noEmit --skipLibCheck --noUnusedLocals && npm run build && cp main.js manifest.json styles.css /Users/Steve/GitHub/Sandbox/.obsidian/plugins/pure-tasks/
+   ```
+   Then reload Obsidian (or disable/re-enable `pure-tasks`) so the live test runs the exact built bundle.
+3. **Zero Console Errors:** Monitor Obsidian's DevTools console throughout the run; any uncaught exception or rejected promise is a failure.
+4. **Always Clean Up:** Delete every temporary QA task, section, project, or shopping item created during testing, and restore any modified view/theme settings before finishing.
+
+---
+
+## Test Matrix
+
+### 1. Navigation & Core Views
+- Open **Today**, **Upcoming**, **Inbox**, **All Tasks**, **Templates**, **Dashboard**, and at least one **Project** view.
+- Verify the **Navigation Sidebar** collapses/expands via `<` / `>` and resizes smoothly by dragging its right seam (double-click resets).
+- Verify **Projects** and **Checklists** sidebar headings collapse and expand cleanly.
+
+### 2. Task Creation, Immediate Visibility, Recurring Tasks & Editing
+- From **Today**, click `+` (Add Drawer), enter a task with a title (e.g. `QA Smoke Task today`), press **Enter**:
+  - Verify focus stays in the Add input for rapid-fire entry.
+  - Verify **Today** immediately increments and displays the new task without needing a tab switch (tests `metadataCache` fallback).
+- Click the task to open **Task Detail**:
+  - Verify **Project** and **Section** pickers open the shared `openProjectTypePopover` with search, inline `+` Section creation, and `+ New Project` footer.
+  - Verify **Tags** picker filters as you type, hides `#`, and toggles cleanly.
+  - Verify **Subtasks** under `##` headers render grouped by heading and **Notes** preserves the full Markdown body.
+  - Complete a parent task with open subtasks → verify the **Subtask Completion** guard (`Cancel / Parent Only / Complete All`) appears.
+- **Recurring Tasks:**
+  - Create or edit a task with a recurrence rule (e.g., `every week` or `every month`) due today, and add at least one checked subtask.
+  - Complete the recurring task → verify it **does not** mark `status: Done`, instead advances `due:` to the next occurrence, resets its subtasks back to unchecked `- [ ]`, logs the completion to `.puretasks-history.json`, and updates the **Today** / **Upcoming** counts immediately.
+
+### 3. Layouts, Sections, Templates & Drag-and-Drop
+- Inside a Project, switch across **List**, **Board**, **Swimlanes**, **Calendar**, and **Table**:
+  - **Board:** Verify `+ Add Section` column at far right creates an empty column immediately, accepts a dragged card (and updates `section:` in YAML), supports **Rename Section**, **Move Left / Right** (and drag-header reorder), and **Delete Section**.
+  - **List:** Verify `+ Add Section` at bottom works and empty sections accept dropped tasks.
+  - **Calendar:** Drag a task onto a different date cell → verify `due:` updates cleanly in YAML and the task moves to the target day.
+  - **Swimlanes:** Verify every swimlane row aligns pixel-for-pixel with the sticky column headers (using `boardColWidth`), and respects both **Framed** and **Frameless Tasks** modes.
+  - **Hold-Shift Multi-Select (Mac):** Hold `Shift`, click 2+ tasks (or Shift+Drag marquee), verify selection highlights without jumping layout, release `Shift`, and verify the Bulk Action bar pops up immediately with **Move** (using `openProjectTypePopover`), **Date**, **Tags**, **Priority**, **Status**, and **Delete**.
+- **Templates & Active Checklists:** Run a template from **Templates**, verify it creates an active checklist in `Pure Tasks/Active/`, toggle a checklist item, and discard the active checklist cleanly.
+
+### 4. Shopping Module
+- Open **Shopping** → test **Active List** (rounded store tabs, List/Board/Card layouts, column resize) and **Plan Trip** (filter staples, multi-select **Aisles** dropdown, `+` add tile contrast, **Edit Item & Aisle**, **Edit File**).
+- Verify checking off a shopping item does **not** increment **Dashboard** completed task stats.
+
+### 5. Unified AI Kit & Editable Skills
+- Open **Ask AI** inside Task Detail and **Shopping AI** inside Shopping:
+  - Verify both share the `PureAiModal` layout, live **Model** dropdown, and **Edit Skills** panel.
+  - Verify `[[wikilinks]]` in the context header render cleanly without raw brackets.
+  - Rename or add a test skill, save, reload Obsidian, verify persistence, then restore defaults / remove test skill.
+
+### 6. Dark Mode, Light Mode & Custom Surfaces
+- Toggle macOS/Obsidian **Dark Mode ↔ Light Mode**:
+  - Verify **View Options** checkboxes, active **Properties** pills, open sliders icon, **Templates** nav item & `Run` buttons, and **Shopping** `+` buttons all maintain crisp contrast (even with a dark/black Obsidian accent color).
+- Pick a custom dark **Navigation Bar** color in Light Mode (and light in Dark Mode) → verify sidebar text/icons auto-contrast cleanly, then click **Reset**.
+
+### 7. Reload Persistence & Cleanup
+- Reload Obsidian and confirm persisted preferences (sidebar width, custom section order, AI skills) survive restart.
+- Remove all temporary QA tasks/projects/sections created in `Sandbox`, restore default view settings, and report a concise **Pass / Fail / Fixed** summary.

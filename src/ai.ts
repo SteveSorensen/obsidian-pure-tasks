@@ -355,7 +355,7 @@ Return JSON: {"subtasks": ["Step 1", "Step 2"]}`;
   const userPrompt = `Task: ${task.title}
 Project: ${task.projectName}${task.section ? ` / ${task.section}` : ""}
 Existing subtasks: ${JSON.stringify(existing)}
-Note context: ${noteBody.slice(0, 1200)}`;
+Note context: ${noteBody.slice(0, 40000)}`;
 
   const res = await callAiJson<{ subtasks?: unknown[] }>(settings, systemPrompt, userPrompt);
   if (!Array.isArray(res.subtasks)) return [];
@@ -395,7 +395,7 @@ Note Context:
 - Due Date: ${task.dueDate || "None"}
 - Current Tags: ${JSON.stringify(task.tags)}
 - Existing Sub-tasks: ${JSON.stringify(existingSubtasks)}
-- Existing Note Contents: ${context.noteBody ? context.noteBody.slice(0, 1500) : "(empty)"}
+- Existing Note Contents: ${context.noteBody ? context.noteBody.slice(0, 40000) : "(empty)"}
 - All Existing Vault Tags: ${JSON.stringify(context.existingVaultTags)}`;
 
   const res = await callAiJson<{
@@ -508,7 +508,7 @@ Today's date is ${today}.
 Available stores: ${JSON.stringify(storeList)}
 Already on the active shopping list (do NOT duplicate these): ${JSON.stringify(context.alreadyOnList)}
 User's known staples catalog (prefer exact item names & defaultStore when relevant):
-${JSON.stringify(context.catalog.slice(0, 220))}
+${JSON.stringify(context.catalog)}
 Recent purchase history (most recent entries):
 ${JSON.stringify(context.recentHistory.slice(-80))}
 
