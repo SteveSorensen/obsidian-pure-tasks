@@ -10,7 +10,7 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
 - **Obsidian DOM, Settings & Command Compliance**:
   - Never use direct `.style.*` assignments (`obsidianmd/no-static-styles-assignment` even flags literal assignments on data objects named `.style`); use `setCssProps`, `setCssStyles`, CSS classes, or alias non-DOM style objects.
   - Use Obsidian's `createEl(...)` instead of `document.createElement(...)` (`obsidianmd/prefer-create-el`).
-  - Inside `PluginSettingTab`, use `new Setting(containerEl).setName(...).setHeading()` instead of `createEl("h2" | "h3")`, and avoid calling `this.display()` directly (use a `private render()` helper).
+  - Inside `PluginSettingTab`, adopt Obsidian 1.13+'s declarative `getSettingDefinitions()` + `setControlValue()` API (never include the plugin name in settings headings, never use `createEl("h2" | "h3")` for settings headings, and avoid deprecated `display()`).
   - Never include the plugin ID in command `id`s or the plugin name in command `name`s.
   - Never use deprecated `workspace.activeLeaf` — use `workspace.getActiveViewOfType(...)` or `workspace.getLeaf(...)`.
 - **Async Event Handlers**: Wrap async DOM event listeners in `() => { void (async () => { ... })(); }` to prevent unhandled promise lint warnings.
