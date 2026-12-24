@@ -5,9 +5,14 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
 ## Code & Obsidian Review Standards
 
 - **Clean Build & Strict Typing Required**: `npm run build` (`tsc -noEmit -skipLibCheck && node esbuild.config.mjs production`) must pass with zero errors. Avoid unsafe `any` assignments (`@typescript-eslint/no-unsafe-assignment`), unnecessary `as` casts (`@typescript-eslint/no-unnecessary-type-assertion` — use type annotations like `const fm: Record<string, unknown> | undefined = cache.frontmatter;` instead of `as`), and remove any unused classes, helpers, or imports.
-- **Zero `!important` or `:has()` in `styles.css`**: Never use `!important` or `:has()` (causes Obsidian CSS lint warnings for broad selector invalidation). Scope overrides cleanly under `.pure-tasks-root` (e.g., `.pure-tasks-root button.pt-my-btn`) and use explicit state classes instead of `:has()`.
+- **Zero `!important` or `:has()` and Valid CSS Syntax in `styles.css`**: Never use `!important` or `:has()` (causes Obsidian CSS lint warnings for broad selector invalidation), and always parse-check `styles.css` with `./node_modules/.bin/esbuild styles.css --log-level=warning >/dev/null` to catch stray braces (`Unexpected }`) or syntax errors before publishing. Scope overrides cleanly under `.pure-tasks-root` (e.g., `.pure-tasks-root button.pt-my-btn`) and use explicit state classes instead of `:has()`.
 - **Explicit CSS Transitions**: Never use `transition: all`. Always name explicit properties and respect `@media (prefers-reduced-motion: reduce)`.
-- **Obsidian DOM Helpers**: Avoid direct `.style.*` assignments in new TypeScript code; prefer `setCssProps`, `setCssStyles`, and CSS classes.
+- **Obsidian DOM, Settings & Command Compliance**:
+  - Never use direct `.style.*` assignments (`obsidianmd/no-static-styles-assignment` even flags literal assignments on data objects named `.style`); use `setCssProps`, `setCssStyles`, CSS classes, or alias non-DOM style objects.
+  - Use Obsidian's `createEl(...)` instead of `document.createElement(...)` (`obsidianmd/prefer-create-el`).
+  - Inside `PluginSettingTab`, use `new Setting(containerEl).setName(...).setHeading()` instead of `createEl("h2" | "h3")`, and avoid calling `this.display()` directly (use a `private render()` helper).
+  - Never include the plugin ID in command `id`s or the plugin name in command `name`s.
+  - Never use deprecated `workspace.activeLeaf` — use `workspace.getActiveViewOfType(...)` or `workspace.getLeaf(...)`.
 - **Async Event Handlers**: Wrap async DOM event listeners in `() => { void (async () => { ... })(); }` to prevent unhandled promise lint warnings.
 - **Modal Popover Focus Trap**: Any popover opened from inside an Obsidian `Modal` must mount inside `triggerEl.closest(".modal-container") ?? document.body` with `mousedown`/`click` `stopPropagation()` so inputs remain typeable.
 - **UI Consistency & Copy**:
@@ -42,7 +47,7 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
 
 Every `Pure*` plugin repo must include these required artifacts before its first public release:
 - **`.github/workflows/release.yml`**: Triggered on SemVer tags (`[0-9]+.[0-9]+.[0-9]+`, no `v` prefix), Node 22, `npm ci`, `npm run build`, `actions/attest-build-provenance@v2` (`main.js`, `styles.css`), and `softprops/action-gh-release@v2` attaching `main.js`, `manifest.json`, and `styles.css` with `generate_release_notes: true`.
-- **`package-lock.json`**: Committed so GitHub Actions `npm ci` reproduces `main.js` byte-for-byte for Obsidian Build Verification.
+- **`package-lock.json`**: Committed with clean local `node_modules/` paths (zero `../` symlink paths) so GitHub Actions `npm ci` reproduces `main.js` byte-for-byte for Obsidian Build Verification.
 - **`manifest.json`**: Includes `id`, `name`, `version`, `minAppVersion`, `description` (≤ 250 chars, never containing `"Obsidian"`), `author: "Steve Sorensen"`, `authorUrl: "https://github.com/SteveSorensen"`, `fundingUrl: "https://buymeacoffee.com/stevesorensen"`, and `isDesktopOnly: false`.
 - **`versions.json` & `LICENSE`**: Every released `X.Y.Z` mapped to `minAppVersion` in `versions.json`, plus MIT `LICENSE`.
 - **`README.md` & `assets/`**: Clear architectural intro paragraph, **Buy Me a Coffee** badge (`https://buymeacoffee.com/stevesorensen`) immediately below the intro, cleanly cropped screenshots in `assets/` (no OS/desktop edges), and concise feature + installation sections.
@@ -60,7 +65,10 @@ Every `Pure*` plugin repo must include these required artifacts before its first
 
 ## Fix Scanner Issues & Re-Publish Workflow
 
-When Steve shares Obsidian community scanner warnings/errors and asks to fix and re-publish:
+When Steve shares Obsidian community scanner or reviewer warnings/errors and asks to fix and re-publish:
 1. Fix every reported warning, error, and recommendation cleanly.
-2. Add any newly discovered scanner rule/pitfall to `AGENTS.md` across all `Pure*` plugin repos (`PureTasks`, `PureNode`, `PureEPUB`) so future releases avoid it.
-3. Increment to the next patch tag (`X.Y.(Z+1)`), run the full **Publish / Release Workflow** above, and push any updated `AGENTS.md` files.
+2. Codify every newly discovered rule, check, or pitfall across **all `Pure*` plugin repos** (`PureTasks`, `PureNode`, `PureEPUB`) in **three places**:
+   - `AGENTS.md` (**Code & Obsidian Review Standards** + **Pre-Publish Gate**),
+   - `.agents/skills/qa-test-plan/SKILL.md` (**Automated Static & Scanner Checks** + **Test Matrix**), and
+   - any other relevant project skills so future releases and automated tests catch it automatically.
+3. Increment to the next patch tag (`X.Y.(Z+1)`), run the full **Publish / Release Workflow** above, and push the updated `AGENTS.md` and skill files.

@@ -18,6 +18,22 @@ Use this skill whenever asked to QA, smoke-test, or verify **Pure Tasks** before
 3. **Zero Console Errors:** Monitor Obsidian's DevTools console throughout the run; any uncaught exception or rejected promise is a failure.
 4. **Always Clean Up:** Delete every temporary QA task, section, project, or shopping item created during testing, and restore any modified view/theme settings before finishing.
 
+## Automated Static & Obsidian Scanner Checks (Run First)
+
+```bash
+cd /Users/Steve/GitHub/PureTasks \
+  && npx tsc --noEmit --skipLibCheck --noUnusedLocals \
+  && npm run build \
+  && ./node_modules/.bin/esbuild styles.css --log-level=warning >/dev/null \
+  && ! rg -n "!important|transition: all|:has\(" styles.css \
+  && ! rg -n "innerHTML|outerHTML|document\.createElement\(|activeLeaf" src/ \
+  && ! rg -n "\.style\.[a-zA-Z]+\s*=\s*(\"|'|true|false)" src/ \
+  && ! rg -n "\.\./" package-lock.json \
+  && node -e 'const m=require("./manifest.json"); if(m.description.length>250 || /obsidian/i.test(m.description)) process.exit(1);'
+```
+
+*(Whenever Obsidian's community scanner or review bot flags a new warning/error, add a matching automated check here and in `AGENTS.md` across `PureTasks`, `PureNode`, and `PureEPUB`.)*
+
 ---
 
 ## Test Matrix

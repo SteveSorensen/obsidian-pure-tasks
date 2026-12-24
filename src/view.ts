@@ -1358,7 +1358,7 @@ export class PureTasksView extends ItemView {
     let effectiveAccentOn = "#ffffff";
     if (document.body.classList.contains("theme-dark")) {
       const probe = root.createSpan();
-      probe.style.color = "var(--interactive-accent)";
+      probe.setCssStyles({ color: "var(--interactive-accent)" });
       const rgbStr = window.getComputedStyle(probe).color;
       probe.remove();
       const m = rgbStr.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/);

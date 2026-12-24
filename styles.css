@@ -305,9 +305,6 @@
   background: color-mix(in srgb, var(--background-modifier-border) 55%, transparent);
   margin: 4px 10px;
 }
-  justify-content: space-between;
-  margin-right: 4px;
-}
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-nav-add-btn{
   width: 24px;

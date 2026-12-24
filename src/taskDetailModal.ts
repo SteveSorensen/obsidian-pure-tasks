@@ -301,7 +301,7 @@ export class TaskDetailModal extends Modal {
             active: true,
             state: { file: targetFile.path },
           });
-          this.app.workspace.revealLeaf(leaf);
+          await this.app.workspace.revealLeaf(leaf);
         })();
       });
     }
