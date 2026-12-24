@@ -1,6 +1,7 @@
 import { App, Menu, Modal, Notice, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { createOrMergeTaskNote, createProjectFolder, loadVaultData } from "./parser";
+import { openDatePopover } from "./taskDetailModal";
 import { addDays, formatDateISO, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
 import { PRIORITY_LABELS, PriorityLevel, PureProject } from "./types";
 
@@ -42,6 +43,7 @@ export function openProjectTypePopover(opts: {
   projects: PureProject[];
   selectedFolder: string;
   selectedType: string;
+  projectOnly?: boolean;
   onSelect: (project: PureProject, typeName: string) => void;
   onCreateProject?: (name: string) => Promise<PureProject | null>;
   onCreateSection?: (project: PureProject, sectionName: string) => void | Promise<void>;
@@ -62,7 +64,11 @@ export function openProjectTypePopover(opts: {
   setIcon(searchIco, "search");
   const filterInput = searchWrap.createEl("input", {
     cls: "pt-pp-search",
-    attr: { type: "text", placeholder: "Filter projects & sections…", "aria-label": "Filter projects and sections" },
+    attr: {
+      type: "text",
+      placeholder: opts.projectOnly ? "Filter projects…" : "Filter projects & sections…",
+      "aria-label": opts.projectOnly ? "Filter projects" : "Filter projects and sections",
+    },
   });
 
   const listEl = pop.createDiv({ cls: "pt-pp-list" });
@@ -71,6 +77,15 @@ export function openProjectTypePopover(opts: {
   let addingSubForFolder: string | null = null;
   let addingProject = false;
   let closed = false;
+  let navItems: Array<{ el: HTMLButtonElement; run: () => void }> = [];
+  let activeIdx = 0;
+
+  const updateActive = () => {
+    navItems.forEach((item, i) => {
+      item.el.toggleClass("is-kbd-active", i === activeIdx);
+    });
+    navItems[activeIdx]?.el.scrollIntoView({ block: "nearest" });
+  };
 
   const cleanup = () => {
     if (closed) return;
@@ -121,7 +136,7 @@ export function openProjectTypePopover(opts: {
         } catch (err) {
           addBtn.disabled = false;
           const msg = err instanceof Error ? err.message : String(err);
-          new Notice(`Could not create project: ${msg}`);
+          new Notice(`Could not create project: ${msg}`, 0);
         }
       };
 
@@ -185,14 +200,15 @@ export function openProjectTypePopover(opts: {
 
   const renderList = () => {
     listEl.empty();
+    navItems = [];
     const q = filterInput.value.trim().toLowerCase();
     let renderedGroups = 0;
 
     for (const p of opts.projects) {
       const projMatches = !q || p.name.toLowerCase().includes(q);
-      const matchingTypes = p.sections.filter(
-        (sec) => !q || sec.toLowerCase().includes(q) || projMatches
-      );
+      const matchingTypes = opts.projectOnly
+        ? []
+        : p.sections.filter((sec) => !q || sec.toLowerCase().includes(q) || projMatches);
       if (!projMatches && matchingTypes.length === 0) continue;
 
       if (renderedGroups > 0) {
@@ -213,29 +229,40 @@ export function openProjectTypePopover(opts: {
         const chk = projBtn.createSpan({ cls: "pt-pp-check" });
         setIcon(chk, "check");
       }
-      projBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
+      const selectProj = () => {
         cleanup();
         opts.onSelect(p, "");
+      };
+      const projNavIdx = navItems.length;
+      navItems.push({ el: projBtn, run: selectProj });
+      projBtn.addEventListener("mouseenter", () => {
+        activeIdx = projNavIdx;
+        updateActive();
+      });
+      projBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        selectProj();
       });
 
-      const addSubBtn = projRow.createEl("button", {
-        cls: "pt-pp-add-sub-btn",
-        attr: {
-          type: "button",
-          title: `Add section to ${p.name}`,
-          "aria-label": `Add section to ${p.name}`,
-        },
-      });
-      setIcon(addSubBtn, "plus");
-      addSubBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        addingProject = false;
-        addingSubForFolder = addingSubForFolder === p.folderPath ? null : p.folderPath;
-        renderList();
-        renderFooter();
-        clampPosition();
-      });
+      if (!opts.projectOnly) {
+        const addSubBtn = projRow.createEl("button", {
+          cls: "pt-pp-add-sub-btn",
+          attr: {
+            type: "button",
+            title: `Add section to ${p.name}`,
+            "aria-label": `Add section to ${p.name}`,
+          },
+        });
+        setIcon(addSubBtn, "plus");
+        addSubBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          addingProject = false;
+          addingSubForFolder = addingSubForFolder === p.folderPath ? null : p.folderPath;
+          renderList();
+          renderFooter();
+          clampPosition();
+        });
+      }
 
       if (addingSubForFolder === p.folderPath) {
         const subForm = listEl.createDiv({ cls: "pt-pp-inline-form pt-pp-sub-form" });
@@ -296,10 +323,19 @@ export function openProjectTypePopover(opts: {
           const chk = typeBtn.createSpan({ cls: "pt-pp-check" });
           setIcon(chk, "check");
         }
-        typeBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
+        const selectSec = () => {
           cleanup();
           opts.onSelect(p, sec);
+        };
+        const secNavIdx = navItems.length;
+        navItems.push({ el: typeBtn, run: selectSec });
+        typeBtn.addEventListener("mouseenter", () => {
+          activeIdx = secNavIdx;
+          updateActive();
+        });
+        typeBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          selectSec();
         });
       }
     }
@@ -307,11 +343,47 @@ export function openProjectTypePopover(opts: {
     if (renderedGroups === 0) {
       listEl.createDiv({ cls: "pt-pp-empty", text: "No matching projects or sections" });
     }
+    if (navItems.length > 0) {
+      activeIdx = Math.max(0, Math.min(activeIdx, navItems.length - 1));
+      updateActive();
+    } else {
+      activeIdx = 0;
+    }
   };
 
   filterInput.addEventListener("input", () => {
+    activeIdx = 0;
     renderList();
     renderFooter();
+  });
+  filterInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowDown" && navItems.length > 0) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      activeIdx = (activeIdx + 1) % navItems.length;
+      updateActive();
+    } else if (ev.key === "ArrowUp" && navItems.length > 0) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      activeIdx = (activeIdx - 1 + navItems.length) % navItems.length;
+      updateActive();
+    } else if (ev.key === "Enter") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (navItems.length > 0) {
+        navItems[activeIdx]?.run();
+      } else if (opts.onCreateProject) {
+        const rawQ = filterInput.value.trim();
+        if (rawQ) {
+          void opts.onCreateProject(rawQ).then((created) => {
+            if (created) {
+              cleanup();
+              opts.onSelect(created, "");
+            }
+          });
+        }
+      }
+    }
   });
   renderList();
   renderFooter();
@@ -432,7 +504,15 @@ export function openTagsPopover(opts: {
     return Array.from(merged).sort((a, b) => a.localeCompare(b));
   };
 
-  let topAction: (() => void) | null = null;
+  let navItems: Array<{ el: HTMLButtonElement; run: () => void }> = [];
+  let activeIdx = 0;
+
+  const updateActive = () => {
+    navItems.forEach((item, i) => {
+      item.el.toggleClass("is-kbd-active", i === activeIdx);
+    });
+    navItems[activeIdx]?.el.scrollIntoView({ block: "nearest" });
+  };
 
   const renderFooter = () => {
     footEl.empty();
@@ -467,7 +547,7 @@ export function openTagsPopover(opts: {
 
   const renderList = () => {
     listEl.empty();
-    topAction = null;
+    navItems = [];
     const rawQ = filterInput.value.trim().replace(/^#+/, "");
     const q = rawQ.toLowerCase();
     const pool = getPool();
@@ -480,10 +560,10 @@ export function openTagsPopover(opts: {
         selectedSet.add(rawQ);
         opts.onToggleTag(rawQ, true);
         filterInput.value = "";
+        activeIdx = 0;
         renderAll();
         filterInput.focus();
       };
-      topAction = addNew;
       const createBtn = listEl.createEl("button", {
         cls: "pt-col-pop-item pt-tag-pop-create",
         attr: { type: "button" },
@@ -491,6 +571,12 @@ export function openTagsPopover(opts: {
       const pIco = createBtn.createSpan({ cls: "pt-col-pop-ico" });
       setIcon(pIco, "plus");
       createBtn.createSpan({ cls: "pt-col-pop-lbl", text: `Add "${rawQ}"` });
+      const createIdx = navItems.length;
+      navItems.push({ el: createBtn, run: addNew });
+      createBtn.addEventListener("mouseenter", () => {
+        activeIdx = createIdx;
+        updateActive();
+      });
       createBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
         addNew();
@@ -505,8 +591,8 @@ export function openTagsPopover(opts: {
         else selectedSet.delete(tg);
         opts.onToggleTag(tg, nextChecked);
         renderAll();
+        filterInput.focus();
       };
-      if (!topAction) topAction = toggleThis;
 
       const btn = listEl.createEl("button", {
         cls: `pt-col-pop-item ${isChecked ? "is-selected" : ""}`,
@@ -517,6 +603,12 @@ export function openTagsPopover(opts: {
         const chk = btn.createSpan({ cls: "pt-pp-check" });
         setIcon(chk, "check");
       }
+      const itemIdx = navItems.length;
+      navItems.push({ el: btn, run: toggleThis });
+      btn.addEventListener("mouseenter", () => {
+        activeIdx = itemIdx;
+        updateActive();
+      });
       btn.addEventListener("click", (ev) => {
         ev.stopPropagation();
         toggleThis();
@@ -526,6 +618,12 @@ export function openTagsPopover(opts: {
     if (matches.length === 0 && !rawQ) {
       listEl.createDiv({ cls: "pt-pp-empty", text: "No tags yet — type to add one" });
     }
+    if (navItems.length > 0) {
+      activeIdx = Math.max(0, Math.min(activeIdx, navItems.length - 1));
+      updateActive();
+    } else {
+      activeIdx = 0;
+    }
   };
 
   const renderAll = () => {
@@ -533,12 +631,25 @@ export function openTagsPopover(opts: {
     renderFooter();
   };
 
-  filterInput.addEventListener("input", renderList);
+  filterInput.addEventListener("input", () => {
+    activeIdx = 0;
+    renderList();
+  });
   filterInput.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter") {
+    if (ev.key === "ArrowDown" && navItems.length > 0) {
       ev.preventDefault();
       ev.stopPropagation();
-      topAction?.();
+      activeIdx = (activeIdx + 1) % navItems.length;
+      updateActive();
+    } else if (ev.key === "ArrowUp" && navItems.length > 0) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      activeIdx = (activeIdx - 1 + navItems.length) % navItems.length;
+      updateActive();
+    } else if (ev.key === "Enter" && navItems.length > 0) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      navItems[activeIdx]?.run();
     }
   });
   renderAll();
@@ -569,26 +680,20 @@ export function openTagsPopover(opts: {
   return cleanup;
 }
 
-function nextWeekdayISO(targetDow: number): string {
-  const base = parseDateISO(todayISO());
-  for (let i = 1; i <= 14; i++) {
-    const cand = addDays(base, i);
-    if (cand.getDay() === targetDow) return formatDateISO(cand);
-  }
-  return formatDateISO(addDays(base, 7));
-}
-
 export class QuickAddModal extends Modal {
   plugin: PureTasksPlugin;
   private projects: PureProject[] = [];
   private vaultTags: string[] = [];
 
   private pickedDate: string | null = null;
+  private pickedTime: string | null = null;
+  private pickedRecurrence: string | null = null;
   private pickedPriority: PriorityLevel | null = null;
   private pickedTags = new Set<string>();
   private pickedProjectFolder: string | null = null;
   private pickedProjectName: string | null = null;
   private pickedSection = "";
+  private activePopoverCleanup: (() => void) | null = null;
 
   constructor(app: App, plugin: PureTasksPlugin) {
     super(app);
@@ -629,33 +734,47 @@ export class QuickAddModal extends Modal {
     const renderPills = () => {
       pillBar.empty();
 
-      // Date pill
+      // Date + Time + Repeat pill (unified date picker control)
+      const hasSchedule = Boolean(this.pickedDate || this.pickedRecurrence);
       const dateBtn = pillBar.createEl("button", {
-        cls: `pt-qp-pill ${this.pickedDate ? "is-active" : ""}`,
+        cls: `pt-qp-pill ${hasSchedule ? "is-active" : ""}`,
         attr: { type: "button" },
       });
       const dIco = dateBtn.createSpan({ cls: "pt-qp-ico" });
       setIcon(dIco, "calendar");
       const today = todayISO();
       const tomorrow = formatDateISO(addDays(parseDateISO(today), 1));
-      const dateLabel =
+      const baseDateLabel =
         this.pickedDate === today
           ? "Today"
           : this.pickedDate === tomorrow
           ? "Tomorrow"
-          : this.pickedDate || "Date";
-      dateBtn.createSpan({ text: dateLabel });
+          : this.pickedDate || "";
+      const scheduleParts: string[] = [];
+      if (baseDateLabel) scheduleParts.push(baseDateLabel);
+      if (this.pickedTime) scheduleParts.push(this.pickedTime);
+      if (this.pickedRecurrence) scheduleParts.push(this.pickedRecurrence);
+      dateBtn.createSpan({ text: scheduleParts.length > 0 ? scheduleParts.join(" · ") : "Date" });
       dateBtn.addEventListener("click", (e) => {
-        const menu = new Menu();
-        menu.addItem((item) => item.setTitle("Today").setIcon("calendar-check-2").onClick(() => { this.pickedDate = today; renderPills(); updatePreview(); }));
-        menu.addItem((item) => item.setTitle("Tomorrow").setIcon("sun").onClick(() => { this.pickedDate = tomorrow; renderPills(); updatePreview(); }));
-        menu.addItem((item) => item.setTitle("Next week (Mon)").setIcon("calendar-arrow-up").onClick(() => { this.pickedDate = nextWeekdayISO(1); renderPills(); updatePreview(); }));
-        menu.addItem((item) => item.setTitle("Next weekend (Sat)").setIcon("sofa").onClick(() => { this.pickedDate = nextWeekdayISO(6); renderPills(); updatePreview(); }));
-        if (this.pickedDate) {
-          menu.addSeparator();
-          menu.addItem((item) => item.setTitle("Clear date").setIcon("x").onClick(() => { this.pickedDate = null; renderPills(); updatePreview(); }));
-        }
-        menu.showAtMouseEvent(e);
+        e.stopPropagation();
+        this.activePopoverCleanup?.();
+        this.activePopoverCleanup = openDatePopover({
+          app: this.app,
+          triggerEl: dateBtn,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+          dueDate: this.pickedDate,
+          dueTime: this.pickedTime,
+          recurrence: this.pickedRecurrence,
+          onChange: (next) => {
+            this.pickedDate = next.dueDate;
+            this.pickedTime = next.dueTime;
+            this.pickedRecurrence = next.recurrence;
+            renderPills();
+            updatePreview();
+          },
+        });
       });
 
       // Priority pill
@@ -783,9 +902,11 @@ export class QuickAddModal extends Modal {
       }
       const p = parseQuickAdd(raw);
       const effDate = this.pickedDate ?? p.dueDate;
+      const effTime = this.pickedTime ?? p.dueTime;
+      const effRec = this.pickedRecurrence ?? p.recurrence;
       const effPrio = this.pickedPriority ?? p.priority;
-      if (effDate) preview.createSpan({ cls: "pt-pill pt-pill-today", text: p.dueTime ? `${effDate} · ${p.dueTime}` : effDate });
-      if (p.recurrence) preview.createSpan({ cls: "pt-pill pt-pill-rec", text: `↻ ${p.recurrence}` });
+      if (effDate) preview.createSpan({ cls: "pt-pill pt-pill-today", text: effTime ? `${effDate} · ${effTime}` : effDate });
+      if (effRec) preview.createSpan({ cls: "pt-pill pt-pill-rec", text: `↻ ${effRec}` });
       if (effPrio > 0) preview.createSpan({ cls: `pt-pill pt-prio-${effPrio}`, text: PRIORITY_LABELS[effPrio] });
       if (p.projectHint || p.sectionHint) {
         const label = [p.projectHint ? `#${p.projectHint}` : "", p.sectionHint ? `/${p.sectionHint}` : ""]
@@ -816,15 +937,15 @@ export class QuickAddModal extends Modal {
         targetFolder = match ? match.folderPath : `${this.plugin.settings.tasksFolder}/${parsed.projectHint}`;
       }
 
-      const res = await createOrMergeTaskNote(
+      await createOrMergeTaskNote(
         this.app,
         targetFolder,
         targetSection,
         {
           title: parsed.title,
           dueDate: this.pickedDate ?? parsed.dueDate,
-          dueTime: parsed.dueTime,
-          recurrence: parsed.recurrence,
+          dueTime: this.pickedTime ?? parsed.dueTime,
+          recurrence: this.pickedRecurrence ?? parsed.recurrence,
           priority: this.pickedPriority ?? parsed.priority,
           tags: Array.from(this.pickedTags),
         },
@@ -832,7 +953,6 @@ export class QuickAddModal extends Modal {
         { autoTitleCase: this.plugin.settings.autoTitleCase ?? true, mergeDuplicates: true }
       );
 
-      new Notice(res.merged ? `Merged into existing task "${res.title}"` : `Added "${res.title}"`);
       this.plugin.refreshOpenViews();
       this.close();
     };
@@ -847,5 +967,11 @@ export class QuickAddModal extends Modal {
     });
 
     window.setTimeout(() => input.focus(), 20);
+  }
+
+  onClose(): void {
+    this.activePopoverCleanup?.();
+    this.activePopoverCleanup = null;
+    this.contentEl.empty();
   }
 }

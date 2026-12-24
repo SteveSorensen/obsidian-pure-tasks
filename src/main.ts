@@ -1,16 +1,32 @@
-import { MarkdownView, Menu, Notice, Plugin, TFile, TFolder, WorkspaceLeaf } from "obsidian";
-import { DEFAULT_SETTINGS, PureTasksSettings } from "./types";
+import { MarkdownView, Menu, Plugin, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
+import { DEFAULT_POMODORO_SETTINGS, DEFAULT_SETTINGS, PomodoroFaceId, PureTasksSettings } from "./types";
 import { PureTasksView, VIEW_TYPE_PURE_TASKS } from "./view";
 import { PureTasksSettingTab } from "./settings";
 import { QuickAddModal } from "./quickAddModal";
-import { migrateTypeToSectionFrontmatter } from "./parser";
+import { loadVaultData, migrateTypeToSectionFrontmatter, toggleTaskComplete } from "./parser";
+import { formatPomodoroTime, PomodoroEngine } from "./pomodoroEngine";
+import { openPomodoroPopover } from "./pomodoroView";
 
 export default class PureTasksPlugin extends Plugin {
   settings: PureTasksSettings = DEFAULT_SETTINGS;
+  pomodoro!: PomodoroEngine;
   private refreshTimer: number | null = null;
+  private pomodoroStatusBarEl: HTMLElement | null = null;
+  private pomodoroStatusUnsub: (() => void) | null = null;
+  private activePomodoroPopoverCleanup: (() => void) | null = null;
 
   async onload(): Promise<void> {
     await this.loadSettings();
+
+    this.pomodoro = new PomodoroEngine({
+      getSettings: () => this.settings.pomodoro,
+      getLog: () => this.settings.pomodoroLog,
+      onLogSession: async (entry) => {
+        this.settings.pomodoroLog = [...(this.settings.pomodoroLog || []), entry];
+        await this.saveData(this.settings);
+        this.refreshOpenViews();
+      },
+    });
 
     this.registerView(VIEW_TYPE_PURE_TASKS, (leaf) => new PureTasksView(leaf, this));
 
@@ -59,6 +75,32 @@ export default class PureTasksPlugin extends Plugin {
         })();
       },
     });
+
+    this.addCommand({
+      id: "toggle-pomodoro",
+      name: "Toggle Pomodoro timer",
+      callback: () => {
+        this.pomodoro.toggle();
+      },
+    });
+
+    this.addCommand({
+      id: "open-pomodoro",
+      name: "Open Pomodoro view",
+      callback: () => {
+        void this.openPomodoroFullView();
+      },
+    });
+
+    this.addCommand({
+      id: "open-pomodoro-popover",
+      name: "Open Pomodoro mini timer",
+      callback: () => {
+        this.togglePomodoroPopover(this.pomodoroStatusBarEl, window.innerWidth - 180, 56);
+      },
+    });
+
+    this.setupPomodoroStatusBar();
 
     this.addSettingTab(new PureTasksSettingTab(this.app, this));
 
@@ -136,7 +178,6 @@ export default class PureTasksPlugin extends Plugin {
               frontmatter["pure-task"] = true;
               if (!frontmatter.status) frontmatter.status = "Todo";
             });
-            new Notice(`Tracking "${file.basename}" in Pure Tasks (External).`);
             await this.openFileInPureTasksView(file.path);
           })();
         })
@@ -180,7 +221,6 @@ export default class PureTasksPlugin extends Plugin {
                   }
                 );
                 await this.app.fileManager.renameFile(file, targetPath);
-                new Notice(`Moved "${file.basename}" to ${folder.name}.`);
                 await this.openFileInPureTasksView(targetPath);
               })();
             })
@@ -203,8 +243,116 @@ export default class PureTasksPlugin extends Plugin {
     }
   }
 
+  private setupPomodoroStatusBar(): void {
+    const el = this.addStatusBarItem();
+    el.addClass("pt-pomo-statusbar");
+    this.pomodoroStatusBarEl = el;
+
+    const ico = el.createSpan({ cls: "pt-pomo-sb-ico" });
+    setIcon(ico, "timer");
+    const txt = el.createSpan({ cls: "pt-pomo-sb-time" });
+
+    const updateBar = () => {
+      const enabled = this.settings.enablePomodoroModule !== false;
+      el.toggleClass("is-hidden", !enabled);
+      if (!enabled) return;
+      const snap = this.pomodoro.getSnapshot();
+      el.toggleClass("is-running", snap.status === "running");
+      el.toggleClass("is-break", snap.phase === "shortBreak");
+      el.toggleClass("is-long-break", snap.phase === "longBreak");
+      el.setCssProps({
+        "--pt-pomo-focus": snap.settings.focusColor || DEFAULT_POMODORO_SETTINGS.focusColor,
+        "--pt-pomo-break": snap.settings.breakColor || DEFAULT_POMODORO_SETTINGS.breakColor,
+        "--pt-pomo-long-break":
+          snap.settings.longBreakColor || DEFAULT_POMODORO_SETTINGS.longBreakColor,
+      });
+      txt.setText(formatPomodoroTime(snap.remainingSec));
+      const label =
+        snap.target.kind === "task"
+          ? `${snap.target.title} (${formatPomodoroTime(snap.remainingSec)})`
+          : `Pomodoro (${formatPomodoroTime(snap.remainingSec)})`;
+      el.setAttr("aria-label", label);
+      el.setAttr("title", label);
+    };
+
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.togglePomodoroPopover(el, e.clientX, e.clientY);
+    });
+
+    this.pomodoroStatusUnsub = this.pomodoro.subscribe(() => updateBar());
+    updateBar();
+  }
+
+  public togglePomodoroPopover(triggerEl: HTMLElement | null, clientX: number, clientY: number): void {
+    if (this.activePomodoroPopoverCleanup) {
+      this.activePomodoroPopoverCleanup();
+      this.activePomodoroPopoverCleanup = null;
+      return;
+    }
+
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)[0];
+    const openView = leaf?.view instanceof PureTasksView ? leaf.view : null;
+    let cachedTasks = openView ? openView.getLoadedTasks() : [];
+
+    if (!openView) {
+      void loadVaultData(this.app, this.settings).then((data) => {
+        cachedTasks = data.tasks;
+      });
+    }
+
+    this.activePomodoroPopoverCleanup = openPomodoroPopover({
+      app: this.app,
+      engine: this.pomodoro,
+      triggerEl,
+      clientX,
+      clientY,
+      getTasks: () => (openView ? openView.getLoadedTasks() : cachedTasks),
+      onToggleTaskComplete: async (task) => {
+        await toggleTaskComplete(this.app, task, this.settings.tasksFolder);
+        this.refreshOpenViews();
+      },
+      onOpenFullView: () => {
+        void this.openPomodoroFullView();
+      },
+      onOpenSettings: () => {
+        this.openPomodoroSettings();
+      },
+      onChangeFace: (face: PomodoroFaceId) => {
+        this.settings.pomodoro.timerFace = face;
+        void this.saveSettings();
+      },
+      onClose: () => {
+        this.activePomodoroPopoverCleanup = null;
+      },
+    });
+  }
+
+  public async openPomodoroFullView(): Promise<void> {
+    await this.activateView();
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)[0];
+    if (leaf?.view instanceof PureTasksView) {
+      leaf.view.openPomodoroView();
+    }
+  }
+
+  public openPomodoroSettings(): void {
+    const settingMgr = (
+      this.app as unknown as {
+        setting?: { open?: () => void; openTabById?: (id: string) => void };
+      }
+    ).setting;
+    settingMgr?.open?.();
+    settingMgr?.openTabById?.(this.manifest.id);
+  }
+
   onunload(): void {
     if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
+    this.activePomodoroPopoverCleanup?.();
+    this.activePomodoroPopoverCleanup = null;
+    this.pomodoroStatusUnsub?.();
+    this.pomodoroStatusUnsub = null;
+    this.pomodoro?.destroy();
   }
 
   async activateView(): Promise<void> {
@@ -244,6 +392,14 @@ export default class PureTasksPlugin extends Plugin {
       DEFAULT_SETTINGS.surfaces,
       saved?.surfaces ?? {}
     );
+    this.settings.pomodoro = Object.assign(
+      {},
+      DEFAULT_POMODORO_SETTINGS,
+      saved?.pomodoro ?? {}
+    );
+    if (!Array.isArray(saved?.pomodoroLog)) {
+      this.settings.pomodoroLog = [];
+    }
     if (!saved?.wheelPalette || (saved.wheelPalette as string) === "vibrant") {
       this.settings.wheelPalette = "decide";
     }
@@ -270,6 +426,7 @@ export default class PureTasksPlugin extends Plugin {
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+    this.pomodoro?.syncSettings();
     this.refreshOpenViews();
   }
 }

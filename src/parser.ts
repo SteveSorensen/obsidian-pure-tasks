@@ -879,14 +879,48 @@ export async function renameTask(app: App, task: PureTask, newTitle: string): Pr
   return file.path;
 }
 
-export async function addSubtask(app: App, task: PureTask, subtaskTitle: string): Promise<void> {
+export function formatNoteBodyLines(lines: string[], autoTitleCase: boolean): string[] {
+  let inCodeFence = false;
+  return lines.map((line) => {
+    const trimmed = line.trim();
+    if (/^```/.test(trimmed)) {
+      inCodeFence = !inCodeFence;
+      return line;
+    }
+    if (inCodeFence || !trimmed) return line;
+    const headingMatch = line.match(/^(\s*#{1,6}\s+)(.+)$/);
+    if (headingMatch) {
+      const text = autoTitleCase ? toSmartTitleCase(headingMatch[2]) : headingMatch[2];
+      return `${headingMatch[1]}${text}`;
+    }
+    const subtaskMatch = line.match(/^(\s*[-*]\s+\[[ xX]\]\s+)(.+)$/);
+    if (subtaskMatch) {
+      const text = autoTitleCase ? toSmartTitleCase(subtaskMatch[2]) : subtaskMatch[2];
+      return `${subtaskMatch[1]}${text}`;
+    }
+    const bulletMatch = line.match(/^(\s*)[-*]\s+(.+)$/);
+    if (bulletMatch) {
+      const text = autoTitleCase ? toSmartTitleCase(bulletMatch[2]) : bulletMatch[2];
+      return `${bulletMatch[1]}- [ ] ${text}`;
+    }
+    return line;
+  });
+}
+
+export async function addSubtask(
+  app: App,
+  task: PureTask,
+  subtaskTitle: string,
+  autoTitleCase = false
+): Promise<void> {
   const file = app.vault.getAbstractFileByPath(task.filePath);
   if (!(file instanceof TFile)) return;
   const trimmed = subtaskTitle.trim();
   if (!trimmed) return;
+  const finalSub = autoTitleCase ? toSmartTitleCase(trimmed) : trimmed;
   const content = await app.vault.read(file);
   const base = content.replace(/\s+$/, "");
-  await app.vault.modify(file, `${base}\n- [ ] ${trimmed}\n`);
+  await app.vault.modify(file, `${base}\n- [ ] ${finalSub}\n`);
 }
 
 function splitFrontmatter(content: string): { frontmatter: string; body: string } {
@@ -912,12 +946,19 @@ export async function readTaskNoteBody(app: App, task: PureTask): Promise<string
 /**
  * Updates the full Markdown note body below YAML frontmatter verbatim, preserving headers and checkbox positions.
  */
-export async function writeTaskNoteBody(app: App, task: PureTask, newBody: string): Promise<void> {
+export async function writeTaskNoteBody(
+  app: App,
+  task: PureTask,
+  newBody: string,
+  autoTitleCase = false
+): Promise<void> {
   const file = app.vault.getAbstractFileByPath(task.filePath);
   if (!(file instanceof TFile)) return;
   const content = await app.vault.read(file);
   const { frontmatter } = splitFrontmatter(content);
-  const cleanBody = newBody.trim();
+  const cleanBody = newBody.trim()
+    ? formatNoteBodyLines(newBody.trim().split("\n"), autoTitleCase).join("\n")
+    : "";
 
   const prefix = frontmatter
     ? frontmatter.endsWith("\n")
@@ -976,6 +1017,7 @@ export async function createOrMergeTaskNote(
   const autoTitleCase = options.autoTitleCase !== false;
   const mergeDuplicates = options.mergeDuplicates !== false;
   const finalTitle = autoTitleCase ? toSmartTitleCase(task.title) : task.title.trim();
+  const formattedBodyNotes = formatNoteBodyLines(bodyNotes, autoTitleCase);
 
   const cleanFolder = folderPath.replace(/\/+$/, "");
   if (!(app.vault.getAbstractFileByPath(cleanFolder) instanceof TFolder)) {
@@ -1022,9 +1064,9 @@ export async function createOrMergeTaskNote(
           fm.tags = Array.from(new Set([...prev, ...cleanTags]));
         }
       });
-      if (bodyNotes.length > 0) {
+      if (formattedBodyNotes.length > 0) {
         const existingContent = await app.vault.read(existing);
-        const addition = bodyNotes.join("\n").trim();
+        const addition = formattedBodyNotes.join("\n").trim();
         if (addition && !existingContent.includes(addition)) {
           await app.vault.modify(existing, `${existingContent.replace(/\s+$/, "")}\n\n${addition}\n`);
         }
@@ -1059,8 +1101,8 @@ export async function createOrMergeTaskNote(
   }
   fmLines.push("---", "");
 
-  if (bodyNotes.length > 0) {
-    fmLines.push(...bodyNotes, "");
+  if (formattedBodyNotes.length > 0) {
+    fmLines.push(...formattedBodyNotes, "");
   }
 
   await app.vault.create(targetPath, fmLines.join("\n"));

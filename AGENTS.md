@@ -43,6 +43,16 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
 - **Git Workflow (Non-Negotiable)**: Never run `git add`, `git commit`, or `git push` in `PureTasks` or `Phoenix` unless Steve explicitly asks.
 - **iPad Test Cycle**: When Steve asks to test on iPad, deploy to `Phoenix`, then commit and push **Phoenix only** (leaving `PureTasks` uncommitted until testing finishes).
 
+## Bug Fix Mode (When Steve Reports a Bug)
+
+When Steve describes a bug or issue in `PureTasks`:
+1. **Fix in the plugin repo only** (`/Users/Steve/GitHub/PureTasks`), never by editing copies inside `Sandbox` or `Phoenix` `.obsidian/plugins/`. Find the root cause and keep the change minimal and scoped to the bug (no unrelated refactors).
+2. Follow all **Code & Obsidian Review Standards** (and run `node /Users/Steve/GitHub/PureKit/sync.mjs` if the fix is in the shared `src/aiKit/`).
+3. Run `npm run build` and the CSS compliance greps from **Local Iteration**; both must be clean.
+4. Deploy to both vaults: `npm run deploy /Users/Steve/GitHub/Sandbox` and `npm run deploy /Users/Steve/GitHub/Phoenix`.
+5. Reply with a short summary: root cause, files changed, and what Steve should re-test (remind him to reload the plugin in Obsidian).
+6. **No version bump, release, or tag**, and never run `git add`/`git commit`/`git push` unless Steve explicitly asks. Log meaningful fixes in `Progress Log.md` if the repo has one.
+
 ## Publish-Ready Repo Standard
 
 Every `Pure*` plugin repo must include these required artifacts before its first public release:

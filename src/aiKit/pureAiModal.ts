@@ -258,7 +258,7 @@ export class PureAiModal extends Modal {
     const runPrompt = async () => {
       const instruction = promptInput.value.trim();
       if (!instruction) {
-        new Notice("Pick an AI Skill or enter a prompt.");
+        new Notice("Pick an AI Skill or enter a prompt.", 0);
         return;
       }
       runBtn.disabled = true;
@@ -369,7 +369,6 @@ export class PureAiModal extends Modal {
         this.cfg.settings.aiSkills = undefined;
         this.selectedSkillId = "custom";
         await this.cfg.saveSettings();
-        new Notice("AI Skills reset to defaults.");
         this.render();
       })();
     });
@@ -401,7 +400,6 @@ export class PureAiModal extends Modal {
         activeSkill.label = nextName;
         activeSkill.prompt = this.promptText.trim();
         await this.persistSkills();
-        new Notice(`Saved skill "${nextName}".`);
         this.render();
       })();
     });
@@ -417,7 +415,6 @@ export class PureAiModal extends Modal {
         this.selectedSkillId = "custom";
         this.promptText = "";
         await this.persistSkills();
-        new Notice(`Deleted skill "${activeSkill.label}".`);
         this.render();
       })();
     });

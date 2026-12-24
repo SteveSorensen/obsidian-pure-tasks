@@ -28,6 +28,7 @@ export interface CatalogItem {
   title: string;
   department: string;
   defaultStore: string | null;
+  recurring: boolean;
   lineNumber: number;
 }
 
@@ -60,6 +61,28 @@ export interface ShoppingData {
 
 const CHECKBOX_RE = /^\s*-\s+\[([ xX])\]\s+(.*)$/;
 const CATALOG_ITEM_RE = /^\s*(?:-\s+(?:\[[ xX]\]\s+)?)?(.*?)(?:\s+@([^\s@][^@]*?))?\s*$/;
+
+const RECURRING_TAG_RE = /\s+#recurring\s*$/i;
+
+function splitCatalogLine(
+  trimmed: string
+): { title: string; store: string | null; recurring: boolean } | null {
+  let body = trimmed;
+  let recurring = false;
+  if (RECURRING_TAG_RE.test(body)) {
+    recurring = true;
+    body = body.replace(RECURRING_TAG_RE, "");
+  }
+  const m = body.match(CATALOG_ITEM_RE);
+  if (!m) return null;
+  return { title: (m[1] || "").trim(), store: m[2] ? m[2].trim() : null, recurring };
+}
+
+function catalogLineText(title: string, store: string | null, recurring: boolean): string {
+  const suffix =
+    store && normalizeKey(store) !== normalizeKey(UNASSIGNED_STORE) ? ` @${store.trim()}` : "";
+  return `- ${title.trim()}${suffix}${recurring ? " #recurring" : ""}`;
+}
 
 function normalizeKey(s: string): string {
   return s.trim().toLowerCase().replace(/\s+/g, " ");
@@ -163,22 +186,27 @@ export function parseCatalogFile(content: string): { items: CatalogItem[]; depar
 
     const hMatch = trimmed.match(/^#{1,3}\s+(.+)$/);
     if (hMatch) {
-      currentDept = hMatch[1].trim();
+      const heading = hMatch[1].trim();
+      // Skip the file's own title heading (e.g. "# \\_Catalog"); it is not an aisle.
+      if (/^\\?_?catalog$/i.test(heading.replace(/\\/g, ""))) {
+        currentDept = "General";
+        continue;
+      }
+      currentDept = heading;
       if (!departments.includes(currentDept)) departments.push(currentDept);
       continue;
     }
 
     if (!trimmed.startsWith("- ")) continue;
-    const m = trimmed.match(CATALOG_ITEM_RE);
-    if (!m) continue;
-    const title = (m[1] || "").trim();
-    if (!title) continue;
-    const defaultStore = m[2] ? m[2].trim() : null;
+    const parts = splitCatalogLine(trimmed);
+    if (!parts || !parts.title) continue;
+    const { title, store: defaultStore, recurring } = parts;
     if (!departments.includes(currentDept)) departments.push(currentDept);
     items.push({
       title,
       department: currentDept,
       defaultStore,
+      recurring,
       lineNumber: i,
     });
   }
@@ -262,6 +290,43 @@ export async function ensureShoppingFolder(app: App, shoppingFolder: string): Pr
   return clean;
 }
 
+export function parseStoreOrder(content: string): string[] {
+  const lines = content.split(/\r?\n/);
+  if (lines[0]?.trim() !== "---") return [];
+  const order: string[] = [];
+  let inOrder = false;
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === "---") break;
+    if (/^store_order\s*:/.test(line)) {
+      const inline = line.replace(/^store_order\s*:\s*/, "").trim();
+      if (inline.startsWith("[") && inline.endsWith("]")) {
+        const inner = inline.slice(1, -1).trim();
+        if (inner) {
+          for (const part of inner.split(",")) {
+            const val = part.trim().replace(/^["']|["']$/g, "");
+            if (val) order.push(val);
+          }
+        }
+        inOrder = false;
+      } else {
+        inOrder = true;
+      }
+      continue;
+    }
+    if (inOrder) {
+      const m = line.match(/^\s+-\s+(.+)$/);
+      if (m) {
+        const val = m[1].trim().replace(/^["']|["']$/g, "");
+        if (val) order.push(val);
+      } else if (line.trim() !== "") {
+        inOrder = false;
+      }
+    }
+  }
+  return order;
+}
+
 export async function loadShoppingData(
   app: App,
   tasksFolder: string,
@@ -272,6 +337,7 @@ export async function loadShoppingData(
   const stores: ShoppingStore[] = [];
   let catalog: CatalogItem[] = [];
   let departments: string[] = [];
+  let storeOrder: string[] = [];
 
   if (folderAbstract instanceof TFolder) {
     const mdFiles = folderAbstract.children
@@ -285,6 +351,7 @@ export async function loadShoppingData(
           const parsed = parseCatalogFile(content);
           catalog = parsed.items;
           departments = parsed.departments;
+          storeOrder = parseStoreOrder(content);
         }
         continue;
       }
@@ -303,10 +370,17 @@ export async function loadShoppingData(
     }
   }
 
-  // Sort: Unassigned first (if present), then alphabetical stores
+  // Sort: Unassigned first (if present), then custom store_order, then alphabetical
+  const orderIdx = new Map<string, number>();
+  storeOrder.forEach((s, idx) => orderIdx.set(normalizeKey(s), idx));
   stores.sort((a, b) => {
     if (a.isUnassigned && !b.isUnassigned) return -1;
     if (!a.isUnassigned && b.isUnassigned) return 1;
+    const ia = orderIdx.get(normalizeKey(a.name));
+    const ib = orderIdx.get(normalizeKey(b.name));
+    if (ia !== undefined && ib !== undefined) return ia - ib;
+    if (ia !== undefined) return -1;
+    if (ib !== undefined) return 1;
     return a.name.localeCompare(b.name);
   });
 
@@ -433,6 +507,24 @@ export async function removeShoppingItem(app: App, item: ShoppingItem): Promise<
   await app.vault.modify(file, next);
 }
 
+export async function renameShoppingItem(
+  app: App,
+  item: ShoppingItem,
+  newTitle: string
+): Promise<void> {
+  const title = newTitle.trim();
+  if (!title || title === item.title) return;
+  const file = app.vault.getAbstractFileByPath(item.filePath);
+  if (!(file instanceof TFile)) return;
+  const content = await app.vault.read(file);
+  const lines = content.split(/\r?\n/);
+  if (item.lineNumber < 0 || item.lineNumber >= lines.length) return;
+  const m = lines[item.lineNumber].match(CHECKBOX_RE);
+  if (!m) return;
+  lines[item.lineNumber] = `- [${m[1]}] ${title}`;
+  await app.vault.modify(file, lines.join("\n"));
+}
+
 export async function moveShoppingItem(
   app: App,
   shoppingFolder: string,
@@ -494,10 +586,10 @@ export async function setCatalogDefaultStore(
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim();
     if (!trimmed.startsWith("- ")) continue;
-    const m = trimmed.match(CATALOG_ITEM_RE);
-    if (!m) continue;
-    if (normalizeKey(m[1] || "") === targetKey) {
-      lines[i] = `- ${(m[1] || itemTitle).trim()}${suffix}`;
+    const parts = splitCatalogLine(trimmed);
+    if (!parts) continue;
+    if (normalizeKey(parts.title) === targetKey) {
+      lines[i] = catalogLineText(parts.title || itemTitle, storeName, parts.recurring);
       await app.vault.modify(file, lines.join("\n"));
       return true;
     }
@@ -517,18 +609,15 @@ export async function addCatalogItem(
   shoppingFolder: string,
   title: string,
   department: string,
-  defaultStore: string | null
+  defaultStore: string | null,
+  recurring = false
 ): Promise<boolean> {
   const cleanTitle = title.trim();
   if (!cleanTitle) return false;
   const dept = department.trim() || "General";
   const cleanFolder = await ensureShoppingFolder(app, shoppingFolder);
   const catPath = `${cleanFolder}/${CATALOG_FILENAME}`;
-  const suffix =
-    defaultStore && normalizeKey(defaultStore) !== normalizeKey(UNASSIGNED_STORE)
-      ? ` @${defaultStore.trim()}`
-      : "";
-  const newLine = `- ${cleanTitle}${suffix}`;
+  const newLine = catalogLineText(cleanTitle, defaultStore, recurring);
 
   const file = app.vault.getAbstractFileByPath(catPath);
   if (!(file instanceof TFile)) {
@@ -544,8 +633,8 @@ export async function addCatalogItem(
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("- ")) continue;
-    const m = trimmed.match(CATALOG_ITEM_RE);
-    if (m && normalizeKey(m[1] || "") === targetKey) return false;
+    const parts = splitCatalogLine(trimmed);
+    if (parts && normalizeKey(parts.title) === targetKey) return false;
   }
 
   // Insert under matching ## Department heading
@@ -597,7 +686,7 @@ export async function updateCatalogItem(
   app: App,
   shoppingFolder: string,
   original: CatalogItem,
-  next: { title: string; department: string; defaultStore: string | null }
+  next: { title: string; department: string; defaultStore: string | null; recurring?: boolean }
 ): Promise<void> {
   const cleanTitle = next.title.trim();
   const cleanDept = next.department.trim() || original.department || "General";
@@ -608,11 +697,8 @@ export async function updateCatalogItem(
   const file = app.vault.getAbstractFileByPath(catPath);
   if (!(file instanceof TFile)) return;
 
-  const suffix =
-    next.defaultStore && normalizeKey(next.defaultStore) !== normalizeKey(UNASSIGNED_STORE)
-      ? ` @${next.defaultStore.trim()}`
-      : "";
-  const updatedLine = `- ${cleanTitle}${suffix}`;
+  const recurring = next.recurring ?? original.recurring;
+  const updatedLine = catalogLineText(cleanTitle, next.defaultStore, recurring);
 
   // Same aisle -> edit in place
   if (normalizeKey(cleanDept) === normalizeKey(original.department)) {
@@ -627,5 +713,398 @@ export async function updateCatalogItem(
 
   // Moved to a different aisle -> remove old line, then insert under target ## Aisle
   await removeCatalogItem(app, shoppingFolder, original.lineNumber);
-  await addCatalogItem(app, shoppingFolder, cleanTitle, cleanDept, next.defaultStore);
+  await addCatalogItem(app, shoppingFolder, cleanTitle, cleanDept, next.defaultStore, recurring);
+}
+
+export async function setCatalogRecurring(
+  app: App,
+  shoppingFolder: string,
+  item: CatalogItem,
+  recurring: boolean
+): Promise<void> {
+  await updateCatalogItem(app, shoppingFolder, item, {
+    title: item.title,
+    department: item.department,
+    defaultStore: item.defaultStore,
+    recurring,
+  });
+}
+
+/** Removes the first open (unchecked) line matching `title` from a store's list file. */
+export async function removeOpenItemByTitle(
+  app: App,
+  shoppingFolder: string,
+  store: string,
+  title: string
+): Promise<boolean> {
+  const cleanFolder = shoppingFolder.replace(/\/+$/, "");
+  const target = store.trim() || UNASSIGNED_STORE;
+  const file = app.vault.getAbstractFileByPath(`${cleanFolder}/${sanitizeFilename(target)}.md`);
+  if (!(file instanceof TFile)) return false;
+  const lines = (await app.vault.read(file)).split(/\r?\n/);
+  const key = normalizeKey(title);
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(CHECKBOX_RE);
+    if (m && m[1] === " " && normalizeKey(m[2]) === key) {
+      lines.splice(i, 1);
+      await app.vault.modify(file, lines.join("\n").replace(/\n{3,}/g, "\n\n"));
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Adds every Pantry item flagged #recurring to its default store. Returns what was added. */
+export async function addRecurringItems(
+  app: App,
+  shoppingFolder: string,
+  data: ShoppingData
+): Promise<{ added: Array<{ title: string; store: string }>; skipped: number }> {
+  const added: Array<{ title: string; store: string }> = [];
+  let skipped = 0;
+  const open = new Set<string>();
+  for (const st of data.stores) for (const i of st.items) if (!i.completed) open.add(normalizeKey(i.title));
+  for (const c of data.catalog) {
+    if (!c.recurring) continue;
+    if (open.has(normalizeKey(c.title))) {
+      skipped++;
+      continue;
+    }
+    const store = c.defaultStore || UNASSIGNED_STORE;
+    if (await addShoppingItem(app, shoppingFolder, c.title, store)) added.push({ title: c.title, store });
+    else skipped++;
+  }
+  return { added, skipped };
+}
+
+// ── Store & Aisle Management ──────────────────────────────────────────────
+
+async function ensureCatalogFile(app: App, shoppingFolder: string): Promise<TFile> {
+  const cleanFolder = await ensureShoppingFolder(app, shoppingFolder);
+  const catPath = `${cleanFolder}/${CATALOG_FILENAME}`;
+  const existing = app.vault.getAbstractFileByPath(catPath);
+  if (existing instanceof TFile) return existing;
+  return await app.vault.create(catPath, "");
+}
+
+function splitFrontmatterAndBody(content: string): { fmLines: string[]; body: string } {
+  const lines = content.split(/\r?\n/);
+  if (lines[0]?.trim() !== "---") {
+    return { fmLines: [], body: content };
+  }
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i].trim() === "---") {
+      return {
+        fmLines: lines.slice(1, i),
+        body: lines.slice(i + 1).join("\n"),
+      };
+    }
+  }
+  return { fmLines: [], body: content };
+}
+
+function formatYamlString(val: string): string {
+  if (/[:#[\]{}&*!|>'"%@`,]/.test(val) || val.trim() !== val) {
+    return `"${val.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  }
+  return val;
+}
+
+export async function saveStoreOrder(
+  app: App,
+  shoppingFolder: string,
+  orderedStores: string[]
+): Promise<void> {
+  const file = await ensureCatalogFile(app, shoppingFolder);
+  const content = await app.vault.read(file);
+  const { fmLines, body } = splitFrontmatterAndBody(content);
+
+  // Strip existing store_order block from frontmatter
+  const nextFm: string[] = [];
+  let skipping = false;
+  for (const line of fmLines) {
+    if (/^store_order\s*:/.test(line)) {
+      skipping = !line.includes("[");
+      continue;
+    }
+    if (skipping) {
+      if (/^\s+-\s+/.test(line) || line.trim() === "") continue;
+      skipping = false;
+    }
+    nextFm.push(line);
+  }
+
+  const cleanStores = orderedStores
+    .map((s) => s.trim())
+    .filter((s) => s && normalizeKey(s) !== normalizeKey(UNASSIGNED_STORE));
+
+  if (cleanStores.length > 0) {
+    nextFm.push("store_order:");
+    for (const s of cleanStores) nextFm.push(`  - ${formatYamlString(s)}`);
+  }
+
+  const nextContent =
+    nextFm.length > 0
+      ? `---\n${nextFm.join("\n")}\n---\n${body.replace(/^\n+/, "")}`
+      : body.replace(/^\n+/, "");
+  await app.vault.modify(file, nextContent);
+}
+
+export async function renameShoppingStore(
+  app: App,
+  shoppingFolder: string,
+  oldName: string,
+  rawNewName: string
+): Promise<string | null> {
+  const newName = sanitizeFilename(rawNewName).replace(/^_+/, "").trim();
+  if (!newName || normalizeKey(newName) === normalizeKey(UNASSIGNED_STORE)) return null;
+  if (normalizeKey(newName) === normalizeKey(oldName)) return oldName;
+
+  const cleanFolder = shoppingFolder.replace(/\/+$/, "");
+  const oldPath = `${cleanFolder}/${oldName}.md`;
+  const newPath = `${cleanFolder}/${newName}.md`;
+  const oldFile = app.vault.getAbstractFileByPath(oldPath);
+  if (!(oldFile instanceof TFile)) return null;
+  if (app.vault.getAbstractFileByPath(newPath)) return null;
+
+  await app.fileManager.renameFile(oldFile, newPath);
+
+  // Update @oldName -> @newName and store_order in _Catalog.md
+  const catFile = app.vault.getAbstractFileByPath(`${cleanFolder}/${CATALOG_FILENAME}`);
+  if (catFile instanceof TFile) {
+    const content = await app.vault.read(catFile);
+    const oldKey = normalizeKey(oldName);
+    const { fmLines, body } = splitFrontmatterAndBody(content);
+    const updatedBody = body
+      .split(/\r?\n/)
+      .map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("- ")) return line;
+        const parts = splitCatalogLine(trimmed);
+        if (!parts || !parts.store || normalizeKey(parts.store) !== oldKey) return line;
+        return catalogLineText(parts.title, newName, parts.recurring);
+      })
+      .join("\n");
+
+    const updatedFm = fmLines.map((line) => {
+      const m = line.match(/^(\s+-\s+)(.+)$/);
+      if (!m) return line;
+      const val = m[2].trim().replace(/^["']|["']$/g, "");
+      if (normalizeKey(val) === oldKey) return `${m[1]}${formatYamlString(newName)}`;
+      return line;
+    });
+
+    const nextContent =
+      updatedFm.length > 0 ? `---\n${updatedFm.join("\n")}\n---\n${updatedBody}` : updatedBody;
+    await app.vault.modify(catFile, nextContent);
+  }
+  return newName;
+}
+
+export async function deleteShoppingStore(
+  app: App,
+  shoppingFolder: string,
+  storeName: string
+): Promise<{ movedItems: number; clearedDefaults: number }> {
+  const cleanFolder = shoppingFolder.replace(/\/+$/, "");
+  const storePath = `${cleanFolder}/${storeName}.md`;
+  const storeFile = app.vault.getAbstractFileByPath(storePath);
+  let movedItems = 0;
+  let clearedDefaults = 0;
+
+  if (storeFile instanceof TFile) {
+    const content = await app.vault.read(storeFile);
+    const items = parseStoreFile(content, storePath, storeName);
+    for (const it of items) {
+      if (!it.completed) {
+        if (await addShoppingItem(app, shoppingFolder, it.title, UNASSIGNED_STORE)) movedItems++;
+      }
+    }
+    await app.fileManager.trashFile(storeFile);
+  }
+
+  const catFile = app.vault.getAbstractFileByPath(`${cleanFolder}/${CATALOG_FILENAME}`);
+  if (catFile instanceof TFile) {
+    const content = await app.vault.read(catFile);
+    const targetKey = normalizeKey(storeName);
+    const { fmLines, body } = splitFrontmatterAndBody(content);
+    const updatedBody = body
+      .split(/\r?\n/)
+      .map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("- ")) return line;
+        const parts = splitCatalogLine(trimmed);
+        if (!parts || !parts.store || normalizeKey(parts.store) !== targetKey) return line;
+        clearedDefaults++;
+        return catalogLineText(parts.title, null, parts.recurring);
+      })
+      .join("\n");
+
+    const updatedFm = fmLines.filter((line) => {
+      const m = line.match(/^\s+-\s+(.+)$/);
+      if (!m) return true;
+      const val = m[1].trim().replace(/^["']|["']$/g, "");
+      return normalizeKey(val) !== targetKey;
+    });
+
+    const nextContent =
+      updatedFm.length > 0 ? `---\n${updatedFm.join("\n")}\n---\n${updatedBody}` : updatedBody;
+    await app.vault.modify(catFile, nextContent);
+  }
+
+  return { movedItems, clearedDefaults };
+}
+
+interface CatalogSection {
+  name: string;
+  headingLine: string;
+  lines: string[];
+}
+
+function parseCatalogSections(body: string): { preamble: string[]; sections: CatalogSection[] } {
+  const lines = body.split(/\r?\n/);
+  const preamble: string[] = [];
+  const sections: CatalogSection[] = [];
+  let current: CatalogSection | null = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const hm = trimmed.match(/^#{1,3}\s+(.+)$/);
+    if (hm) {
+      const heading = hm[1].trim();
+      if (/^\\?_?catalog$/i.test(heading.replace(/\\/g, ""))) {
+        if (!current) preamble.push(line);
+        continue;
+      }
+      current = { name: heading, headingLine: line, lines: [] };
+      sections.push(current);
+      continue;
+    }
+    if (current) {
+      current.lines.push(line);
+    } else {
+      preamble.push(line);
+    }
+  }
+  return { preamble, sections };
+}
+
+function serializeCatalogSections(
+  fmLines: string[],
+  preamble: string[],
+  sections: CatalogSection[]
+): string {
+  const out: string[] = [];
+  if (fmLines.length > 0) {
+    out.push("---", ...fmLines, "---");
+  }
+  const trimmedPreamble = [...preamble];
+  while (trimmedPreamble.length > 0 && trimmedPreamble[trimmedPreamble.length - 1].trim() === "") {
+    trimmedPreamble.pop();
+  }
+  if (trimmedPreamble.length > 0) {
+    out.push(...trimmedPreamble, "");
+  }
+  sections.forEach((sec, idx) => {
+    const bodyLines = [...sec.lines];
+    while (bodyLines.length > 0 && bodyLines[bodyLines.length - 1].trim() === "") bodyLines.pop();
+    out.push(sec.headingLine, ...bodyLines);
+    if (idx < sections.length - 1) out.push("");
+  });
+  return out.join("\n").replace(/\n*$/, "\n");
+}
+
+export async function addCatalogAisle(
+  app: App,
+  shoppingFolder: string,
+  rawName: string
+): Promise<boolean> {
+  const name = rawName.trim();
+  if (!name) return false;
+  const file = await ensureCatalogFile(app, shoppingFolder);
+  const content = await app.vault.read(file);
+  const { fmLines, body } = splitFrontmatterAndBody(content);
+  const { preamble, sections } = parseCatalogSections(body);
+  if (sections.some((s) => normalizeKey(s.name) === normalizeKey(name))) return false;
+  sections.push({ name, headingLine: `## ${name}`, lines: [] });
+  await app.vault.modify(file, serializeCatalogSections(fmLines, preamble, sections));
+  return true;
+}
+
+export async function renameCatalogAisle(
+  app: App,
+  shoppingFolder: string,
+  oldName: string,
+  rawNewName: string
+): Promise<boolean> {
+  const newName = rawNewName.trim();
+  if (!newName || normalizeKey(newName) === normalizeKey(oldName)) return false;
+  const file = await ensureCatalogFile(app, shoppingFolder);
+  const content = await app.vault.read(file);
+  const { fmLines, body } = splitFrontmatterAndBody(content);
+  const { preamble, sections } = parseCatalogSections(body);
+  if (sections.some((s) => normalizeKey(s.name) === normalizeKey(newName))) return false;
+  const sec = sections.find((s) => normalizeKey(s.name) === normalizeKey(oldName));
+  if (!sec) return false;
+  const hashes = sec.headingLine.match(/^(#{1,3})\s+/)?.[1] ?? "##";
+  sec.name = newName;
+  sec.headingLine = `${hashes} ${newName}`;
+  await app.vault.modify(file, serializeCatalogSections(fmLines, preamble, sections));
+  return true;
+}
+
+export async function reorderCatalogAisles(
+  app: App,
+  shoppingFolder: string,
+  orderedAisles: string[]
+): Promise<void> {
+  const file = await ensureCatalogFile(app, shoppingFolder);
+  const content = await app.vault.read(file);
+  const { fmLines, body } = splitFrontmatterAndBody(content);
+  const { preamble, sections } = parseCatalogSections(body);
+  const byKey = new Map(sections.map((s) => [normalizeKey(s.name), s]));
+  const next: CatalogSection[] = [];
+  const used = new Set<string>();
+  for (const name of orderedAisles) {
+    const k = normalizeKey(name);
+    const sec = byKey.get(k);
+    if (sec && !used.has(k)) {
+      next.push(sec);
+      used.add(k);
+    }
+  }
+  for (const sec of sections) {
+    const k = normalizeKey(sec.name);
+    if (!used.has(k)) next.push(sec);
+  }
+  await app.vault.modify(file, serializeCatalogSections(fmLines, preamble, next));
+}
+
+export async function deleteOrMergeCatalogAisle(
+  app: App,
+  shoppingFolder: string,
+  aisleName: string,
+  targetAisle: string | null
+): Promise<number> {
+  const file = await ensureCatalogFile(app, shoppingFolder);
+  const content = await app.vault.read(file);
+  const { fmLines, body } = splitFrontmatterAndBody(content);
+  const { preamble, sections } = parseCatalogSections(body);
+  const srcIdx = sections.findIndex((s) => normalizeKey(s.name) === normalizeKey(aisleName));
+  if (srcIdx < 0) return 0;
+  const src = sections[srcIdx];
+  const itemLines = src.lines.filter((l) => l.trim().startsWith("- "));
+
+  if (targetAisle) {
+    const dest = sections.find((s) => normalizeKey(s.name) === normalizeKey(targetAisle));
+    if (dest) {
+      while (dest.lines.length > 0 && dest.lines[dest.lines.length - 1].trim() === "") {
+        dest.lines.pop();
+      }
+      dest.lines.push(...itemLines);
+    }
+  }
+  sections.splice(srcIdx, 1);
+  await app.vault.modify(file, serializeCatalogSections(fmLines, preamble, sections));
+  return itemLines.length;
 }

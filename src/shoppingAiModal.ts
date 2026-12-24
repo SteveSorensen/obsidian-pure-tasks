@@ -1,4 +1,4 @@
-import { App, Modal, Notice, setIcon } from "obsidian";
+import { App, Modal, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { AiShoppingSuggestion, aiBuildShoppingList } from "./ai";
 import {
@@ -12,6 +12,7 @@ import {
   UNASSIGNED_STORE,
   addShoppingItem,
 } from "./shopping";
+import { attachModalCornerResizer } from "./taskDetailModal";
 
 const SHOPPING_AI_SKILLS: Array<{ id: string; label: string; prompt: string }> = [
   { id: "custom", label: "Custom Prompt", prompt: "" },
@@ -46,6 +47,7 @@ export class ShoppingAiModal extends Modal {
   private promptText = "";
   private resultsWrap: HTMLElement | null = null;
   private footerBtn: HTMLButtonElement | null = null;
+  private resizeCleanup: (() => void) | null = null;
 
   constructor(
     app: App,
@@ -64,6 +66,7 @@ export class ShoppingAiModal extends Modal {
     contentEl.empty();
     modalEl.addClass("pure-ai-modal-shell");
     contentEl.addClass("pure-ai-modal");
+    this.resizeCleanup = attachModalCornerResizer(modalEl, { minWidth: 460, minHeight: 320 });
 
     const head = contentEl.createDiv({ cls: "pure-ai-head" });
     const titleWrap = head.createDiv({ cls: "pure-ai-title-wrap" });
@@ -186,7 +189,6 @@ export class ShoppingAiModal extends Modal {
           const ok = await addShoppingItem(this.app, folder, item.title, item.store);
           if (ok) added++;
         }
-        new Notice(`Added ${added} shopping ${added === 1 ? "item" : "items"}.`);
         this.close();
         await this.onDone();
       })();
@@ -295,5 +297,11 @@ export class ShoppingAiModal extends Modal {
     const count = this.suggestions.filter((s) => s.selected).length;
     this.footerBtn.disabled = count === 0;
     this.footerBtn.setText(count > 0 ? `Add ${count} ${count === 1 ? "Item" : "Items"}` : "Add Selected");
+  }
+
+  onClose(): void {
+    this.resizeCleanup?.();
+    this.resizeCleanup = null;
+    this.contentEl.empty();
   }
 }

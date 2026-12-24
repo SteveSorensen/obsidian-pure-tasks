@@ -1,4 +1,4 @@
-import { App, Modal, Notice, setIcon } from "obsidian";
+import { App, Modal, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import {
   DEFAULT_DATE_COLORS,
@@ -588,9 +588,6 @@ export class PureSearchModal extends Modal {
           e.stopPropagation();
           void (async () => {
             await toggleTaskComplete(this.app, task, this.plugin.settings.tasksFolder);
-            if (!task.completed && task.recurrence) {
-              new Notice(`Rescheduled "${task.title}" (${task.recurrence})`);
-            }
             task.completed = !task.completed;
             task.status = task.completed ? "Done" : "Todo";
             await this.cb.onRefresh();

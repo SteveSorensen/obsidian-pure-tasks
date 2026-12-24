@@ -185,7 +185,29 @@ export const ACCENT_PRESETS: Array<{ name: string; hex: string }> = [
 export type SmartViewType = "today" | "scheduled" | "all" | "inbox";
 export type LayoutMode = "list" | "board" | "calendar" | "table";
 export type CalendarSubView = "month" | "week" | "agenda" | "year";
-export type SortMode = "default" | "priority" | "dueDate" | "title";
+export type SortMode =
+  | "default"
+  | "priority"
+  | "dueDate"
+  | "title"
+  | "status"
+  | "project"
+  | "section"
+  | "tags"
+  | "recurrence"
+  | "subtasks";
+
+export const SORT_MODE_OPTIONS: Array<{ val: Exclude<SortMode, "default">; label: string }> = [
+  { val: "priority", label: "Priority" },
+  { val: "dueDate", label: "Due Date" },
+  { val: "title", label: "Name (A–Z)" },
+  { val: "status", label: "Status" },
+  { val: "project", label: "Project" },
+  { val: "section", label: "Section" },
+  { val: "tags", label: "Tags" },
+  { val: "recurrence", label: "Recurrence" },
+  { val: "subtasks", label: "Subtasks" },
+];
 export type GroupMode = "default" | "none" | "project" | "priority" | "dueDate" | "tag" | "status" | "recurrence";
 export type SwimlaneMode = "none" | "section" | "project" | "priority" | "tag";
 export type DateFilterMode = "all" | "overdue" | "today" | "week" | "nodate";
@@ -351,6 +373,62 @@ export interface PickerPreferences {
   excludeRecurring: boolean;
 }
 
+export type PomodoroPhase = "work" | "shortBreak" | "longBreak";
+
+export type PomodoroFaceId = "concentric" | "chronograph" | "compass" | "orbital" | "halo";
+
+export const POMODORO_FACE_OPTIONS: Array<{ id: PomodoroFaceId; label: string }> = [
+  { id: "concentric", label: "Concentric Rings" },
+  { id: "chronograph", label: "Radial Chronograph" },
+  { id: "compass", label: "Dual-Arc Compass" },
+  { id: "orbital", label: "Minimal Orbital" },
+  { id: "halo", label: "Halo Ring" },
+];
+
+export interface PomodoroSettings {
+  workMinutes: number;
+  shortBreakMinutes: number;
+  longBreakMinutes: number;
+  intervalsBeforeLongBreak: number;
+  dailyGoal: number;
+  autoStartBreak: boolean;
+  autoStartWork: boolean;
+  soundEnabled: boolean;
+  soundVolume: number;
+  timerFace: PomodoroFaceId;
+  focusColor: string;
+  breakColor: string;
+  longBreakColor: string;
+}
+
+export const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
+  workMinutes: 25,
+  shortBreakMinutes: 5,
+  longBreakMinutes: 15,
+  intervalsBeforeLongBreak: 4,
+  dailyGoal: 10,
+  autoStartBreak: false,
+  autoStartWork: false,
+  soundEnabled: true,
+  soundVolume: 0.6,
+  timerFace: "concentric",
+  focusColor: "#f43f5e",
+  breakColor: "#10b981",
+  longBreakColor: "#3b82f6",
+};
+
+export interface PomodoroSessionEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  startedAt: number; // epoch ms
+  durationSec: number;
+  phase: "work" | "break";
+  skipped: boolean;
+  taskTitle?: string;
+  projectName?: string;
+  tags?: string[];
+}
+
 export interface PureTasksSettings {
   tasksFolder: string;
   templatesFolder: string;
@@ -358,6 +436,9 @@ export interface PureTasksSettings {
   enableShoppingModule: boolean;
   shoppingFolder: string;
   shoppingRemindersListName: string;
+  enablePomodoroModule: boolean;
+  pomodoro: PomodoroSettings;
+  pomodoroLog: PomodoroSessionEntry[];
   includeProjectTodoFolders: boolean;
   remindersSyncScript: string;
   remindersListName: string;
@@ -376,6 +457,7 @@ export interface PureTasksSettings {
   migratedTypeToSection?: boolean;
   priorityColors: Record<PriorityLevel, string>;
   dateColors: DateColors;
+  storeColors?: Record<string, string>;
   surfaces: SurfaceSettings;
   wheelPalette: WheelPaletteId;
   pickerPrefs?: PickerPreferences;
@@ -399,6 +481,9 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   enableShoppingModule: true,
   shoppingFolder: "Pure Tasks/Shopping",
   shoppingRemindersListName: "Shopping",
+  enablePomodoroModule: true,
+  pomodoro: { ...DEFAULT_POMODORO_SETTINGS },
+  pomodoroLog: [],
   includeProjectTodoFolders: true,
   remindersSyncScript: "/Users/Steve/GitHub/PureTasks/sync/sync_today_to_reminders.py",
   remindersListName: "Pure Tasks",
@@ -416,6 +501,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   migratedTypeToSection: false,
   priorityColors: { ...DEFAULT_PRIORITY_COLORS },
   dateColors: { ...DEFAULT_DATE_COLORS },
+  storeColors: {},
   surfaces: { ...DEFAULT_SURFACES },
   wheelPalette: "decide",
   visibleProperties: ["date", "subtasks"],
@@ -438,6 +524,7 @@ export type ViewFilter =
   | { kind: "tag"; tag: string }
   | { kind: "templates" }
   | { kind: "dashboard" }
+  | { kind: "pomodoro" }
   | { kind: "completedDrilldown"; scope: "today" | "week" | "month" | "year" | "streak"; label: string }
   | { kind: "shopping" }
   | { kind: "active"; filePath: string; name: string };

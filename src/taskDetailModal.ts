@@ -113,6 +113,446 @@ function nextWeekdayISO(targetDow: number, minDaysAhead = 1): string {
   return formatDateISO(addDays(base, 7));
 }
 
+export interface DatePickerValue {
+  dueDate: string | null;
+  dueTime: string | null;
+  recurrence: string | null;
+}
+
+export function openDatePopover(opts: {
+  app: App;
+  triggerEl: HTMLElement | null;
+  clientX: number;
+  clientY: number;
+  accentColor: string;
+  dueDate: string | null;
+  dueTime?: string | null;
+  recurrence?: string | null;
+  showTime?: boolean;
+  showRepeat?: boolean;
+  closeOnDateSelect?: boolean;
+  onChange: (next: DatePickerValue) => void | Promise<void>;
+  onClose?: () => void;
+}): () => void {
+  const showTime = opts.showTime ?? true;
+  const showRepeat = opts.showRepeat ?? true;
+  const closeOnDateSelect = opts.closeOnDateSelect ?? (!showTime && !showRepeat);
+
+  const rect = opts.triggerEl?.getBoundingClientRect();
+  const hostEl = (opts.triggerEl?.closest(".modal-container") as HTMLElement | null) ?? document.body;
+  const pop = hostEl.createDiv({ cls: "pt-col-popover pt-date-picker-pop" });
+  pop.addEventListener("mousedown", (ev) => ev.stopPropagation());
+  pop.addEventListener("click", (ev) => ev.stopPropagation());
+  pop.setCssProps({
+    "--pt-accent": opts.accentColor || "#3f4a5a",
+    "--pt-col-pop-left": `${Math.round(rect ? rect.left : opts.clientX)}px`,
+    "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : opts.clientY + 6)}px`,
+  });
+
+  const state: DatePickerValue = {
+    dueDate: opts.dueDate ?? null,
+    dueTime: opts.dueTime ?? null,
+    recurrence: opts.recurrence ?? null,
+  };
+
+  const refInit = state.dueDate ? parseDateISO(state.dueDate) : new Date();
+  let calYear = refInit.getFullYear();
+  let calMonth = refInit.getMonth();
+  let editingTime = false;
+  let closed = false;
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("mousedown", onOutside);
+    document.removeEventListener("keydown", onKey);
+    pop.remove();
+    opts.onClose?.();
+  };
+
+  const clampPosition = () => {
+    const popRect = pop.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    pop.setCssProps({
+      "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
+      "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
+    });
+  };
+
+  const emit = (closeAfter = false) => {
+    void opts.onChange({ ...state });
+    if (closeAfter) {
+      cleanup();
+    } else {
+      render();
+    }
+  };
+
+  const render = () => {
+    pop.empty();
+    const today = todayISO();
+    const tomorrow = formatDateISO(addDays(parseDateISO(today), 1));
+    const nextMon = nextWeekdayISO(1, 1);
+    const nextSat = nextWeekdayISO(6, 1);
+
+    const picker = pop.createDiv({ cls: "pt-date-picker" });
+
+    // Natural language input
+    const nlInput = picker.createEl("input", {
+      cls: "pt-dp-nl-input",
+      attr: {
+        type: "text",
+        placeholder: showRepeat ? "Type date or pattern" : "Type date (e.g. next Fri)",
+        value: state.recurrence || "",
+      },
+    });
+    nlInput.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const raw = nlInput.value.trim();
+      if (!raw) return;
+      const parsed = parseQuickAdd(`placeholder ${raw}`);
+      state.dueDate = parsed.dueDate ?? state.dueDate ?? today;
+      if (showTime && parsed.dueTime) state.dueTime = parsed.dueTime;
+      if (showRepeat) {
+        state.recurrence =
+          parsed.recurrence ?? (raw.toLowerCase().startsWith("every ") ? raw : state.recurrence);
+      }
+      if (state.dueDate) {
+        const d = parseDateISO(state.dueDate);
+        calYear = d.getFullYear();
+        calMonth = d.getMonth();
+      }
+      emit(closeOnDateSelect);
+    });
+
+    // Quick Presets
+    const presetsWrap = picker.createDiv({ cls: "pt-dp-presets" });
+    const presets: Array<{ label: string; sub: string; icon: string; color: string; date: string | null }> = [
+      { label: "Today", sub: SHORT_DAYS[parseDateISO(today).getDay()], icon: "calendar-check-2", color: "#299438", date: today },
+      { label: "Tomorrow", sub: SHORT_DAYS[parseDateISO(tomorrow).getDay()], icon: "sun", color: "#eb8909", date: tomorrow },
+      { label: "Next Week", sub: formatShortPresetDate(nextMon), icon: "calendar-arrow-up", color: "#7856c2", date: nextMon },
+      { label: "Next Weekend", sub: formatShortPresetDate(nextSat), icon: "sofa", color: "#246fe0", date: nextSat },
+      { label: "No Date", sub: "", icon: "ban", color: "var(--text-muted)", date: null },
+    ];
+
+    for (const p of presets) {
+      const btn = presetsWrap.createEl("button", { cls: "pt-dp-preset", attr: { type: "button" } });
+      const ico = btn.createSpan({ cls: "pt-dp-preset-ico" });
+      setIcon(ico, p.icon);
+      ico.setCssProps({ color: p.color });
+      btn.createSpan({ cls: "pt-dp-preset-label", text: p.label });
+      if (p.sub) btn.createSpan({ cls: "pt-dp-preset-sub", text: p.sub });
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.dueDate = p.date;
+        if (p.date === null) {
+          state.dueTime = null;
+          state.recurrence = null;
+        } else {
+          const d = parseDateISO(p.date);
+          calYear = d.getFullYear();
+          calMonth = d.getMonth();
+        }
+        emit(closeOnDateSelect);
+      });
+    }
+
+    // Mini Month Calendar
+    const calWrap = picker.createDiv({ cls: "pt-dp-cal" });
+    const calHead = calWrap.createDiv({ cls: "pt-dp-cal-head" });
+    calHead.createSpan({
+      cls: "pt-dp-cal-month",
+      text: `${SHORT_MONTHS[calMonth]} ${calYear}`,
+    });
+    const nav = calHead.createDiv({ cls: "pt-dp-cal-nav" });
+    const prevBtn = nav.createEl("button", { cls: "pt-mini-btn", attr: { type: "button", title: "Previous month" } });
+    setIcon(prevBtn, "chevron-left");
+    prevBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      calMonth--;
+      if (calMonth < 0) {
+        calMonth = 11;
+        calYear--;
+      }
+      render();
+    });
+    const todayDotBtn = nav.createEl("button", { cls: "pt-mini-btn", attr: { type: "button", title: "Jump to today" } });
+    setIcon(todayDotBtn, "circle");
+    todayDotBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const now = new Date();
+      calYear = now.getFullYear();
+      calMonth = now.getMonth();
+      render();
+    });
+    const nextBtn = nav.createEl("button", { cls: "pt-mini-btn", attr: { type: "button", title: "Next month" } });
+    setIcon(nextBtn, "chevron-right");
+    nextBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      calMonth++;
+      if (calMonth > 11) {
+        calMonth = 0;
+        calYear++;
+      }
+      render();
+    });
+
+    const dowRow = calWrap.createDiv({ cls: "pt-dp-dow" });
+    for (const d of ["S", "M", "T", "W", "T", "F", "S"]) {
+      dowRow.createSpan({ text: d });
+    }
+
+    const firstOfMonth = new Date(calYear, calMonth, 1);
+    const startOffset = firstOfMonth.getDay();
+    const gridStart = new Date(calYear, calMonth, 1 - startOffset);
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+    const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+
+    const daysGrid = calWrap.createDiv({ cls: "pt-dp-days" });
+    for (let i = 0; i < totalCells; i++) {
+      const cellDate = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+      const cellISO = formatDateISO(cellDate);
+      const isOutside = cellDate.getMonth() !== calMonth;
+      const isCellToday = cellISO === today;
+      const isSelected = cellISO === state.dueDate;
+
+      const dayBtn = daysGrid.createEl("button", {
+        cls: `pt-dp-day ${isOutside ? "is-outside" : ""} ${isCellToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""}`,
+        text: String(cellDate.getDate()),
+        attr: { type: "button" },
+      });
+      dayBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.dueDate = cellISO;
+        emit(closeOnDateSelect);
+      });
+    }
+
+    // Footer: Time + Repeat buttons
+    if (showTime || showRepeat) {
+      const footer = picker.createDiv({ cls: "pt-dp-footer" });
+
+      if (showTime) {
+        const timeRow = footer.createDiv({ cls: "pt-dp-foot-btn" });
+        if (editingTime) {
+          const clockIco = timeRow.createSpan({ cls: "pt-dp-preset-ico" });
+          setIcon(clockIco, "clock");
+          const timeInput = timeRow.createEl("input", {
+            cls: "pt-dp-time-input",
+            attr: { type: "time", value: state.dueTime || "09:00" },
+          });
+          timeInput.addEventListener("change", () => {
+            editingTime = false;
+            state.dueTime = timeInput.value || null;
+            if (state.dueTime && !state.dueDate) state.dueDate = today;
+            emit(false);
+          });
+          timeInput.addEventListener("blur", () => {
+            editingTime = false;
+            render();
+          });
+          window.setTimeout(() => timeInput.focus(), 10);
+        } else {
+          const timeBtn = timeRow.createEl("button", { cls: "pt-dp-foot-trigger", attr: { type: "button" } });
+          const clockIco = timeBtn.createSpan({ cls: "pt-dp-preset-ico" });
+          setIcon(clockIco, "clock");
+          timeBtn.createSpan({ text: state.dueTime ? formatHumanTime(state.dueTime) : "Time" });
+          timeBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            editingTime = true;
+            render();
+          });
+          if (state.dueTime) {
+            const clearTime = timeRow.createEl("button", {
+              cls: "pt-dp-clear-x",
+              text: "×",
+              attr: { type: "button", title: "Clear time" },
+            });
+            clearTime.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              state.dueTime = null;
+              emit(false);
+            });
+          }
+        }
+      }
+
+      if (showRepeat) {
+        const repRow = footer.createDiv({ cls: "pt-dp-foot-btn" });
+        const repBtn = repRow.createEl("button", { cls: "pt-dp-foot-trigger", attr: { type: "button" } });
+        const repIco = repBtn.createSpan({ cls: "pt-dp-preset-ico" });
+        setIcon(repIco, "repeat-2");
+        repBtn.createSpan({ text: state.recurrence || "Repeat" });
+        repBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const menu = new Menu();
+          const refDate = parseDateISO(state.dueDate || today);
+          const dowName = FULL_DAYS[refDate.getDay()];
+          const dayOrd = formatOrdinal(refDate.getDate());
+          const monthName = FULL_MONTHS[refDate.getMonth()];
+
+          const repPresets: Array<{ label: string; rule: string }> = [
+            { label: "Daily", rule: "Daily" },
+            { label: `Every week on ${dowName}`, rule: `every week on ${dowName}` },
+            { label: "Weekdays (Mon - Fri)", rule: "Weekdays" },
+            { label: `Every month on the ${dayOrd}`, rule: `every month on the ${dayOrd}` },
+            { label: `Every year on ${monthName} ${dayOrd}`, rule: `every year on ${monthName} ${dayOrd}` },
+          ];
+          for (const p of repPresets) {
+            menu.addItem((item) =>
+              item
+                .setTitle(p.label)
+                .setChecked(state.recurrence?.toLowerCase() === p.rule.toLowerCase())
+                .onClick(() => {
+                  state.dueDate = state.dueDate || today;
+                  state.recurrence = p.rule;
+                  emit(false);
+                })
+            );
+          }
+          menu.addSeparator();
+          menu.addItem((item) =>
+            item.setTitle("Custom...").onClick(() => {
+              new CustomRepeatModal(
+                opts.app,
+                opts.accentColor || "#3f4a5a",
+                state.dueDate || today,
+                state.recurrence,
+                async (rule) => {
+                  state.dueDate = state.dueDate || today;
+                  state.recurrence = rule;
+                  emit(false);
+                }
+              ).open();
+            })
+          );
+          menu.showAtMouseEvent(e);
+        });
+        if (state.recurrence) {
+          const clearRep = repRow.createEl("button", {
+            cls: "pt-dp-clear-x",
+            text: "×",
+            attr: { type: "button", title: "Clear repeat" },
+          });
+          clearRep.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            state.recurrence = null;
+            emit(false);
+          });
+        }
+      }
+    }
+
+    window.requestAnimationFrame(clampPosition);
+  };
+
+  const onOutside = (ev: MouseEvent) => {
+    const target = ev.target as HTMLElement | null;
+    if (target && (pop.contains(target) || target.closest(".menu") || target.closest(".pt-custom-repeat-shell"))) {
+      return;
+    }
+    cleanup();
+  };
+
+  const onKey = (ev: KeyboardEvent) => {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      cleanup();
+    }
+  };
+
+  document.addEventListener("mousedown", onOutside);
+  document.addEventListener("keydown", onKey);
+
+  render();
+  return cleanup;
+}
+
+export function attachModalCornerResizer(
+  modalEl: HTMLElement,
+  opts?: { minWidth?: number; minHeight?: number }
+): () => void {
+  const minW = opts?.minWidth ?? 480;
+  const minH = opts?.minHeight ?? 320;
+  modalEl.addClass("pt-modal-resizable");
+
+  const existing = modalEl.querySelector(":scope > .pt-modal-resize-handle");
+  if (existing) existing.remove();
+
+  const handle = modalEl.createDiv({
+    cls: "pt-modal-resize-handle",
+    attr: { title: "Drag to resize", "aria-label": "Drag to resize dialog" },
+  });
+
+  let activeMove: ((ev: PointerEvent) => void) | null = null;
+  let activeUp: ((ev: PointerEvent) => void) | null = null;
+
+  const stopDrag = () => {
+    if (activeMove) {
+      window.removeEventListener("pointermove", activeMove);
+      activeMove = null;
+    }
+    if (activeUp) {
+      window.removeEventListener("pointerup", activeUp);
+      window.removeEventListener("pointercancel", activeUp);
+      activeUp = null;
+    }
+    modalEl.removeClass("is-resizing");
+  };
+
+  const onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rect = modalEl.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = rect.width;
+    const startH = rect.height;
+
+    modalEl.addClass("is-resized", "is-resizing");
+    modalEl.setCssProps({
+      width: `${Math.round(startW)}px`,
+      height: `${Math.round(startH)}px`,
+    });
+
+    activeMove = (ev: PointerEvent) => {
+      const maxW = Math.floor(window.innerWidth * 0.96);
+      const maxH = Math.floor(window.innerHeight * 0.92);
+      // Obsidian modals are flex-centered, so dragging the bottom-right corner grows symmetrically or directly depending on layout;
+      // use 1x delta clamped cleanly so the corner tracks naturally without jumping.
+      const nextW = Math.max(minW, Math.min(maxW, Math.round(startW + (ev.clientX - startX))));
+      const nextH = Math.max(minH, Math.min(maxH, Math.round(startH + (ev.clientY - startY))));
+      modalEl.setCssProps({
+        width: `${nextW}px`,
+        height: `${nextH}px`,
+      });
+    };
+
+    activeUp = () => {
+      stopDrag();
+    };
+
+    window.addEventListener("pointermove", activeMove);
+    window.addEventListener("pointerup", activeUp);
+    window.addEventListener("pointercancel", activeUp);
+  };
+
+  handle.addEventListener("pointerdown", onPointerDown);
+
+  return () => {
+    stopDrag();
+    handle.removeEventListener("pointerdown", onPointerDown);
+    handle.remove();
+    modalEl.removeClass("pt-modal-resizable", "is-resized", "is-resizing");
+  };
+}
+
 export class TaskDetailModal extends Modal {
   private plugin: PureTasksPlugin;
   private taskPath: string;
@@ -126,6 +566,7 @@ export class TaskDetailModal extends Modal {
   private calMonth: number;
   private addingSubtask = false;
   private activeTagsPopoverCleanup: (() => void) | null = null;
+  private resizeCleanup: (() => void) | null = null;
   private addingType = false;
   private editingTime = false;
   private noteBody = "";
@@ -165,6 +606,7 @@ export class TaskDetailModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass("pt-detail-modal-shell");
+    this.resizeCleanup = attachModalCornerResizer(this.modalEl, { minWidth: 540, minHeight: 360 });
     const accent = this.plugin.settings.accentColor || "#3f4a5a";
     this.contentEl.style.setProperty("--pt-accent", accent);
     this.contentEl.style.setProperty("--pt-accent-soft", `color-mix(in srgb, ${accent} 12%, transparent)`);
@@ -179,6 +621,8 @@ export class TaskDetailModal extends Modal {
   onClose(): void {
     this.activeTagsPopoverCleanup?.();
     this.activeTagsPopoverCleanup = null;
+    this.resizeCleanup?.();
+    this.resizeCleanup = null;
     if (this.mdComponent) {
       this.mdComponent.unload();
       this.mdComponent = null;
@@ -218,10 +662,10 @@ export class TaskDetailModal extends Modal {
         Boolean(this.aiResult.subtasks?.length) ||
         Boolean(this.aiResult.tags?.length);
       if (!hasAnything) {
-        new Notice("AI returned no changes for this prompt.");
+        new Notice("AI returned no changes for this prompt.", 0);
       }
     } catch (err) {
-      new Notice(err instanceof Error ? err.message : String(err));
+      new Notice(err instanceof Error ? err.message : String(err), 0);
     } finally {
       this.aiLoading = false;
       this.render();
@@ -286,7 +730,7 @@ export class TaskDetailModal extends Modal {
     );
     if (hasPureNode) {
       const openNodeBtn = topActs.createEl("button", {
-        cls: "pt-mini-btn",
+        cls: "pt-header-icon-btn",
         attr: { title: "Open in Pure Node", "aria-label": "Open in Pure Node" },
       });
       setIcon(openNodeBtn, "git-fork");
@@ -307,7 +751,7 @@ export class TaskDetailModal extends Modal {
     }
 
     const openNoteBtn = topActs.createEl("button", {
-      cls: "pt-mini-btn",
+      cls: "pt-header-icon-btn",
       attr: { title: "Open Markdown note", "aria-label": "Open Markdown note" },
     });
     setIcon(openNoteBtn, "file-text");
@@ -317,7 +761,7 @@ export class TaskDetailModal extends Modal {
     });
 
     const delBtn = topActs.createEl("button", {
-      cls: "pt-mini-btn pt-mini-danger",
+      cls: "pt-header-icon-btn pt-mini-danger",
       attr: { title: "Delete task", "aria-label": "Delete task" },
     });
     setIcon(delBtn, "trash-2");
@@ -342,9 +786,6 @@ export class TaskDetailModal extends Modal {
     });
     cb.addEventListener("click", () => { void (async () => {
       await toggleTaskComplete(this.app, task);
-      if (!task.completed && task.recurrence) {
-        new Notice(`Rescheduled "${task.title}" (${task.recurrence})`);
-      }
       await this.reloadTask();
     })(); });
 
@@ -452,7 +893,7 @@ export class TaskDetailModal extends Modal {
       const submitSub = async () => {
         const val = subInput.value.trim();
         if (!val) return;
-        await addSubtask(this.app, task, val);
+        await addSubtask(this.app, task, val, this.plugin.settings.autoTitleCase ?? true);
         this.addingSubtask = false;
         await this.reloadTask();
       };
@@ -546,14 +987,14 @@ export class TaskDetailModal extends Modal {
             const appendBtn = noteActs.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Append to Note" });
             appendBtn.addEventListener("click", () => { void (async () => {
               const combined = `${this.noteBody.trim()}\n\n${res.noteContent!}`;
-              await writeTaskNoteBody(this.app, this.task, combined);
+              await writeTaskNoteBody(this.app, this.task, combined, this.plugin.settings.autoTitleCase ?? true);
               this.aiResult = { ...res, noteContent: undefined };
               if (!this.aiResult.subtasks?.length && !this.aiResult.tags?.length) this.aiResult = null;
               await this.reloadTask();
             })(); });
             const replaceBtn = noteActs.createEl("button", { cls: "pt-btn", text: "Replace Note" });
             replaceBtn.addEventListener("click", () => { void (async () => {
-              await writeTaskNoteBody(this.app, this.task, res.noteContent!);
+              await writeTaskNoteBody(this.app, this.task, res.noteContent!, this.plugin.settings.autoTitleCase ?? true);
               this.aiResult = { ...res, noteContent: undefined };
               if (!this.aiResult.subtasks?.length && !this.aiResult.tags?.length) this.aiResult = null;
               await this.reloadTask();
@@ -561,7 +1002,7 @@ export class TaskDetailModal extends Modal {
           } else {
             const insertBtn = noteActs.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Insert into Note" });
             insertBtn.addEventListener("click", () => { void (async () => {
-              await writeTaskNoteBody(this.app, this.task, res.noteContent!);
+              await writeTaskNoteBody(this.app, this.task, res.noteContent!, this.plugin.settings.autoTitleCase ?? true);
               this.aiResult = { ...res, noteContent: undefined };
               if (!this.aiResult.subtasks?.length && !this.aiResult.tags?.length) this.aiResult = null;
               await this.reloadTask();
@@ -577,7 +1018,7 @@ export class TaskDetailModal extends Modal {
             const toAdd = [...(res.subtasks || [])];
             this.aiResult = { ...res, subtasks: undefined };
             if (!this.aiResult.noteContent && !this.aiResult.tags?.length) this.aiResult = null;
-            for (const s of toAdd) await addSubtask(this.app, this.task, s);
+            for (const s of toAdd) await addSubtask(this.app, this.task, s, this.plugin.settings.autoTitleCase ?? true);
             await this.reloadTask();
           })(); });
           for (const s of res.subtasks) {
@@ -590,7 +1031,7 @@ export class TaskDetailModal extends Modal {
               if (!this.aiResult.noteContent && !this.aiResult.subtasks?.length && !this.aiResult.tags?.length) {
                 this.aiResult = null;
               }
-              await addSubtask(this.app, this.task, s);
+              await addSubtask(this.app, this.task, s, this.plugin.settings.autoTitleCase ?? true);
               await this.reloadTask();
             })(); });
           }
@@ -637,7 +1078,7 @@ export class TaskDetailModal extends Modal {
       if (!this.noteBodyLoaded) return;
       this.noteBody = nextVal;
       this.editingNotes = false;
-      await writeTaskNoteBody(this.app, this.task, nextVal);
+      await writeTaskNoteBody(this.app, this.task, nextVal, this.plugin.settings.autoTitleCase ?? true);
       this.noteSavedFlash = true;
       await this.reloadTask();
       window.setTimeout(() => {
@@ -986,10 +1427,10 @@ export class TaskDetailModal extends Modal {
             this.collectVaultTags()
           );
           if (this.aiTagSuggestions.length === 0) {
-            new Notice("No additional tags suggested.");
+            new Notice("No additional tags suggested.", 0);
           }
         } catch (err) {
-          new Notice(err instanceof Error ? err.message : String(err));
+          new Notice(err instanceof Error ? err.message : String(err), 0);
         } finally {
           this.aiTagLoading = false;
           this.render();

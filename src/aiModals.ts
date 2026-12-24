@@ -3,6 +3,7 @@ import type PureTasksPlugin from "./main";
 import { PRIORITY_LABELS, PureProject, PureTask, SavedFilter } from "./types";
 import { createTaskNote, updateTaskTags } from "./parser";
 import { ExtractedTaskDraft, extractTasksFromBrainDump, generateFilterFromPrompt } from "./ai";
+import { attachModalCornerResizer } from "./taskDetailModal";
 
 export class BrainDumpModal extends Modal {
   private plugin: PureTasksPlugin;
@@ -14,6 +15,7 @@ export class BrainDumpModal extends Modal {
   private drafts: ExtractedTaskDraft[] = [];
   private loading = false;
   private errorMsg = "";
+  private resizeCleanup: (() => void) | null = null;
 
   constructor(
     app: App,
@@ -31,7 +33,14 @@ export class BrainDumpModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass("pt-ai-modal-shell");
+    this.resizeCleanup = attachModalCornerResizer(this.modalEl, { minWidth: 460, minHeight: 320 });
     this.renderModal();
+  }
+
+  onClose(): void {
+    this.resizeCleanup?.();
+    this.resizeCleanup = null;
+    this.contentEl.empty();
   }
 
   private renderModal(): void {
@@ -77,7 +86,7 @@ export class BrainDumpModal extends Modal {
 
     extractBtn.addEventListener("click", () => { void (async () => {
       if (!this.rawText.trim()) {
-        new Notice("Paste some notes first.");
+        new Notice("Paste some notes first.", 0);
         return;
       }
       this.loading = true;
@@ -186,7 +195,6 @@ export class BrainDumpModal extends Modal {
             );
           }
         }
-        new Notice(`Created ${selected.length} ${selected.length === 1 ? "task" : "tasks"}.`);
         await this.onCreated();
         this.close();
       })(); });

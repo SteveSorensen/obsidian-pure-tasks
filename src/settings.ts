@@ -1,11 +1,13 @@
 import { App, DropdownComponent, Modal, Notice, PluginSettingTab, Setting, SettingDefinitionItem, TFile } from "obsidian";
 import type PureTasksPlugin from "./main";
-import { AiProvider, DEFAULT_AI_MODELS } from "./types";
+import { AiProvider, DEFAULT_AI_MODELS, DEFAULT_POMODORO_SETTINGS, POMODORO_FACE_OPTIONS, PomodoroFaceId } from "./types";
 import { AiModelOption, isDesktopAiAvailable, listAvailableModels, testAiConnection } from "./ai";
 import { CATALOG_FILENAME, addCatalogItem, ensureShoppingFolder } from "./shopping";
+import { attachModalCornerResizer } from "./taskDetailModal";
 
 class ImportCatalogModal extends Modal {
   private plugin: PureTasksPlugin;
+  private resizeCleanup: (() => void) | null = null;
 
   constructor(app: App, plugin: PureTasksPlugin) {
     super(app);
@@ -16,6 +18,7 @@ class ImportCatalogModal extends Modal {
     const { contentEl, modalEl } = this;
     contentEl.empty();
     modalEl.addClass("pt-modal", "pt-shopping-ai-modal");
+    this.resizeCleanup = attachModalCornerResizer(modalEl, { minWidth: 440, minHeight: 320 });
 
     contentEl.createEl("h2", { text: "Import Pantry Staples" });
     contentEl.createEl("p", {
@@ -62,7 +65,7 @@ class ImportCatalogModal extends Modal {
           .map((l) => l.replace(/^\s*-\s+(?:\[[ xX]\]\s+)?/, "").trim())
           .filter((l) => l.length > 0 && !l.startsWith("#"));
         if (lines.length === 0) {
-          new Notice("No items found to import.");
+          new Notice("No items found to import.", 0);
           return;
         }
         const folder =
@@ -73,10 +76,15 @@ class ImportCatalogModal extends Modal {
           const ok = await addCatalogItem(this.app, folder, line, dept, null);
           if (ok) added++;
         }
-        new Notice(`Imported ${added} new ${added === 1 ? "staple" : "staples"} into ${CATALOG_FILENAME}.`);
         this.close();
       })();
     });
+  }
+
+  onClose(): void {
+    this.resizeCleanup?.();
+    this.resizeCleanup = null;
+    this.contentEl.empty();
   }
 }
 
@@ -102,6 +110,32 @@ export class PureTasksSettingTab extends PluginSettingTab {
       await this.plugin.saveSettings();
       this.update();
       return;
+    } else if (key === "enablePomodoroModule") {
+      this.plugin.settings.enablePomodoroModule = Boolean(value);
+      await this.plugin.saveSettings();
+      this.update();
+      return;
+    } else if (key === "pomoWorkMinutes") {
+      const n = Math.max(1, Math.min(180, Math.round(Number(value) || DEFAULT_POMODORO_SETTINGS.workMinutes)));
+      this.plugin.settings.pomodoro.workMinutes = n;
+    } else if (key === "pomoShortBreakMinutes") {
+      const n = Math.max(1, Math.min(60, Math.round(Number(value) || DEFAULT_POMODORO_SETTINGS.shortBreakMinutes)));
+      this.plugin.settings.pomodoro.shortBreakMinutes = n;
+    } else if (key === "pomoLongBreakMinutes") {
+      const n = Math.max(1, Math.min(90, Math.round(Number(value) || DEFAULT_POMODORO_SETTINGS.longBreakMinutes)));
+      this.plugin.settings.pomodoro.longBreakMinutes = n;
+    } else if (key === "pomoIntervalsBeforeLongBreak") {
+      const n = Math.max(1, Math.min(12, Math.round(Number(value) || DEFAULT_POMODORO_SETTINGS.intervalsBeforeLongBreak)));
+      this.plugin.settings.pomodoro.intervalsBeforeLongBreak = n;
+    } else if (key === "pomoDailyGoal") {
+      const n = Math.max(1, Math.min(40, Math.round(Number(value) || DEFAULT_POMODORO_SETTINGS.dailyGoal)));
+      this.plugin.settings.pomodoro.dailyGoal = n;
+    } else if (key === "pomoAutoStartBreak") {
+      this.plugin.settings.pomodoro.autoStartBreak = Boolean(value);
+    } else if (key === "pomoAutoStartWork") {
+      this.plugin.settings.pomodoro.autoStartWork = Boolean(value);
+    } else if (key === "pomoSoundEnabled") {
+      this.plugin.settings.pomodoro.soundEnabled = Boolean(value);
     } else if (key === "shoppingFolder") {
       this.plugin.settings.shoppingFolder = String(value ?? "").trim() || "Pure Tasks/Shopping";
     } else if (key === "includeProjectTodoFolders") {
@@ -161,8 +195,8 @@ export class PureTasksSettingTab extends PluginSettingTab {
         },
       },
       {
-        name: "Auto Title Case new tasks",
-        desc: "Automatically convert newly created task titles to Title Case while preserving acronyms.",
+        name: "Auto Title Case tasks, subtasks & headings",
+        desc: "Automatically convert task titles, subtasks, and note headings to Title Case while leaving paragraphs as typed and preserving acronyms.",
         control: {
           type: "toggle",
           key: "autoTitleCase",
@@ -178,6 +212,258 @@ export class PureTasksSettingTab extends PluginSettingTab {
           defaultValue: true,
         },
       },
+      {
+        name: "Enable Pomodoro module",
+        desc: "Show the Pomodoro Focus Studio, Reports, floating mini timer, and status bar countdown.",
+        control: {
+          type: "toggle",
+          key: "enablePomodoroModule",
+          defaultValue: true,
+        },
+      },
+      ...(this.plugin.settings.enablePomodoroModule
+        ? [
+            {
+              type: "group" as const,
+              heading: "Pomodoro",
+              items: [
+                {
+                  name: "Timer face",
+                  desc: "Choose the visual dial style for the Pomodoro timer (adapts to light & dark modes).",
+                  render: (setting: Setting) => {
+                    setting.addDropdown((dd) => {
+                      for (const f of POMODORO_FACE_OPTIONS) {
+                        dd.addOption(f.id, f.label);
+                      }
+                      dd.setValue(
+                        this.plugin.settings.pomodoro.timerFace ||
+                          DEFAULT_POMODORO_SETTINGS.timerFace
+                      );
+                      dd.onChange((val) => {
+                        this.plugin.settings.pomodoro.timerFace = val as PomodoroFaceId;
+                        void this.plugin.saveSettings();
+                      });
+                    });
+                  },
+                },
+                {
+                  name: "Focus interval (minutes)",
+              desc: "Length of each focus session.",
+              render: (setting: Setting) => {
+                setting.addText((text) =>
+                  text
+                    .setValue(String(this.plugin.settings.pomodoro.workMinutes))
+                    .onChange((val) => {
+                      const n = Math.round(Number(val));
+                      if (Number.isFinite(n) && n >= 1 && n <= 180) {
+                        this.plugin.settings.pomodoro.workMinutes = n;
+                        void this.plugin.saveSettings();
+                      }
+                    })
+                );
+              },
+            },
+            {
+              name: "Short break (minutes)",
+              desc: "Length of each short break between focus intervals.",
+              render: (setting: Setting) => {
+                setting.addText((text) =>
+                  text
+                    .setValue(String(this.plugin.settings.pomodoro.shortBreakMinutes))
+                    .onChange((val) => {
+                      const n = Math.round(Number(val));
+                      if (Number.isFinite(n) && n >= 1 && n <= 60) {
+                        this.plugin.settings.pomodoro.shortBreakMinutes = n;
+                        void this.plugin.saveSettings();
+                      }
+                    })
+                );
+              },
+            },
+            {
+              name: "Long break (minutes)",
+              desc: "Length of the longer recovery break after a full cycle.",
+              render: (setting: Setting) => {
+                setting.addText((text) =>
+                  text
+                    .setValue(String(this.plugin.settings.pomodoro.longBreakMinutes))
+                    .onChange((val) => {
+                      const n = Math.round(Number(val));
+                      if (Number.isFinite(n) && n >= 1 && n <= 90) {
+                        this.plugin.settings.pomodoro.longBreakMinutes = n;
+                        void this.plugin.saveSettings();
+                      }
+                    })
+                );
+              },
+            },
+            {
+              name: "Intervals before long break",
+              desc: "Number of completed focus intervals before triggering a long break.",
+              render: (setting: Setting) => {
+                setting.addText((text) =>
+                  text
+                    .setValue(String(this.plugin.settings.pomodoro.intervalsBeforeLongBreak))
+                    .onChange((val) => {
+                      const n = Math.round(Number(val));
+                      if (Number.isFinite(n) && n >= 1 && n <= 12) {
+                        this.plugin.settings.pomodoro.intervalsBeforeLongBreak = n;
+                        void this.plugin.saveSettings();
+                      }
+                    })
+                );
+              },
+            },
+            {
+              name: "Daily interval goal",
+              desc: "Target focus intervals per day (shown as Today 3/10 and dashed line on Reports).",
+              render: (setting: Setting) => {
+                setting.addText((text) =>
+                  text
+                    .setValue(String(this.plugin.settings.pomodoro.dailyGoal))
+                    .onChange((val) => {
+                      const n = Math.round(Number(val));
+                      if (Number.isFinite(n) && n >= 1 && n <= 40) {
+                        this.plugin.settings.pomodoro.dailyGoal = n;
+                        void this.plugin.saveSettings();
+                      }
+                    })
+                );
+              },
+            },
+            {
+              name: "Auto-start breaks",
+              desc: "Automatically start the break timer when a focus interval completes.",
+              render: (setting: Setting) => {
+                setting.addToggle((tog) =>
+                  tog
+                    .setValue(Boolean(this.plugin.settings.pomodoro.autoStartBreak))
+                    .onChange((val) => {
+                      this.plugin.settings.pomodoro.autoStartBreak = val;
+                      void this.plugin.saveSettings();
+                    })
+                );
+              },
+            },
+            {
+              name: "Auto-start next focus interval",
+              desc: "Automatically start the next focus interval when a break finishes.",
+              render: (setting: Setting) => {
+                setting.addToggle((tog) =>
+                  tog
+                    .setValue(Boolean(this.plugin.settings.pomodoro.autoStartWork))
+                    .onChange((val) => {
+                      this.plugin.settings.pomodoro.autoStartWork = val;
+                      void this.plugin.saveSettings();
+                    })
+                );
+              },
+            },
+            {
+              name: "Play gentle chime on completion",
+              desc: "Play a soft two-note harmonic bell when an interval or break finishes.",
+              render: (setting: Setting) => {
+                setting.addToggle((tog) =>
+                  tog
+                    .setValue(Boolean(this.plugin.settings.pomodoro.soundEnabled))
+                    .onChange((val) => {
+                      this.plugin.settings.pomodoro.soundEnabled = val;
+                      void this.plugin.saveSettings();
+                    })
+                );
+              },
+            },
+            {
+              name: "Focus timer color",
+              desc: "Accent color for the focus countdown ring, active indicators, and goal line.",
+              render: (setting: Setting) => {
+                setting
+                  .addColorPicker((picker) =>
+                    picker
+                      .setValue(
+                        this.plugin.settings.pomodoro.focusColor ||
+                          DEFAULT_POMODORO_SETTINGS.focusColor
+                      )
+                      .onChange((val) => {
+                        this.plugin.settings.pomodoro.focusColor = val;
+                        void this.plugin.saveSettings();
+                      })
+                  )
+                  .addExtraButton((btn) =>
+                    btn
+                      .setIcon("rotate-ccw")
+                      .setTooltip("Reset to default coral")
+                      .onClick(() => {
+                        this.plugin.settings.pomodoro.focusColor =
+                          DEFAULT_POMODORO_SETTINGS.focusColor;
+                        void this.plugin.saveSettings();
+                        this.update();
+                      })
+                  );
+              },
+            },
+            {
+              name: "Short break & reports color",
+              desc: "Accent color for short breaks, report KPIs, and bar charts.",
+              render: (setting: Setting) => {
+                setting
+                  .addColorPicker((picker) =>
+                    picker
+                      .setValue(
+                        this.plugin.settings.pomodoro.breakColor ||
+                          DEFAULT_POMODORO_SETTINGS.breakColor
+                      )
+                      .onChange((val) => {
+                        this.plugin.settings.pomodoro.breakColor = val;
+                        void this.plugin.saveSettings();
+                      })
+                  )
+                  .addExtraButton((btn) =>
+                    btn
+                      .setIcon("rotate-ccw")
+                      .setTooltip("Reset to default emerald")
+                      .onClick(() => {
+                        this.plugin.settings.pomodoro.breakColor =
+                          DEFAULT_POMODORO_SETTINGS.breakColor;
+                        void this.plugin.saveSettings();
+                        this.update();
+                      })
+                  );
+              },
+            },
+            {
+              name: "Long break color",
+              desc: "Accent color for long recovery breaks and the outer cycle ring.",
+              render: (setting: Setting) => {
+                setting
+                  .addColorPicker((picker) =>
+                    picker
+                      .setValue(
+                        this.plugin.settings.pomodoro.longBreakColor ||
+                          DEFAULT_POMODORO_SETTINGS.longBreakColor
+                      )
+                      .onChange((val) => {
+                        this.plugin.settings.pomodoro.longBreakColor = val;
+                        void this.plugin.saveSettings();
+                      })
+                  )
+                  .addExtraButton((btn) =>
+                    btn
+                      .setIcon("rotate-ccw")
+                      .setTooltip("Reset to default cobalt")
+                      .onClick(() => {
+                        this.plugin.settings.pomodoro.longBreakColor =
+                          DEFAULT_POMODORO_SETTINGS.longBreakColor;
+                        void this.plugin.saveSettings();
+                        this.update();
+                      })
+                  );
+              },
+            },
+              ],
+            },
+          ]
+        : []),
       {
         name: "Enable Shopping module",
         desc: "Show the Shopping view with per-store lists, Pantry catalog, and restock suggestions.",
@@ -416,7 +702,7 @@ export class PureTasksSettingTab extends PluginSettingTab {
                       statusEl.setText(res.message);
                       statusEl.toggleClass("is-ok", res.ok);
                       statusEl.toggleClass("is-err", !res.ok);
-                      new Notice(res.ok ? res.message : `AI test failed: ${res.message}`, 4000);
+                      if (!res.ok) new Notice(`AI test failed: ${res.message}`, 0);
                     })();
                   })
               );

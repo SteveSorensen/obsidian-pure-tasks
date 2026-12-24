@@ -11,11 +11,14 @@ import {
   PureProject,
   PureTask,
   SavedFilter,
+  SORT_MODE_OPTIONS,
   SortMode,
   SwimlaneMode,
   TASK_STATUSES,
 } from "./types";
 import { evaluateFilter, FIELD_OPERATORS, FILTER_FIELD_LABELS } from "./filters";
+import { getAllVaultTags, openProjectTypePopover, openTagsPopover } from "./quickAddModal";
+import { openDatePopover } from "./taskDetailModal";
 
 export class FilterEditorModal extends Modal {
   private plugin: PureTasksPlugin;
@@ -33,6 +36,7 @@ export class FilterEditorModal extends Modal {
   private defaultGroupMode: GroupMode | "";
   private defaultSwimlaneMode: SwimlaneMode | "";
   private defaultSortMode: SortMode | "";
+  private activePopoverCleanup: (() => void) | null = null;
 
   constructor(
     app: App,
@@ -67,6 +71,12 @@ export class FilterEditorModal extends Modal {
   onOpen(): void {
     this.modalEl.addClass("pt-filter-modal-shell");
     this.renderModal();
+  }
+
+  onClose(): void {
+    this.activePopoverCleanup?.();
+    this.activePopoverCleanup = null;
+    this.contentEl.empty();
   }
 
   private buildDraft(): SavedFilter {
@@ -141,16 +151,38 @@ export class FilterEditorModal extends Modal {
       text: isSavedExisting ? "Edit Filter" : "New Filter",
     });
 
-    const previewBadge = head.createSpan({ cls: "pt-fm-preview" });
+    const headRight = head.createDiv({ cls: "pt-fm-head-right" });
+    const previewBadge = headRight.createSpan({ cls: "pt-fm-preview" });
     const updatePreview = () => {
       const count = this.getMatchCount();
       const includesStatusRule = this.rules.some((r) => r.field === "status");
-      const noun = includesStatusRule ? (count === 1 ? "task" : "tasks") : count === 1 ? "open task" : "open tasks";
+      const noun = includesStatusRule
+        ? count === 1 ? "Task" : "Tasks"
+        : count === 1 ? "Open Task" : "Open Tasks";
       previewBadge.setText(`Matches ${count} ${noun}`);
     };
     updatePreview();
 
-    // Name & Favorite row
+    const favBtn = headRight.createEl("button", {
+      cls: `pt-header-icon-btn pt-fl-star ${this.favorite ? "is-fav" : ""}`,
+      attr: {
+        type: "button",
+        title: this.favorite ? "Remove from Favorites" : "Add to Favorites",
+        "aria-label": this.favorite ? "Remove from Favorites" : "Add to Favorites",
+        "aria-pressed": String(this.favorite),
+      },
+    });
+    setIcon(favBtn, "star");
+    favBtn.addEventListener("click", () => {
+      this.favorite = !this.favorite;
+      favBtn.toggleClass("is-fav", this.favorite);
+      const label = this.favorite ? "Remove from Favorites" : "Add to Favorites";
+      favBtn.setAttr("title", label);
+      favBtn.setAttr("aria-label", label);
+      favBtn.setAttr("aria-pressed", String(this.favorite));
+    });
+
+    // Name row
     const nameRow = contentEl.createDiv({ cls: "pt-fm-name-row" });
     const nameInput = nameRow.createEl("input", {
       cls: "pt-quick-input pt-fm-name-input",
@@ -160,14 +192,6 @@ export class FilterEditorModal extends Modal {
     nameInput.addEventListener("input", () => {
       this.name = nameInput.value;
     });
-
-    const favLabel = nameRow.createEl("label", { cls: "pt-fm-fav-toggle" });
-    const favCheck = favLabel.createEl("input", { attr: { type: "checkbox" } });
-    favCheck.checked = this.favorite;
-    favCheck.addEventListener("change", () => {
-      this.favorite = favCheck.checked;
-    });
-    favLabel.createSpan({ text: "Favorite" });
 
     // Match Mode
     const matchRow = contentEl.createDiv({ cls: "pt-fm-match-row" });
@@ -194,9 +218,7 @@ export class FilterEditorModal extends Modal {
       for (const v of values) dl.createEl("option", { attr: { value: v } });
     };
     makeDatalist("pt-dl-types", allTypes);
-    makeDatalist("pt-dl-tags", allTags);
     makeDatalist("pt-dl-yaml-keys", allYamlKeys);
-    makeDatalist("pt-dl-projects", this.projects.map((p) => p.name));
 
     this.rules.forEach((rule, idx) => {
       const row = rulesList.createDiv({ cls: "pt-rule-row" });
@@ -285,25 +307,66 @@ export class FilterEditorModal extends Modal {
             updatePreview();
           });
         } else if (kind === "project") {
-          const valSel = row.createEl("select", { cls: "pt-fm-select pt-rule-val" });
-          for (const p of this.projects) {
-            const opt = valSel.createEl("option", { text: p.name, attr: { value: p.name } });
-            if (p.name.toLowerCase() === (rule.value ?? "").toLowerCase()) opt.selected = true;
-          }
           if (!rule.value && this.projects.length > 0) this.rules[idx].value = this.projects[0].name;
-          valSel.addEventListener("change", () => {
-            this.rules[idx].value = valSel.value;
-            updatePreview();
+          const matchedProj = this.projects.find(
+            (p) => p.name.toLowerCase() === (this.rules[idx].value ?? "").toLowerCase()
+          );
+          const projBtn = row.createEl("button", {
+            cls: "pt-fm-select pt-fm-picker-btn pt-rule-val",
+            attr: { type: "button" },
+          });
+          const pIco = projBtn.createSpan({ cls: "pt-fm-picker-ico" });
+          setIcon(pIco, matchedProj?.icon || (matchedProj?.isInbox ? "inbox" : "hash"));
+          projBtn.createSpan({ text: matchedProj?.name || this.rules[idx].value || "Select Project..." });
+          projBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            this.activePopoverCleanup?.();
+            this.activePopoverCleanup = openProjectTypePopover({
+              triggerEl: projBtn,
+              clientX: ev.clientX,
+              clientY: ev.clientY,
+              accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+              projects: this.projects,
+              selectedFolder: matchedProj?.folderPath || "",
+              selectedType: "",
+              projectOnly: true,
+              onSelect: (p) => {
+                this.rules[idx].value = p.name;
+                updatePreview();
+                this.renderModal();
+              },
+            });
           });
         } else if (kind === "date") {
-          const dateInput = row.createEl("input", {
-            cls: "pt-fm-input pt-rule-val",
-            attr: { type: "date" },
+          const dateBtn = row.createEl("button", {
+            cls: "pt-fm-input pt-fm-picker-btn pt-rule-val",
+            attr: { type: "button" },
           });
-          dateInput.value = rule.value ?? "";
-          dateInput.addEventListener("change", () => {
-            this.rules[idx].value = dateInput.value;
-            updatePreview();
+          const dIco = dateBtn.createSpan({ cls: "pt-fm-picker-ico" });
+          setIcon(dIco, "calendar");
+          dateBtn.createSpan({
+            cls: rule.value ? "" : "pt-fm-picker-placeholder",
+            text: rule.value || "Pick Date...",
+          });
+          dateBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            this.activePopoverCleanup?.();
+            this.activePopoverCleanup = openDatePopover({
+              app: this.app,
+              triggerEl: dateBtn,
+              clientX: ev.clientX,
+              clientY: ev.clientY,
+              accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+              dueDate: this.rules[idx].value || null,
+              showTime: false,
+              showRepeat: false,
+              closeOnDateSelect: true,
+              onChange: (next) => {
+                this.rules[idx].value = next.dueDate || "";
+                updatePreview();
+                this.renderModal();
+              },
+            });
           });
         } else if (kind === "number") {
           const numInput = row.createEl("input", {
@@ -316,20 +379,84 @@ export class FilterEditorModal extends Modal {
             this.rules[idx].value = numInput.value;
             updatePreview();
           });
+        } else if (rule.field === "tags") {
+          const pillsBox = row.createDiv({ cls: "pt-fm-pills-box pt-fm-tag-box pt-rule-val" });
+          const parseTags = (raw: string | undefined): string[] =>
+            (raw ?? "")
+              .split(",")
+              .map((s) => s.trim().replace(/^#+/, ""))
+              .filter(Boolean);
+          let selectedTags = parseTags(rule.value);
+
+          const syncTags = () => {
+            this.rules[idx].value = selectedTags.join(", ");
+            updatePreview();
+          };
+
+          const renderTagPills = () => {
+            pillsBox.empty();
+            for (const tag of selectedTags) {
+              const pill = pillsBox.createSpan({ cls: "pt-fm-val-pill" });
+              pill.createSpan({ text: tag });
+              const xBtn = pill.createEl("button", {
+                cls: "pt-fm-val-pill-rm",
+                text: "×",
+                attr: { type: "button", "aria-label": `Remove ${tag}` },
+              });
+              xBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                selectedTags = selectedTags.filter((t) => t.toLowerCase() !== tag.toLowerCase());
+                syncTags();
+                renderTagPills();
+              });
+            }
+            pillsBox.createSpan({
+              cls: "pt-fm-tag-placeholder",
+              text: selectedTags.length > 0 ? "+ Add..." : "Select Tags...",
+            });
+          };
+
+          pillsBox.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            this.activePopoverCleanup?.();
+            this.activePopoverCleanup = openTagsPopover({
+              triggerEl: pillsBox,
+              clientX: ev.clientX,
+              clientY: ev.clientY,
+              accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+              pureTasksTags: allTags,
+              getVaultTags: () => getAllVaultTags(this.app),
+              includeFullVault: Boolean(this.plugin.settings.includeVaultTags),
+              onToggleIncludeFullVault: (val) => {
+                this.plugin.settings.includeVaultTags = val;
+                void this.plugin.saveSettings();
+              },
+              selectedTags: [...selectedTags],
+              onToggleTag: (tg, nextChecked) => {
+                if (nextChecked) {
+                  if (!selectedTags.some((t) => t.toLowerCase() === tg.toLowerCase())) {
+                    selectedTags.push(tg);
+                  }
+                } else {
+                  selectedTags = selectedTags.filter((t) => t.toLowerCase() !== tg.toLowerCase());
+                }
+                syncTags();
+                renderTagPills();
+              },
+              onClearTags: () => {
+                selectedTags = [];
+                syncTags();
+                renderTagPills();
+              },
+            });
+          });
+
+          renderTagPills();
         } else {
-          const listId =
-            rule.field === "type"
-              ? "pt-dl-types"
-              : rule.field === "tags"
-              ? "pt-dl-tags"
-              : rule.field === "project"
-              ? "pt-dl-projects"
-              : undefined;
+          const listId = rule.field === "type" ? "pt-dl-types" : undefined;
           const placeholder =
             rule.field === "type"
               ? "Type & Enter..."
-              : rule.field === "tags"
-              ? "Tag & Enter..."
               : rule.field === "project"
               ? "Project & Enter..."
               : rule.field === "title"
@@ -524,9 +651,7 @@ export class FilterEditorModal extends Modal {
       [
         { val: "", text: "Keep current" },
         { val: "default", text: "Default" },
-        { val: "priority", text: "Priority" },
-        { val: "dueDate", text: "Due Date" },
-        { val: "title", text: "Name (A–Z)" },
+        ...SORT_MODE_OPTIONS.map((o) => ({ val: o.val, text: o.label })),
       ],
       (v) => (this.defaultSortMode = v as SortMode | "")
     );
@@ -547,7 +672,7 @@ export class FilterEditorModal extends Modal {
     cancelBtn.addEventListener("click", () => this.close());
     saveBtn.addEventListener("click", () => { void (async () => {
       if (!this.name.trim()) {
-        new Notice("Please enter a filter name.");
+        new Notice("Please enter a filter name.", 0);
         nameInput.focus();
         return;
       }
