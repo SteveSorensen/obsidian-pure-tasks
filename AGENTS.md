@@ -5,7 +5,7 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
 ## Code & Obsidian Review Standards
 
 - **Clean Build & Strict Typing Required**: `npm run build` (`tsc -noEmit -skipLibCheck && node esbuild.config.mjs production`) must pass with zero errors. Avoid unsafe `any` assignments (`@typescript-eslint/no-unsafe-assignment`), unnecessary `as` casts (`@typescript-eslint/no-unnecessary-type-assertion` — use type annotations like `const fm: Record<string, unknown> | undefined = cache.frontmatter;` instead of `as`), and remove any unused classes, helpers, or imports.
-- **Zero `!important` or `:has()` and Valid CSS Syntax in `styles.css`**: Never use `!important` or `:has()` (causes Obsidian CSS lint warnings for broad selector invalidation), and always parse-check `styles.css` with `./node_modules/.bin/esbuild styles.css --log-level=warning >/dev/null` to catch stray braces (`Unexpected }`) or syntax errors before publishing. Scope overrides cleanly under `.pure-tasks-root` (e.g., `.pure-tasks-root button.pt-my-btn`) and use explicit state classes instead of `:has()`.
+- **Zero `!important`, `:has()`, or Unsupported CSS & Valid Syntax in `styles.css`**: Never use `!important`, `:has()`, or CSS Text Decoration Level 3 sub-properties (`text-decoration-color`, `text-decoration-thickness`, `text-decoration-style`), and always parse-check `styles.css` with `./node_modules/.bin/esbuild styles.css --log-level=warning >/dev/null` to catch stray braces (`Unexpected }`) or syntax errors before publishing. Scope overrides cleanly under `.pure-tasks-root` (e.g., `.pure-tasks-root button.pt-my-btn`) and use explicit state classes instead of `:has()`.
 - **Explicit CSS Transitions**: Never use `transition: all`. Always name explicit properties and respect `@media (prefers-reduced-motion: reduce)`.
 - **Obsidian DOM, Settings & Command Compliance**:
   - Never use direct `.style.*` assignments (`obsidianmd/no-static-styles-assignment` even flags literal assignments on data objects named `.style`); use `setCssProps`, `setCssStyles`, CSS classes, or alias non-DOM style objects.
@@ -13,7 +13,7 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
   - Inside `PluginSettingTab`, adopt Obsidian 1.13+'s declarative `getSettingDefinitions()` + `setControlValue()` API (never include the plugin name in settings headings, never use `createEl("h2" | "h3")` for settings headings, and avoid deprecated `display()`).
   - Never include the plugin ID in command `id`s or the plugin name in command `name`s.
   - Never use deprecated `workspace.activeLeaf` — use `workspace.getActiveViewOfType(...)` or `workspace.getLeaf(...)`.
-- **Async Event Handlers**: Wrap async DOM event listeners in `() => { void (async () => { ... })(); }` to prevent unhandled promise lint warnings.
+- **Async Event Handlers & Floating Promises**: Wrap async DOM event listeners in `() => { void (async () => { ... })(); }` and always `await` or explicitly `void` every Promise-returning Obsidian API call (e.g., `await this.app.workspace.revealLeaf(leaf)`) to prevent `@typescript-eslint/no-floating-promises` warnings.
 - **Modal Popover Focus Trap**: Any popover opened from inside an Obsidian `Modal` must mount inside `triggerEl.closest(".modal-container") ?? document.body` with `mousedown`/`click` `stopPropagation()` so inputs remain typeable.
 - **UI Consistency & Copy**:
   - Use **Title Case** for custom menus, popovers, and context actions.

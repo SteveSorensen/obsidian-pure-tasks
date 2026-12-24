@@ -4002,7 +4002,7 @@ export class PureTasksView extends ItemView {
     for (const t of this.tasks) {
       if (t.isActiveChecklist || t.status !== "Done") continue;
       if (loggedPaths.has(t.filePath)) continue;
-      const d = t.completedDate || (t.mtime ? formatDateISO(new Date(t.mtime)) : null);
+      const d = t.completedDate;
       if (!d) continue;
       allEntries.push({
         date: d,
@@ -4109,7 +4109,7 @@ export class PureTasksView extends ItemView {
     for (const t of this.tasks) {
       if (t.isActiveChecklist || t.status !== "Done") continue;
       if (loggedPaths.has(t.filePath)) continue;
-      const d = t.completedDate || (t.mtime ? formatDateISO(new Date(t.mtime)) : null);
+      const d = t.completedDate;
       if (!d) continue;
       allEntries.push({
         date: d,

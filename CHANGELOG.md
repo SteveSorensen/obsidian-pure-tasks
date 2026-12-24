@@ -2,6 +2,11 @@
 
 All notable changes to **Pure Tasks** are documented here.
 
+## 2.0.9 — 2026-12-23
+
+### Fixed
+- **Dashboard & Completed Today accuracy:** Removed the `file.stat.mtime` fallback when computing completion dates for `status: Done` tasks. Only tasks with an explicit `completed_date` (or recorded in `completionHistory`) count toward date-based Dashboard metrics, preventing bulk property edits, sync refreshes, or note edits on previously completed tasks from falsely appearing under **Completed Today**.
+
 ## 2.0.6 — 2026-12-23
 
 ### Breaking / Migration Notes
