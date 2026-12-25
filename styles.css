@@ -1067,8 +1067,8 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
 }
 
 .pt-row:not(.is-card) .pt-prop-col-date {
-  width: 88px;
-  min-width: 88px;
+  width: 102px;
+  min-width: 102px;
   justify-content: flex-end;
   flex-shrink: 0;
 }
@@ -1076,6 +1076,25 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
 .pt-row:not(.is-card) .pt-row-main {
   align-items: center;
   gap: 6px 12px;
+}
+
+@media (min-width: 761px) {
+  .pt-row:not(.is-card) .pt-row-main {
+    flex-wrap: nowrap;
+  }
+  .pt-row:not(.is-card) .pt-row-title {
+    flex: 1 1 0%;
+    min-width: 0;
+  }
+}
+
+/* Match List View right-rail property text to task title size */
+:is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) .pt-card-prop,
+:is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-card-prop,
+:is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) .pt-prop-loc-sep,
+:is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) .pt-meta-chip,
+:is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-meta-chip {
+  font-size: var(--pt-text-body);
 }
 
 /* Borderless aligned property columns in List View */
@@ -1102,21 +1121,21 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-loc {
-  width: 116px;
-  max-width: 116px;
+  width: 130px;
+  max-width: 130px;
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-loc.is-wide {
-  width: 152px;
-  max-width: 152px;
+  width: 184px;
+  max-width: 184px;
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-status {
-  width: 90px;
+  width: 102px;
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-priority {
-  width: 68px;
+  width: 78px;
 }
 
 /* Blank clickable property cells: invisible at rest, gentle cue on hover */
@@ -10288,6 +10307,21 @@ body.is-mobile .modal-container .modal button.pt-shop-mgr-move-btn {
   position: relative;
 }
 
+/* Optical bump for Lucide timer icon so its circle matches sibling toolbar icons */
+.pure-tasks-root .pt-header-actions button.pt-pomo-hdr-btn svg {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+}
+
+body.is-mobile .pure-tasks-root .pt-header-actions button.pt-pomo-hdr-btn svg {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+}
+
 .pure-tasks-root .pt-header-actions button.pt-pomo-hdr-btn.is-running {
   color: var(--pt-pomo-focus, #f08074);
 }
@@ -10946,6 +10980,37 @@ body.is-mobile .pt-pomo-popover {
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-tags.pt-list-tag-pills.is-static {
   cursor: default;
+}
+
+/* Mobile / iPad: larger list-view tag pills and wider columns for iOS/iPadOS font scale */
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-tags.pt-list-tag-pills {
+  gap: 5px;
+}
+
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-tags.pt-list-tag-pills .pt-board-tag-pill {
+  font-size: 13px;
+  padding: 3px 10px;
+  line-height: 1.35;
+}
+
+@media (min-width: 761px) {
+  body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-loc {
+    width: 136px;
+    max-width: 136px;
+  }
+
+  body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-loc.is-wide {
+    width: 196px;
+    max-width: 196px;
+  }
+
+  body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-status {
+    width: 106px;
+  }
+
+  body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-priority {
+    width: 82px;
+  }
 }
 
 
