@@ -136,4 +136,7 @@ Have an idea or found a bug? Open an issue in this repository's **Issues** tab w
 
 ---
 
+**More from the Pure suite:** Pair Pure Tasks with [**Pure Node**](https://github.com/SteveSorensen/obsidian-pure-node) (MindNode-style visual mind mapping on plain Markdown) and [**Pure EPUB**](https://github.com/SteveSorensen/obsidian-pure-epub) (distraction-free EPUB reader with reading goals).
+All three plugins work standalone in any Obsidian vault and connect automatically when installed together.
+
 **Search keywords:** Obsidian task manager, to-do list, Todoist alternative, TickTick, Things 3, Kanban board, swimlanes, Pomodoro timer, focus timer, random task picker, GTD, daily planner, recurring tasks, calendar view, table view, YAML frontmatter tasks, plain text tasks, shopping list, grocery list, checklist templates, productivity dashboard.
