@@ -108,7 +108,9 @@ function getCycleMeta(snap: PomodoroSnapshot): {
   const cycleIndex =
     snap.phase === "work"
       ? Math.min(cycleTotal, completedInCycle + 1)
-      : Math.max(1, completedInCycle || cycleTotal);
+      : snap.phase === "longBreak"
+      ? Math.max(1, completedInCycle || cycleTotal)
+      : Math.max(1, completedInCycle || 1);
   const phaseLabel =
     snap.phase === "work"
       ? "Focus"

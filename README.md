@@ -1,6 +1,6 @@
 # Pure Tasks
 
-Pure Tasks is a clean, plain-text task manager for Obsidian that stores each task as its own Markdown note with YAML frontmatter. Organize work by project, section, recurring schedule, and saved filters across list, board, calendar, and table views. Built-in workflow tools—including Global Spotlight search, bulk overdue rescheduling, a random task picker wheel, and optional desktop-only AI tools with editable skills—help you manage backlogs without leaving your vault. Pure Tasks works completely standalone and also integrates seamlessly with the rest of the **Pure** plugin suite (**Pure Node** and **Pure EPUB**).
+Pure Tasks is a clean, plain-text task manager and daily planner for Obsidian—inspired by Todoist, TickTick, and Things 3—that stores each task as its own Markdown note with YAML frontmatter. Organize work by project, section, recurring schedule, and saved filters across list, Kanban board, swimlanes, calendar, and table views. Built-in workflow tools—including a **Pomodoro focus timer** (with an embedded task picker and random wheel), **Global Spotlight search**, bulk overdue rescheduling, a **Shopping & grocery list** module, reusable checklist templates, and optional desktop-only AI tools with editable skills—help you manage tasks and GTD backlogs without leaving your vault. Pure Tasks works completely standalone and also integrates seamlessly with the rest of the **Pure** plugin suite (**Pure Node** and **Pure EPUB**).
 
 [![Buy me a coffee](assets/buy-me-a-coffee.svg)](https://buymeacoffee.com/stevesorensen)
 
@@ -28,21 +28,31 @@ Every task is a standard Markdown note with clean YAML frontmatter inside your v
 - **Overdue & Today at a glance:** See overdue items alongside tasks due today, with color-coded dates, recurrence indicators, and sub-task progress.
 - **One-click Bulk Reschedule:** Whenever open overdue tasks are present in **Today**, a **Reschedule (N)** button appears in the top-right toolbar. Click it to move all overdue tasks at once to **Today**, **Tomorrow**, **Next week**, **Next weekend**, any **custom date**, or **Clear due dates**.
 
-## Pick a Task (Random Task Wheel)
+## Pomodoro Focus Timer & Embedded Task Picker
 
-Stuck choosing between equal-priority tasks? Click **Pick a Task** under **Dashboard** in the sidebar (or run **Pure Tasks: Pick a random task** from the Command Palette or Spotlight Search).
+Stay in flow without leaving Obsidian. Open **Focus Session** from the timer icon in the top-right toolbar or the live countdown in the bottom-right status bar (`⏱ 25:00`).
 
-- **Clean geometric wheel:** Tap the center **Spin** hub to spin a vibrant 6-color wheel and reveal your selected task in a clickable result card at the bottom.
-- **Collapsible filter drawer:** Click the sliders icon in the top-right corner of the modal to filter the pool by **Priority** (`All`, `Critical`, `High`, `Medium`, `Low`, `Someday`), **Projects** (multi-select dropdown with circular checkboxes), and **Schedule** (`Any date`, `Today & Overdue`, plus an **Exclude recurring** toggle).
-- **Act immediately:** Click the winning task card to open it directly in the **Task Detail Modal**, or spin again.
+- **Focus, Short Break & Long Break:** Track sessions against a customizable daily goal (`Today 0/10`) with live header and status-bar sync, one-click pause/reset/skip, and an expandable **Timers** drawer for interval lengths, long-break cadence, auto-start toggles, and completion chimes.
+- **5 Timer Faces & Custom Themes:** Switch between **Concentric Rings**, **Radial Chronograph**, **Dual-Arc Compass**, **Minimal Orbital**, and **Halo Ring** dials with customizable accent themes.
+- **Built-in Task Picker & Random Wheel:** Switch between **Today**, **All Open**, and **Random** right inside the popover—link any task to a focus session, or spin the embedded 6-slice **Random** wheel with collapsible **Filters** (`Priority`, `Schedule`, `Exclude Recurring`, `Projects`) and **Wheel Themes** (`Color Wheel`, `Monochrome`, `Pastel`, `Ocean`, `Sunset`).
+- **Focus Analytics:** Completed Pomodoro intervals automatically roll into the **Focus & Pomodoro** section of the **Productivity Dashboard**.
 
-![Pick a Task Random Wheel](assets/pick-a-task-wheel.png)
+<p>
+  <img src="assets/pomodoro-timer.png" alt="Pomodoro Focus Session Timer" width="260" />
+  <img src="assets/pomodoro-settings.png" alt="Pomodoro Timer Settings" width="260" />
+  <img src="assets/pomodoro-task-picker.png" alt="Pomodoro Task Picker" width="260" />
+</p>
+<p>
+  <img src="assets/pomodoro-random-wheel.png" alt="Pomodoro Embedded Random Wheel" width="260" />
+  <img src="assets/pomodoro-random-filters.png" alt="Random Wheel Filters" width="260" />
+  <img src="assets/pomodoro-random-theme.png" alt="Random Wheel Themes" width="260" />
+</p>
 
 ## Global Spotlight Search
 
 Open **Search** from the left sidebar, press `/` anywhere inside Pure Tasks, or bind a custom hotkey to **Pure Tasks: Search & jump**.
 
-- **Zero-state navigation:** Jump straight to **Recently viewed** projects and views, core **Navigation** (`Inbox`, `Today`, `Upcoming`, `All Tasks`, `Filters & Tags`, `Dashboard`, `Templates`), or **Quick actions** (`Add new task`, `Pick a random task`, switch layouts).
+- **Zero-state navigation:** Jump straight to **Recently viewed** projects and views, core **Navigation** (`Inbox`, `Today`, `Upcoming`, `All Tasks`, `Shopping`, `Filters & Tags`, `Dashboard`, `Templates`), or **Quick actions** (`Add new task`, switch layouts).
 - **Full-vault matching:** Search across task titles, sections, projects, tags, sub-tasks, note bodies, saved filters, and templates with matched-term highlights and inline snippets.
 - **Smart query tokens:** Combine multi-word search with `p0` through `p4`, `today`, `overdue`, `nodate`, `is:done`, `#Project`, `/Section`, and `@tag`, plus a one-click **Done** toggle in the search bar.
 - **Act without leaving search:** Check off a task directly from its search result row, or press `Enter` to open the **Task Detail Modal**.
@@ -123,3 +133,7 @@ Configure your own API key in **Settings > Pure Tasks > AI Power Features** (**G
 ## Feedback & Issues
 
 Have an idea or found a bug? Open an issue in this repository's **Issues** tab with details (and a screenshot or sample task frontmatter if relevant).
+
+---
+
+**Search keywords:** Obsidian task manager, to-do list, Todoist alternative, TickTick, Things 3, Kanban board, swimlanes, Pomodoro timer, focus timer, random task picker, GTD, daily planner, recurring tasks, calendar view, table view, YAML frontmatter tasks, plain text tasks, shopping list, grocery list, checklist templates, productivity dashboard.

@@ -2,6 +2,16 @@
 
 All notable changes to **Pure Tasks** are documented here.
 
+## 2.0.10 — 2026-12-24
+
+### Added
+- **Pomodoro Focus Timer & Embedded Task Picker:** Added the integrated Focus Session timer popover (accessible from the top-right toolbar and live bottom-right status bar) with 5 customizable timer faces, expandable Timers/Theme settings, Focus & Pomodoro Dashboard analytics, and an embedded Task Picker (`Today`, `All Open`, and `Random` 6-slice wheel with collapsible Filters and Wheel Themes).
+- **QA & Documentation:** Updated README with Pomodoro screenshots and search keywords, removed standalone random wheel references, and expanded the live QA test plan.
+
+### Fixed
+- **Pomodoro Short Break Cycle Label:** Fixed `Short Break` displaying `4 of 4` instead of `1 of 4` when zero focus intervals have been completed in the current cycle.
+- **Recurrence & Section Ordering:** Fixed `Quarterly`, `Biweekly`, and `Annually` recurrence advancement, `+ Add Section` ordering, and local-date handling when running checklist templates.
+
 ## 2.0.9 — 2026-12-23
 
 ### Fixed

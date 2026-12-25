@@ -75,11 +75,19 @@ cd /Users/Steve/GitHub/PureTasks \
   - Verify `[[wikilinks]]` in the context header render cleanly without raw brackets.
   - Rename or add a test skill, save, reload Obsidian, verify persistence, then restore defaults / remove test skill.
 
-### 6. Dark Mode, Light Mode & Custom Surfaces
+### 6. Pomodoro Timer, Embedded Random Picker & Focus Analytics
+- Open **Pomodoro** from both the header timer icon and the bottom-right status bar (`⏱ 25:00`), and verify the popover opens cleanly without clipping.
+- **Countdown, Controls & Sync:** Start `Focus`, confirm live countdown (`25:00` → ticking), `Pause`, and `Skip`, and verify the header timer icon and status bar stay live-synced.
+- **Cycle Labels & Phases:** Switch across `Focus`, `Short Break`, and `Long Break`; verify `Short Break` displays `1 of 4` at 0 completed intervals (not `4 of 4`) and `Long Break` displays `4 of 4`.
+- **Task Picker & Embedded Random Wheel:** Open the Task Picker (`Today | All Open | Random`), test the embedded `Random` wheel spin → `Focus` linking → reset back to `General Focus Session`.
+- **Settings Drawer & Timer Faces:** Cycle all 5 Timer Faces (`Concentric Rings`, `Radial Chronograph`, `Dual-Arc Compass`, `Minimal Orbital`, `Halo Ring`), adjust `Timers` steppers and verify live dial + status bar sync, test `Theme` color swatches, then restore defaults (`25/5/15`, `Concentric Rings`).
+- **Dashboard Analytics:** Open **Dashboard** and verify the **Focus & Pomodoro** analytics section renders cleanly in both Light and Dark Mode.
+
+### 7. Dark Mode, Light Mode & Custom Surfaces
 - Toggle macOS/Obsidian **Dark Mode ↔ Light Mode**:
-  - Verify **View Options** checkboxes, active **Properties** pills, open sliders icon, **Templates** nav item & `Run` buttons, and **Shopping** `+` buttons all maintain crisp contrast (even with a dark/black Obsidian accent color).
+  - Verify **View Options** checkboxes, active **Properties** pills, open sliders icon, **Templates** nav item & `Run` buttons, **Pomodoro** popover, and **Shopping** `+` buttons all maintain crisp contrast (even with a dark/black Obsidian accent color).
 - Pick a custom dark **Navigation Bar** color in Light Mode (and light in Dark Mode) → verify sidebar text/icons auto-contrast cleanly, then click **Reset**.
 
-### 7. Reload Persistence & Cleanup
+### 8. Reload Persistence & Cleanup
 - Reload Obsidian and confirm persisted preferences (sidebar width, custom section order, AI skills) survive restart.
-- Remove all temporary QA tasks/projects/sections created in `Sandbox`, restore default view settings, and report a concise **Pass / Fail / Fixed** summary.
+- Remove all temporary QA tasks/projects/sections created in `Sandbox`, restore default view settings (Light Mode, `Today` view, Pomodoro reset to `Focus` `25:00`), and report a concise **Pass / Fail / Fixed** summary.
