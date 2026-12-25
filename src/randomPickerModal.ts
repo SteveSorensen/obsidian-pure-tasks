@@ -8,6 +8,7 @@ import {
   PureProject,
   PureTask,
   STATUS_COLORS,
+  WheelPaletteId,
 } from "./types";
 import { toggleTaskComplete } from "./parser";
 import { parseDateISO, todayISO } from "./recurrence";
@@ -28,14 +29,33 @@ function formatHumanDate(iso: string): string {
   return sameYear ? `${months[d.getMonth()]} ${d.getDate()}` : `${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }
 
-// Curated 6-color Decide Now! palette (teal, royal blue, violet, red, orange, green)
-const WHEEL_COLORS = [
-  "#0086c9",
-  "#0055d4",
-  "#7c2ae8",
-  "#e6192e",
-  "#f26419",
-  "#65a30d",
+// Curated 6-slice wheel themes (default Decide Now! color wheel + Monochrome & soft palettes)
+const WHEEL_THEMES: Array<{ id: Exclude<WheelPaletteId, "accent">; label: string; colors: string[] }> = [
+  {
+    id: "decide",
+    label: "Color Wheel",
+    colors: ["#0086c9", "#0055d4", "#7c2ae8", "#e6192e", "#f26419", "#65a30d"],
+  },
+  {
+    id: "mono",
+    label: "Monochrome",
+    colors: ["#1f2937", "#374151", "#4b5563", "#6b7280", "#9ca3af", "#cbd5e1"],
+  },
+  {
+    id: "pastel",
+    label: "Pastel",
+    colors: ["#5b7cfa", "#3aa675", "#e08a3c", "#8b6ce8", "#d95d67", "#3898b8"],
+  },
+  {
+    id: "ocean",
+    label: "Ocean",
+    colors: ["#0972c8", "#0284c7", "#0d9488", "#2563eb", "#0891b2", "#4f46e5"],
+  },
+  {
+    id: "sunset",
+    label: "Sunset",
+    colors: ["#dc2626", "#ea580c", "#d97706", "#e11d48", "#f59e0b", "#be123c"],
+  },
 ];
 
 const MAX_WHEEL_SLICES = 6;
@@ -58,6 +78,7 @@ export class RandomTaskPickerModal extends Modal {
   private todayOnly = false;
   private excludeRecurring = false;
   private filtersOpen = false;
+  private settingsTab: "filters" | "theme" = "filters";
   private activeProjMenuCleanup: (() => void) | null = null;
 
   private wheelTasks: PureTask[] = [];
@@ -69,6 +90,8 @@ export class RandomTaskPickerModal extends Modal {
 
   private poolCountEl!: HTMLElement;
   private filterToggleBtn!: HTMLButtonElement;
+  private footerMetaEl!: HTMLElement;
+  private drawerEl!: HTMLElement;
   private filtersEl!: HTMLElement;
   private wheelRotatorEl!: HTMLElement;
   private hubBtn!: HTMLElement;
@@ -126,26 +149,7 @@ export class RandomTaskPickerModal extends Modal {
     headLeft.createEl("h3", { cls: "pt-picker-title", text: "Pick a Task" });
     this.poolCountEl = headLeft.createSpan({ cls: "pt-picker-pool-count" });
 
-    const headRight = head.createDiv({ cls: "pt-picker-head-right" });
-    this.filterToggleBtn = headRight.createEl("button", {
-      cls: "pt-picker-settings-btn",
-      attr: {
-        type: "button",
-        title: "Filter options (Priority, Projects, Schedule)",
-        "aria-label": "Filter options",
-      },
-    });
-    setIcon(this.filterToggleBtn, "sliders-horizontal");
-    this.filterToggleBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.filtersOpen = !this.filtersOpen;
-      this.closeProjMenu();
-      this.filtersEl.toggleClass("is-open", this.filtersOpen);
-      this.syncFilterToggleState();
-    });
 
-    // Collapsible Filter Controls Tray (toggled by sliders button)
-    this.filtersEl = shell.createDiv({ cls: "pt-picker-filters" });
 
     // Wheel Stage — Decide Now! style (large wheel, center collar pointer, chunky double-ring hub)
     const stage = shell.createDiv({ cls: "pt-picker-stage" });
@@ -189,10 +193,94 @@ export class RandomTaskPickerModal extends Modal {
 
     this.resultWrapEl = shell.createDiv({ cls: "pt-picker-result-wrap" });
 
-    this.renderFilters();
+    // Bottom Footer with Gear Icon (matching Focus Session slide-out pattern)
+    const foot = shell.createDiv({ cls: "pt-picker-foot" });
+    this.footerMetaEl = foot.createSpan({ cls: "pt-picker-foot-meta" });
+    this.filterToggleBtn = foot.createEl("button", {
+      cls: "pt-picker-gear-btn",
+      attr: {
+        type: "button",
+        title: "Picker Settings (Filters & Theme)",
+        "aria-label": "Picker Settings",
+      },
+    });
+    setIcon(this.filterToggleBtn, "settings");
+    this.filterToggleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.filtersOpen = !this.filtersOpen;
+      this.closeProjMenu();
+      this.renderSettingsDrawer();
+      this.syncFilterToggleState();
+    });
+
+    // Slide-out Settings Drawer below footer (Filters | Theme)
+    this.drawerEl = shell.createDiv({ cls: "pt-picker-drawer" });
+    this.filtersEl = this.drawerEl.createDiv({ cls: "pt-picker-filters-body" });
+
+    this.renderSettingsDrawer();
     this.syncFilterToggleState();
     this.rebuildWheelPreview();
     this.renderResult();
+  }
+
+  private getActiveWheelColors(): string[] {
+    const id = this.plugin.settings.wheelPalette || "decide";
+    const found = WHEEL_THEMES.find((t) => t.id === id);
+    return found ? found.colors : WHEEL_THEMES[0].colors;
+  }
+
+  private renderSettingsDrawer(): void {
+    this.drawerEl.empty();
+    this.drawerEl.toggleClass("is-open", this.filtersOpen);
+    if (!this.filtersOpen) return;
+
+    const tabBar = this.drawerEl.createDiv({ cls: "pt-pomo-phase-seg pt-picker-drawer-tabs" });
+    const tabs: Array<{ id: "filters" | "theme"; label: string }> = [
+      { id: "filters", label: "Filters" },
+      { id: "theme", label: "Theme" },
+    ];
+    for (const tab of tabs) {
+      const tb = tabBar.createEl("button", {
+        cls: `pt-pomo-phase-btn ${this.settingsTab === tab.id ? "is-active" : ""}`,
+        text: tab.label,
+        attr: { type: "button" },
+      });
+      tb.addEventListener("click", () => {
+        if (this.settingsTab === tab.id) return;
+        this.closeProjMenu();
+        this.settingsTab = tab.id;
+        this.renderSettingsDrawer();
+      });
+    }
+
+    if (this.settingsTab === "filters") {
+      this.filtersEl = this.drawerEl.createDiv({ cls: "pt-picker-filters-body" });
+      this.renderFilters();
+    } else {
+      const themeBody = this.drawerEl.createDiv({ cls: "pt-picker-theme-body" });
+      themeBody.createDiv({ cls: "pt-pomo-set-section-lbl", text: "Wheel Theme" });
+      const grid = themeBody.createDiv({ cls: "pt-picker-theme-grid" });
+      const curId = this.plugin.settings.wheelPalette || "decide";
+      for (const theme of WHEEL_THEMES) {
+        const chip = grid.createEl("button", {
+          cls: `pt-picker-theme-chip ${curId === theme.id ? "is-active" : ""}`,
+          attr: { type: "button" },
+        });
+        const dots = chip.createSpan({ cls: "pt-picker-theme-dots" });
+        for (const col of theme.colors.slice(0, 4)) {
+          const dot = dots.createSpan({ cls: "pt-picker-theme-dot" });
+          dot.setCssStyles({ backgroundColor: col });
+        }
+        chip.createSpan({ cls: "pt-picker-theme-lbl", text: theme.label });
+        chip.addEventListener("click", () => {
+          if (this.plugin.settings.wheelPalette === theme.id) return;
+          this.plugin.settings.wheelPalette = theme.id;
+          void this.plugin.saveData(this.plugin.settings);
+          this.renderWheelSvg();
+          this.renderSettingsDrawer();
+        });
+      }
+    }
   }
 
   private syncFilterToggleState(): void {
@@ -201,8 +289,9 @@ export class RandomTaskPickerModal extends Modal {
       this.excludedProjects.size > 0 ||
       this.todayOnly ||
       this.excludeRecurring;
-    this.filterToggleBtn.toggleClass("is-open", this.filtersOpen);
+    this.filterToggleBtn.toggleClass("is-active", this.filtersOpen);
     this.filterToggleBtn.toggleClass("has-active", hasActive);
+    this.footerMetaEl.setText(hasActive ? "Filters active" : "");
   }
 
   onClose(): void {
@@ -524,7 +613,8 @@ export class RandomTaskPickerModal extends Modal {
       return;
     }
 
-    const sliceCount = WHEEL_COLORS.length;
+    const wheelColors = this.getActiveWheelColors();
+    const sliceCount = wheelColors.length;
     const sliceDeg = 360 / sliceCount;
     for (let i = 0; i < sliceCount; i++) {
       // Slice 0 starts at -90deg (12 o'clock) going clockwise
@@ -541,7 +631,7 @@ export class RandomTaskPickerModal extends Modal {
       const d = `M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
       const path = document.createElementNS(SVG_NS, "path");
       path.setAttribute("d", d);
-      path.setAttribute("fill", WHEEL_COLORS[i]);
+      path.setAttribute("fill", wheelColors[i]);
       path.setAttribute("class", "pt-wheel-slice");
       svg.appendChild(path);
     }

@@ -1,5 +1,5 @@
 import { MarkdownView, Menu, Plugin, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
-import { DEFAULT_POMODORO_SETTINGS, DEFAULT_SETTINGS, PomodoroFaceId, PureTasksSettings } from "./types";
+import { DEFAULT_POMODORO_SETTINGS, DEFAULT_SETTINGS, PickerPreferences, PomodoroFaceId, PomodoroSettings, PureTasksSettings, WheelPaletteId } from "./types";
 import { PureTasksView, VIEW_TYPE_PURE_TASKS } from "./view";
 import { PureTasksSettingTab } from "./settings";
 import { QuickAddModal } from "./quickAddModal";
@@ -14,6 +14,7 @@ export default class PureTasksPlugin extends Plugin {
   private pomodoroStatusBarEl: HTMLElement | null = null;
   private pomodoroStatusUnsub: (() => void) | null = null;
   private activePomodoroPopoverCleanup: (() => void) | null = null;
+  private activePomodoroPopoverTrigger: HTMLElement | null = null;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -276,30 +277,60 @@ export default class PureTasksPlugin extends Plugin {
     updateBar();
   }
 
-  public togglePomodoroPopover(triggerEl: HTMLElement | null, clientX: number, clientY: number): void {
+  public togglePomodoroPopover(
+    triggerEl: HTMLElement | null,
+    clientX: number,
+    clientY: number,
+    initOpts?: { initialMode?: "timer" | "tasks"; initialTaskFilter?: "today" | "all" | "random" }
+  ): void {
     if (this.activePomodoroPopoverCleanup) {
+      const sameTrigger = Boolean(triggerEl && this.activePomodoroPopoverTrigger === triggerEl);
       this.activePomodoroPopoverCleanup();
       this.activePomodoroPopoverCleanup = null;
-      return;
+      this.activePomodoroPopoverTrigger = null;
+      if (sameTrigger) return;
     }
 
     const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)[0];
     const openView = leaf?.view instanceof PureTasksView ? leaf.view : null;
     let cachedTasks = openView ? openView.getLoadedTasks() : [];
+    let cachedProjects = openView ? openView.getLoadedProjects() : [];
 
     if (!openView) {
       void loadVaultData(this.app, this.settings).then((data) => {
         cachedTasks = data.tasks;
+        cachedProjects = data.projects;
       });
     }
 
+    this.activePomodoroPopoverTrigger = triggerEl;
     this.activePomodoroPopoverCleanup = openPomodoroPopover({
       app: this.app,
       engine: this.pomodoro,
       triggerEl,
       clientX,
       clientY,
+      initialMode: initOpts?.initialMode,
+      initialTaskFilter: initOpts?.initialTaskFilter,
       getTasks: () => (openView ? openView.getLoadedTasks() : cachedTasks),
+      getProjects: () => (openView ? openView.getLoadedProjects() : cachedProjects),
+      getWheelPalette: () => this.settings.wheelPalette || "decide",
+      onChangeWheelPalette: (palette: WheelPaletteId) => {
+        this.settings.wheelPalette = palette;
+        void this.saveData(this.settings);
+      },
+      getPickerPrefs: () => this.settings.pickerPrefs,
+      onSavePickerPrefs: (prefs: PickerPreferences) => {
+        this.settings.pickerPrefs = prefs;
+        void this.saveData(this.settings);
+      },
+      onOpenTask: (task) => {
+        if (openView) {
+          openView.openTaskFromPopover(task);
+        } else {
+          void this.app.workspace.openLinkText(task.filePath, "", false);
+        }
+      },
       onToggleTaskComplete: async (task) => {
         await toggleTaskComplete(this.app, task, this.settings.tasksFolder);
         this.refreshOpenViews();
@@ -310,12 +341,17 @@ export default class PureTasksPlugin extends Plugin {
       onOpenSettings: () => {
         this.openPomodoroSettings();
       },
+      onUpdateSettings: (patch: Partial<PomodoroSettings>) => {
+        this.settings.pomodoro = { ...this.settings.pomodoro, ...patch };
+        void this.saveSettings();
+      },
       onChangeFace: (face: PomodoroFaceId) => {
         this.settings.pomodoro.timerFace = face;
         void this.saveSettings();
       },
       onClose: () => {
         this.activePomodoroPopoverCleanup = null;
+        this.activePomodoroPopoverTrigger = null;
       },
     });
   }

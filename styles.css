@@ -6904,19 +6904,146 @@ body.is-mobile .pt-picker-head-right {
   stroke-width: 1.75;
 }
 
-.pt-picker-filters {
+/* Pick a Task Bottom Footer & Slide-Out Settings Drawer (Filters | Theme) */
+.pt-picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 4px 18px 0;
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.pt-picker-foot-meta {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-gear-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 120ms var(--pt-ease), color 120ms var(--pt-ease);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-gear-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-gear-btn.is-active {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-gear-btn.has-active::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--interactive-accent);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-gear-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.pt-picker-drawer {
   display: none;
-  margin: 12px 18px 0;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--background-secondary) 68%, var(--background-primary));
-  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 45%, transparent);
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 18px 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--background-modifier-border);
+  animation: pt-pomo-drawer-in 160ms var(--pt-ease);
+}
+
+.pt-picker-drawer.is-open {
+  display: flex;
+}
+
+.pt-picker-drawer-tabs {
+  margin: 0;
+}
+
+.pt-picker-filters-body {
+  display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.pt-picker-filters.is-open {
+.pt-picker-theme-body {
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pt-picker-theme-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-theme-chip {
+  flex: 1 1 calc(50% - 8px);
+  min-width: 140px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms var(--pt-ease), color 120ms var(--pt-ease), border-color 120ms var(--pt-ease);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-theme-chip:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.modal-container .modal.pt-picker-modal-shell button.pt-picker-theme-chip.is-active {
+  background: var(--background-primary);
+  border-color: var(--text-normal);
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.pt-picker-theme-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pt-picker-theme-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.pt-picker-theme-lbl {
+  white-space: nowrap;
 }
 
 .pt-picker-filter-row {
@@ -10361,6 +10488,9 @@ body.is-mobile .pure-tasks-root .pt-header-actions button.pt-pomo-hdr-btn svg {
   --pt-pomo-long-break: #3b82f6;
   --pt-pomo-active: var(--pt-pomo-focus);
   width: 344px;
+  min-height: 446px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   padding: 18px 20px 14px;
   border-radius: 16px;
   background: var(--background-primary);
@@ -10726,10 +10856,12 @@ body.is-mobile .pure-tasks-root .pt-header-actions button.pt-pomo-hdr-btn svg {
 }
 
 .pt-pomo-task-list {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 280px;
+  max-height: 320px;
   overflow-y: auto;
 }
 
@@ -11305,4 +11437,398 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-ca
 
 .pt-pomo-orbital-seg.is-current {
   background: var(--pt-pomo-active, #f43f5e);
+}
+
+/* Pomodoro Slide-Out Settings Drawer */
+.pt-pomo-popover button.pt-pomo-icon-btn.is-active {
+  background: var(--background-modifier-hover);
+  color: var(--pt-pomo-active, var(--text-normal));
+}
+
+@keyframes pt-pomo-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pt-pomo-settings-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--background-modifier-border);
+  animation: pt-pomo-drawer-in 160ms var(--pt-ease);
+}
+
+.pt-pomo-set-tabs {
+  margin: 0;
+}
+
+.pt-pomo-set-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pt-pomo-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+}
+
+.pt-pomo-set-lbl {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-normal);
+}
+
+.pt-pomo-set-section-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.pt-pomo-set-divider {
+  height: 1px;
+  background: var(--background-modifier-border);
+  margin: 2px 0;
+}
+
+.pt-pomo-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.pt-pomo-popover button.pt-pomo-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 120ms var(--pt-ease), color 120ms var(--pt-ease);
+}
+
+.pt-pomo-popover button.pt-pomo-step-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.pt-pomo-popover button.pt-pomo-step-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pt-pomo-step-val-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 0 2px;
+}
+
+.pt-pomo-popover input.pt-pomo-step-input {
+  width: 32px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-normal);
+  -moz-appearance: textfield;
+}
+
+.pt-pomo-popover input.pt-pomo-step-input::-webkit-outer-spin-button,
+.pt-pomo-popover input.pt-pomo-step-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.pt-pomo-step-unit {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: -2px;
+  padding-right: 2px;
+}
+
+.pt-pomo-popover button.pt-pomo-toggle {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--background-modifier-border);
+  box-shadow: none;
+  cursor: pointer;
+  transition: background 150ms var(--pt-ease);
+}
+
+.pt-pomo-popover button.pt-pomo-toggle.is-on {
+  background: var(--pt-pomo-active, #f43f5e);
+}
+
+.pt-pomo-toggle-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform 150ms var(--pt-ease);
+}
+
+.pt-pomo-popover button.pt-pomo-toggle.is-on .pt-pomo-toggle-knob {
+  transform: translateX(16px);
+}
+
+.pt-pomo-face-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pt-pomo-popover button.pt-pomo-face-chip {
+  flex: 1 1 calc(50% - 6px);
+  min-width: 120px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms var(--pt-ease), color 120ms var(--pt-ease), border-color 120ms var(--pt-ease);
+}
+
+.pt-pomo-popover button.pt-pomo-face-chip:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.pt-pomo-popover button.pt-pomo-face-chip.is-active {
+  background: color-mix(in srgb, var(--pt-pomo-active, #f43f5e) 12%, transparent);
+  border-color: var(--pt-pomo-active, #f43f5e);
+  color: var(--pt-pomo-active, #f43f5e);
+  font-weight: 600;
+}
+
+.pt-pomo-color-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.pt-pomo-popover button.pt-pomo-reset-link {
+  padding: 2px 6px;
+  height: auto;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pt-pomo-popover button.pt-pomo-reset-link:hover {
+  color: var(--text-normal);
+}
+
+.pt-pomo-color-swatch {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--background-modifier-border);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+/* Embedded Random Task Wheel inside Pomodoro Popover */
+.pt-pomo-rand-stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0 2px;
+}
+
+.pt-pomo-rand-frame {
+  position: relative;
+  width: 204px;
+  height: 204px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pt-pomo-rand-rotator {
+  width: 204px;
+  height: 204px;
+  will-change: transform;
+}
+
+.pt-pomo-rand-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.pt-pomo-rand-collar {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 82px;
+  height: 82px;
+  pointer-events: none;
+}
+
+.pt-pomo-popover button.pt-pomo-rand-hub {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: #141416;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  transition: transform 120ms var(--pt-ease);
+}
+
+.pt-pomo-popover button.pt-pomo-rand-hub:active {
+  transform: scale(0.95);
+}
+
+.pt-pomo-rand-result {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pt-pomo-rand-hint {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.pt-pomo-rand-winner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.pt-pomo-rand-winner-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.pt-pomo-rand-winner-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-normal);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pt-pomo-rand-winner-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.pt-pomo-rand-winner-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pt-pomo-popover button.pt-pomo-rand-focus-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: var(--pt-pomo-active, var(--interactive-accent));
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.pt-pomo-rand-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pt-pomo-popover button.pt-pomo-rand-pill {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pt-pomo-popover button.pt-pomo-rand-pill.is-active {
+  background: var(--background-primary);
+  border-color: var(--text-normal);
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.pt-pomo-popover button.pt-pomo-rand-theme-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
 }

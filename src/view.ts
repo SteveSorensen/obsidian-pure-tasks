@@ -309,6 +309,14 @@ export class PureTasksView extends ItemView {
     return this.tasks;
   }
 
+  getLoadedProjects(): PureProject[] {
+    return this.projects;
+  }
+
+  openTaskFromPopover(task: PureTask): void {
+    this.openTaskEditor(task);
+  }
+
   openDashboardView(scrollToFocus = false): void {
     this.filter = { kind: "dashboard" };
     this.pendingScrollToFocus = scrollToFocus;
@@ -1865,18 +1873,7 @@ export class PureTasksView extends ItemView {
       this.render();
     });
 
-    // Random Task Wheel picker right under Dashboard
-    const pickRow = smartList.createDiv({
-      cls: "pt-nav-item",
-      attr: { title: "Spin a wheel to pick a random task", "aria-label": "Pick a random task" },
-    });
-    const pickIco = pickRow.createSpan({ cls: "pt-nav-ico" });
-    setIcon(pickIco, "dices");
-    pickRow.createSpan({ cls: "pt-nav-name", text: "Pick a Task" });
-    pickRow.addEventListener("click", () => {
-      this.sidebarOpenMobile = false;
-      this.openRandomPickerModal();
-    });
+
 
     // Favorites section (pinned filters, tags, and projects)
     const favFilters = (this.plugin.settings.savedFilters || []).filter((f) => f.favorite);
@@ -2348,7 +2345,9 @@ export class PureTasksView extends ItemView {
       setIcon(pomoHdrBtn, "timer");
       pomoHdrBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.plugin.togglePomodoroPopover(pomoHdrBtn, e.clientX, e.clientY);
+        this.plugin.togglePomodoroPopover(pomoHdrBtn, e.clientX, e.clientY, {
+          initialMode: "timer",
+        });
       });
     }
 
