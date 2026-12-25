@@ -10918,6 +10918,36 @@ body.is-mobile .pt-pomo-popover {
   color: var(--text-normal);
 }
 
+:is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-tags.pt-list-tag-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  width: auto;
+  max-width: none;
+  height: auto;
+  padding: 0;
+  overflow: visible;
+  white-space: normal;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-tags.pt-list-tag-pills:hover {
+  background: transparent;
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-tags.pt-list-tag-pills.is-clickable:hover .pt-board-tag-pill {
+  background: var(--pt-surface-hover);
+  color: var(--text-normal);
+}
+
+:is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-tags.pt-list-tag-pills.is-static {
+  cursor: default;
+}
+
 
 /* ==========================================================================
    Pomodoro Geometric Timer Faces (Nano Banana Spec — Light & Dark Modes)

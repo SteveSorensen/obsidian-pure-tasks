@@ -190,6 +190,27 @@ function parseBodyNotes(content: string): string[] {
 }
 
 /**
+ * Extracts inline `@Tag` tokens (e.g. `@Netflix`, `@Prime`) from a checklist item
+ * without using `#tag` syntax that Obsidian Linter would move into YAML frontmatter.
+ */
+function parseChecklistInlineTags(rawTitle: string): { title: string; tags: string[] } {
+  const tags: string[] = [];
+  const seen = new Set<string>();
+  const stripped = rawTitle.replace(/(^|\s)@([A-Za-z0-9][A-Za-z0-9_/-]*)/g, (match, lead: string, tag: string) => {
+    const key = tag.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      tags.push(tag);
+    }
+    return lead ? " " : "";
+  });
+  return {
+    title: stripped.replace(/\s+/g, " ").trim(),
+    tags,
+  };
+}
+
+/**
  * Parses a plain `- [ ]` Markdown checklist file (used for Templates & Active Checklists).
  */
 export function parseChecklistFile(
@@ -232,6 +253,8 @@ export function parseChecklistFile(
       continue;
     }
 
+    const parsed = parseChecklistInlineTags(m[3].trim());
+
     tasks.push({
       id: `${filePath}::${i}`,
       filePath,
@@ -239,14 +262,14 @@ export function parseChecklistFile(
       projectName,
       projectFolder,
       section: currentSection,
-      title: m[3].trim(),
+      title: parsed.title || m[3].trim(),
       status: isChecked ? "Done" : "Todo",
       completed: isChecked,
       dueDate: null,
       dueTime: null,
       recurrence: null,
       priority: 0,
-      tags: [],
+      tags: parsed.tags,
       notes: [],
       subtasks: [],
       isActiveChecklist: true,

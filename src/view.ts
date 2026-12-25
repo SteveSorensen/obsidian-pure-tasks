@@ -6843,7 +6843,7 @@ export class PureTasksView extends ItemView {
     const visibleProps = this.plugin.settings.visibleProperties || [];
     const wantDate = visibleProps.includes("date");
     const wantSubtasks = visibleProps.includes("subtasks");
-    const wantTags = visibleProps.includes("tags");
+    const wantTags = visibleProps.includes("tags") || (task.isActiveChecklist && task.tags.length > 0);
     const wantProject = visibleProps.includes("project");
     const wantType = visibleProps.includes("section");
     const wantStatus = visibleProps.includes("status");
@@ -7006,19 +7006,25 @@ export class PureTasksView extends ItemView {
           // 1. Tags column
           if (wantTags) {
             const hasTags = task.tags.length > 0;
-            const tagText = hasTags ? task.tags.join(", ") : "";
-            const tagBtn = propsEl.createEl("button", {
-              cls: `pt-card-prop pt-prop-tags pt-prop-col pt-prop-col-tags is-clickable ${hasTags ? "" : "pt-prop-empty"}`,
-              attr: {
-                type: "button",
-                title: hasTags ? `Tags: ${tagText}` : "Add tags",
-                "data-placeholder": "+ Tag",
-              },
-            });
-            if (hasTags) {
-              tagBtn.createSpan({ cls: "pt-card-prop-val", text: tagText });
+            if (hasTags || !task.isActiveChecklist) {
+              const tagText = hasTags ? task.tags.join(", ") : "";
+              const tagBtn = propsEl.createEl("button", {
+                cls: `pt-card-prop pt-prop-tags pt-prop-col pt-prop-col-tags ${task.isActiveChecklist ? "is-static" : "is-clickable"} ${hasTags ? "pt-list-tag-pills" : "pt-prop-empty"}`,
+                attr: {
+                  type: "button",
+                  title: hasTags ? `Tags: ${tagText}` : "Add tags",
+                  "data-placeholder": "+ Tag",
+                },
+              });
+              if (hasTags) {
+                for (const tg of task.tags) {
+                  tagBtn.createSpan({ cls: "pt-board-tag-pill", text: tg });
+                }
+              }
+              if (!task.isActiveChecklist) {
+                tagBtn.addEventListener("click", (e) => this.showTagsMenu(e, task));
+              }
             }
-            tagBtn.addEventListener("click", (e) => this.showTagsMenu(e, task));
           }
 
           // 2. Project / Type column
