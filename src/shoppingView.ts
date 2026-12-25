@@ -968,8 +968,7 @@ function renderActiveShoppingMode(
     qInput.addEventListener("input", updateGhost);
     // Virtual keyboards often report keydown as "Unidentified"; beforeinput is reliable for Space.
     qInput.addEventListener("beforeinput", (e) => {
-      const ie = e as InputEvent;
-      if (ie.inputType === "insertText" && ie.data === " " && ghostSuggestion && !ie.isComposing) {
+      if (e.inputType === "insertText" && e.data === " " && ghostSuggestion && !e.isComposing) {
         e.preventDefault();
         acceptGhost(true);
       }
@@ -1424,12 +1423,10 @@ function renderActiveShoppingMode(
               allStoreNames,
               data.catalog.map((c) => ({ title: c.title, defaultStore: c.defaultStore }))
             );
-            let moved = 0;
             for (const item of store.items.filter((i) => !i.completed)) {
               const target = map[item.title];
               if (target && allStoreNames.includes(target)) {
                 await moveShoppingItem(app, shoppingFolder, item, target, true);
-                moved++;
               }
             }
             await onRefresh();

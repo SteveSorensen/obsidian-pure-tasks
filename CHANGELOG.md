@@ -2,6 +2,11 @@
 
 All notable changes to **Pure Tasks** are documented here.
 
+## 2.1.0 — 2026-12-24
+
+### Fixed
+- **Scanner & TypeScript Cleanliness:** Removed unnecessary type assertions (`pomodoroView.ts`, `shoppingView.ts`) and unused local counters (`settings.ts`, `shoppingAiModal.ts`, `shoppingView.ts`) for zero Obsidian community scanner warnings and recommendations.
+
 ## 2.0.10 — 2026-12-24
 
 ### Added

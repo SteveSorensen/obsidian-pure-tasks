@@ -71,10 +71,8 @@ class ImportCatalogModal extends Modal {
         const folder =
           this.plugin.settings.shoppingFolder || `${this.plugin.settings.tasksFolder}/Shopping`;
         const dept = deptInput.value.trim() || "General";
-        let added = 0;
         for (const line of lines) {
-          const ok = await addCatalogItem(this.app, folder, line, dept, null);
-          if (ok) added++;
+          await addCatalogItem(this.app, folder, line, dept, null);
         }
         this.close();
       })();

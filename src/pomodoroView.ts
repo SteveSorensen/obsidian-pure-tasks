@@ -860,7 +860,9 @@ export function openPomodoroPopover(opts: {
               const clamped = Math.max(min, Math.min(max, Math.round(next)));
               val = clamped;
               numInput.value = String(clamped);
-              updatePatch({ [key]: clamped } as Partial<PomodoroSettings>);
+              const patch: Partial<PomodoroSettings> = {};
+              patch[key] = clamped;
+              updatePatch(patch);
             };
 
             decBtn.addEventListener("click", () => commit(val - step));
@@ -901,7 +903,9 @@ export function openPomodoroPopover(opts: {
               checked = !checked;
               tog.toggleClass("is-on", checked);
               tog.setAttr("aria-checked", checked ? "true" : "false");
-              updatePatch({ [key]: checked } as Partial<PomodoroSettings>);
+              const patch: Partial<PomodoroSettings> = {};
+              patch[key] = checked;
+              updatePatch(patch);
             });
           };
 
@@ -963,7 +967,9 @@ export function openPomodoroPopover(opts: {
             });
             picker.addEventListener("input", () => {
               swatch.setCssStyles({ backgroundColor: picker.value });
-              updatePatch({ [key]: picker.value } as Partial<PomodoroSettings>);
+              const patch: Partial<PomodoroSettings> = {};
+              patch[key] = picker.value;
+              updatePatch(patch);
             });
           };
 

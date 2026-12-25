@@ -184,10 +184,8 @@ export class ShoppingAiModal extends Modal {
         const chosen = this.suggestions.filter((s) => s.selected);
         if (chosen.length === 0) return;
         const folder = this.plugin.settings.shoppingFolder || `${this.plugin.settings.tasksFolder}/Shopping`;
-        let added = 0;
         for (const item of chosen) {
-          const ok = await addShoppingItem(this.app, folder, item.title, item.store);
-          if (ok) added++;
+          await addShoppingItem(this.app, folder, item.title, item.store);
         }
         this.close();
         await this.onDone();
