@@ -28,6 +28,7 @@ cd /Users/Steve/GitHub/PureTasks \
   && ! rg -n "!important|transition: all|:has\(|text-decoration-(color|thickness|style)" styles.css \
   && ! rg -n "innerHTML|outerHTML|document\.createElement\(|activeLeaf" src/ \
   && ! rg -n "\.style\.[a-zA-Z]+\s*=\s*(\"|'|true|false)" src/ \
+  && ! rg -n '(\\x[01][0-9a-fA-F]|\\u00[01][0-9a-fA-F]|\\u\{0?[01][0-9a-fA-F]\})' src/ \
   && ! rg -n "\.\./" package-lock.json \
   && node -e 'const m=require("./manifest.json"); if(m.description.length>250 || /obsidian/i.test(m.description)) process.exit(1);'
 ```
