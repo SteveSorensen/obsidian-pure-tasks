@@ -175,6 +175,17 @@ export class PureTasksView extends ItemView {
   // Collapsible section state keyed by view + section label
   private collapsedSections = new Set<string>();
 
+  // Brief completion grace period so checked tasks show feedback and don't shift rows mid-click
+  private static readonly COMPLETION_FADE_DELAY_MS = 520;
+  private static readonly COMPLETION_COMMIT_DELAY_MS = 700;
+  private pendingCompletions = new Map<
+    string,
+    { task: PureTask; rowEl: HTMLElement; checkEl: HTMLButtonElement; showCheckIcon: boolean }
+  >();
+  private pendingFadeTimer: number | null = null;
+  private pendingCommitTimer: number | null = null;
+  private pendingFadeActive = false;
+
   // Unified sticky top Add Drawer state (rapid entry for Task / Project / Template)
   private addDrawerOpen = false;
   private addDrawerMode: "task" | "project" | "template" = "task";
@@ -325,6 +336,7 @@ export class PureTasksView extends ItemView {
   }
 
   onClose(): Promise<void> {
+    void this.flushPendingCompletions(false);
     this.closeColumnMenu();
     this.pomodoroChromeUnsub?.();
     this.pomodoroChromeUnsub = null;
@@ -474,8 +486,107 @@ export class PureTasksView extends ItemView {
   }
 
   private setFilter(nextFilter: ViewFilter): void {
+    if (this.pendingCompletions.size > 0) {
+      void this.flushPendingCompletions(true);
+    }
     this.filter = nextFilter;
     this.applyViewSettingsForCurrentFilter();
+  }
+
+  private clearPendingCompletionTimers(): void {
+    if (this.pendingFadeTimer !== null) {
+      window.clearTimeout(this.pendingFadeTimer);
+      this.pendingFadeTimer = null;
+    }
+    if (this.pendingCommitTimer !== null) {
+      window.clearTimeout(this.pendingCommitTimer);
+      this.pendingCommitTimer = null;
+    }
+    this.pendingFadeActive = false;
+  }
+
+  private schedulePendingCompletionCommit(): void {
+    this.clearPendingCompletionTimers();
+    this.pendingFadeTimer = window.setTimeout(() => {
+      this.pendingFadeTimer = null;
+      this.pendingFadeActive = true;
+      for (const entry of this.pendingCompletions.values()) {
+        if (!this.showCompleted || Boolean(entry.task.recurrence)) {
+          entry.rowEl.addClass("is-completing-out");
+        }
+      }
+    }, PureTasksView.COMPLETION_FADE_DELAY_MS);
+
+    this.pendingCommitTimer = window.setTimeout(() => {
+      this.pendingCommitTimer = null;
+      void this.flushPendingCompletions(true);
+    }, PureTasksView.COMPLETION_COMMIT_DELAY_MS);
+  }
+
+  private async flushPendingCompletions(shouldRefresh: boolean): Promise<void> {
+    this.clearPendingCompletionTimers();
+    if (this.pendingCompletions.size === 0) return;
+    const entries = Array.from(this.pendingCompletions.values());
+    this.pendingCompletions.clear();
+    for (const entry of entries) {
+      await toggleTaskComplete(this.app, entry.task, this.plugin.settings.tasksFolder);
+    }
+    if (shouldRefresh) {
+      await this.refresh();
+    }
+  }
+
+  private async handleTaskCheckClick(
+    task: PureTask,
+    rowEl: HTMLElement,
+    checkEl: HTMLButtonElement,
+    showCheckIcon: boolean
+  ): Promise<void> {
+    // Unchecking an already-completed task or prompting for open subtasks executes immediately
+    const needsSubtaskPrompt =
+      task.isYamlNote &&
+      !task.completed &&
+      !task.recurrence &&
+      task.subtasks.some((s) => !s.completed);
+    if (task.completed || needsSubtaskPrompt) {
+      await toggleTaskComplete(this.app, task, this.plugin.settings.tasksFolder);
+      await this.refresh();
+      return;
+    }
+
+    // Clicking again during the brief grace period cancels the completion (accidental-click undo)
+    if (this.pendingCompletions.has(task.id)) {
+      this.pendingCompletions.delete(task.id);
+      checkEl.removeClass("is-checked");
+      checkEl.removeClass("is-popping");
+      if (showCheckIcon) checkEl.empty();
+      rowEl.removeClass("is-done");
+      rowEl.removeClass("is-completing");
+      rowEl.removeClass("is-completing-out");
+      if (this.pendingCompletions.size === 0) {
+        this.clearPendingCompletionTimers();
+      }
+      return;
+    }
+
+    // If a fade-out was already underway, keep existing checked rows steady while the user clicks more
+    if (this.pendingFadeActive) {
+      this.pendingFadeActive = false;
+      for (const entry of this.pendingCompletions.values()) {
+        entry.rowEl.removeClass("is-completing-out");
+      }
+    }
+
+    this.pendingCompletions.set(task.id, { task, rowEl, checkEl, showCheckIcon });
+    checkEl.addClass("is-checked");
+    checkEl.addClass("is-popping");
+    if (showCheckIcon) {
+      checkEl.empty();
+      setIcon(checkEl, "check");
+    }
+    rowEl.addClass("is-done");
+    rowEl.addClass("is-completing");
+    this.schedulePendingCompletionCommit();
   }
 
   openDashboardView(scrollToFocus = false): void {
@@ -6471,10 +6582,13 @@ export class PureTasksView extends ItemView {
       const dayTasks = byDate.get(cellISO) || [];
       const chipWrap = cell.createDiv({ cls: "pt-cal-chips" });
       for (const t of dayTasks) {
+        const pendingEntry = this.pendingCompletions.get(t.id);
+        const isVisuallyDone = t.completed || Boolean(pendingEntry);
+        const isFadingOut = Boolean(pendingEntry) && this.pendingFadeActive && (!this.showCompleted || Boolean(t.recurrence));
         const isOverdue = !t.completed && t.dueDate !== null && t.dueDate < today;
         const prioCls = `pt-cal-prio-${t.priority}`;
         const chip = chipWrap.createDiv({
-          cls: `pt-cal-chip ${t.completed ? "is-done" : ""} ${isOverdue ? "is-overdue" : ""} ${prioCls}`,
+          cls: `pt-cal-chip ${isVisuallyDone ? "is-done" : ""} ${pendingEntry ? "is-completing" : ""} ${isFadingOut ? "is-completing-out" : ""} ${isOverdue ? "is-overdue" : ""} ${prioCls}`,
           attr: { title: `${t.title} (${t.projectName}${t.section ? " · " + t.section : ""})` },
         });
         if (t.isYamlNote) {
@@ -6487,13 +6601,16 @@ export class PureTasksView extends ItemView {
         }
 
         const cb = chip.createEl("button", {
-          cls: `pt-cal-check ${t.completed ? "is-checked" : ""}`,
+          cls: `pt-cal-check ${isVisuallyDone ? "is-checked" : ""}`,
           attr: { "aria-label": `Complete ${t.title}` },
         });
+        if (pendingEntry) {
+          pendingEntry.rowEl = chip;
+          pendingEntry.checkEl = cb;
+        }
         cb.addEventListener("click", (e) => { void (async () => {
           e.stopPropagation();
-          await toggleTaskComplete(this.app, t, this.plugin.settings.tasksFolder);
-          await this.refresh();
+          await this.handleTaskCheckClick(t, chip, cb, false);
         })(); });
 
         const textSpan = chip.createSpan({ cls: "pt-cal-chip-text", text: t.title });
@@ -6712,19 +6829,29 @@ export class PureTasksView extends ItemView {
     const today = todayISO();
 
     for (const task of sorted) {
+      const pendingEntry = this.pendingCompletions.get(task.id);
+      const isVisuallyDone = task.completed || Boolean(pendingEntry);
+      const isFadingOut = Boolean(pendingEntry) && this.pendingFadeActive && (!this.showCompleted || Boolean(task.recurrence));
       const isOverdue = !task.completed && task.dueDate !== null && task.dueDate < today;
       const tr = tbody.createEl("tr", {
-        cls: `${task.completed ? "is-done" : ""} ${isOverdue ? "is-overdue" : ""}`,
+        cls: `${isVisuallyDone ? "is-done" : ""} ${pendingEntry ? "is-completing" : ""} ${isFadingOut ? "is-completing-out" : ""} ${isOverdue ? "is-overdue" : ""}`,
       });
 
       const tdDone = tr.createEl("td", { cls: "pt-col-done" });
       const cb = tdDone.createEl("button", {
-        cls: `pt-check pt-check-p${task.priority} ${task.completed ? "is-checked" : ""}`,
+        cls: `pt-check pt-check-p${task.priority} ${isVisuallyDone ? "is-checked" : ""}`,
         attr: { "aria-label": `Complete ${task.title}` },
       });
-      cb.addEventListener("click", () => { void (async () => {
-        await toggleTaskComplete(this.app, task, this.plugin.settings.tasksFolder);
-        await this.refresh();
+      if (isVisuallyDone) {
+        setIcon(cb, "check");
+      }
+      if (pendingEntry) {
+        pendingEntry.rowEl = tr;
+        pendingEntry.checkEl = cb;
+      }
+      cb.addEventListener("click", (e) => { void (async () => {
+        e.stopPropagation();
+        await this.handleTaskCheckClick(task, tr, cb, true);
       })(); });
 
       const tdTitle = tr.createEl("td", { cls: "pt-col-title" });
@@ -6878,8 +7005,12 @@ export class PureTasksView extends ItemView {
       });
     }
 
+    const pendingEntry = this.pendingCompletions.get(task.id);
+    const isVisuallyDone = task.completed || Boolean(pendingEntry);
+    const isFadingOut = Boolean(pendingEntry) && this.pendingFadeActive && (!this.showCompleted || Boolean(task.recurrence));
+
     const row = rowHost.createDiv({
-      cls: `pt-row ${task.completed ? "is-done" : ""} ${compact ? "is-card" : ""} ${isExpanded ? "is-expanded" : ""} ${enableSwipe ? "is-swipeable" : ""} ${isSelected ? "is-selected" : ""}`,
+      cls: `pt-row ${isVisuallyDone ? "is-done" : ""} ${pendingEntry ? "is-completing" : ""} ${isFadingOut ? "is-completing-out" : ""} ${compact ? "is-card" : ""} ${isExpanded ? "is-expanded" : ""} ${enableSwipe ? "is-swipeable" : ""} ${isSelected ? "is-selected" : ""}`,
       attr: task.isYamlNote ? { "data-task-id": task.id } : undefined,
     });
 
@@ -7061,7 +7192,7 @@ export class PureTasksView extends ItemView {
     }
 
     const cb = row.createEl("button", {
-      cls: `pt-check pt-check-p${task.priority} ${task.completed ? "is-checked" : ""}`,
+      cls: `pt-check pt-check-p${task.priority} ${isVisuallyDone ? "is-checked" : ""}`,
       attr: {
         "aria-label": `Complete ${task.title}`,
         title: task.hasPriority
@@ -7069,13 +7200,16 @@ export class PureTasksView extends ItemView {
           : "No priority (right-click to set)",
       },
     });
-    if (task.completed) {
+    if (isVisuallyDone) {
       setIcon(cb, "check");
+    }
+    if (pendingEntry) {
+      pendingEntry.rowEl = row;
+      pendingEntry.checkEl = cb;
     }
     cb.addEventListener("click", (e) => { void (async () => {
       e.stopPropagation();
-      await toggleTaskComplete(this.app, task, this.plugin.settings.tasksFolder);
-      await this.refresh();
+      await this.handleTaskCheckClick(task, row, cb, true);
     })(); });
     cb.addEventListener("contextmenu", (e) => {
       e.preventDefault();

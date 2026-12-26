@@ -2,6 +2,11 @@
 
 All notable changes to **Pure Tasks** are documented here.
 
+## 2.1.2 — 2026-12-25
+
+### Improved
+- **Task Completion Feedback & Misclick Guard:** Added a crisp ~0.7s completion grace period across List, Board, Table, and Calendar views—tasks show immediate green check + strikethrough feedback, stay in place while checking off multiple items in a row, allow clicking again to cancel before fading out, and flush cleanly on view switch or close.
+
 ## 2.1.0 — 2026-12-24
 
 ### Fixed

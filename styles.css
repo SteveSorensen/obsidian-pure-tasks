@@ -1966,6 +1966,50 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
   stroke-width: 2.75;
 }
 
+@keyframes pt-check-pop {
+  0% { transform: scale(0.84); }
+  55% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+:is(.pure-tasks-root, .modal-container .modal) button.pt-check.is-popping,
+:is(.pure-tasks-root, .modal-container .modal) button.pt-cal-check.is-popping {
+  animation: pt-check-pop 180ms var(--pt-ease);
+}
+
+.pt-row.is-completing,
+.pt-table tbody tr.is-completing,
+.pt-cal-chip.is-completing {
+  transition: opacity 180ms var(--pt-ease), transform 180ms var(--pt-ease);
+}
+
+.pt-row.is-completing-out,
+.pt-table tbody tr.is-completing-out,
+.pt-cal-chip.is-completing-out {
+  opacity: 0;
+  transform: translateX(6px);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.pure-tasks-root, .modal-container .modal) button.pt-check.is-popping,
+  :is(.pure-tasks-root, .modal-container .modal) button.pt-cal-check.is-popping {
+    animation: none;
+  }
+
+  .pt-row.is-completing,
+  .pt-table tbody tr.is-completing,
+  .pt-cal-chip.is-completing {
+    transition: none;
+  }
+
+  .pt-row.is-completing-out,
+  .pt-table tbody tr.is-completing-out,
+  .pt-cal-chip.is-completing-out {
+    transform: none;
+  }
+}
+
 .pt-row-content {
   flex: 1;
   min-width: 0;
