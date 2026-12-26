@@ -72,6 +72,7 @@ Every `Pure*` plugin repo must include these required artifacts before its first
 3. Bump `X.Y.Z` across `manifest.json`, `package.json`, `package-lock.json` (root and `packages[""]` if present), and `versions.json` (`"X.Y.Z": "<minAppVersion>"`).
 4. Re-run `npm run build` and deploy locally to `/Users/Steve/GitHub/Sandbox` and `/Users/Steve/GitHub/Phoenix`.
 5. Commit, create an exact SemVer tag `X.Y.Z` (no `v` prefix), and push `origin main` and `origin X.Y.Z` to GitHub.
+6. Commit and push the deployed plugin files (`.obsidian/plugins/pure-tasks/{main.js,manifest.json,styles.css}` only — never unrelated vault changes) in both `/Users/Steve/GitHub/Phoenix` and `/Users/Steve/GitHub/Sandbox`.
 
 ## Fix Scanner Issues & Re-Publish Workflow
 
