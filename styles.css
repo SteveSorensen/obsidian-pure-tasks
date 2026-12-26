@@ -12650,3 +12650,95 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-po
     transition: none;
   }
 }
+
+/* ==================== VIEW POPOVER FOOTER BAR & GEAR SLIDE-OUT DRAWER ==================== */
+.pt-pop-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.pt-pop-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pt-pop-footer-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding-left: 2px;
+}
+
+.pure-tasks-root button.pt-pop-footer-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--background-modifier-border);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.pure-tasks-root button.pt-pop-footer-pill-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.pure-tasks-root button.pt-pop-gear-btn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.pt-pop-gear-btn svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.75;
+}
+
+.pure-tasks-root button.pt-pop-gear-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.pure-tasks-root button.pt-pop-gear-btn.is-active {
+  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  color: var(--interactive-accent);
+}
+
+.pt-pop-advanced-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 4px;
+  margin-top: 4px;
+  border-top: 1px solid var(--background-modifier-border);
+  background: color-mix(in srgb, var(--background-secondary) 60%, transparent);
+  border-radius: 10px;
+}
+
+.pt-pop-drawer-tabs {
+  margin-bottom: 2px;
+}

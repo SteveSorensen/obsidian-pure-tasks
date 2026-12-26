@@ -149,7 +149,8 @@ export class PureTasksView extends ItemView {
   private showCompleted = false;
   private showUnassignedColumn = true;
   private viewMenuOpen = false;
-  private viewMenuTab: "view" | "colors" = "view";
+  private viewAdvancedOpen = false;
+  private viewAdvancedTab: "appearance" | "colors" = "appearance";
   private searchQuery = "";
   private searchShowCompleted = false;
   private recentViews: RecentViewEntry[] = [];
@@ -3010,31 +3011,16 @@ export class PureTasksView extends ItemView {
     const pop = anchor.createDiv({ cls: "pt-view-popover" });
     pop.addEventListener("click", (e) => e.stopPropagation());
 
-    // Segmented Tab Switcher: View | Colors (or Theme & Colors)
     const isShoppingView = this.filter.kind === "shopping";
-    const tabs = pop.createDiv({ cls: "pt-pop-tabs" });
-    const viewTabBtn = tabs.createEl("button", {
-      cls: `pt-pop-tab ${this.viewMenuTab === "view" ? "is-active" : ""}`,
-      text: "View",
-    });
-    viewTabBtn.addEventListener("click", () => {
-      this.viewMenuTab = "view";
-      this.render();
-    });
-    const colorTabBtn = tabs.createEl("button", {
-      cls: `pt-pop-tab ${this.viewMenuTab === "colors" ? "is-active" : ""}`,
-      text: isShoppingView ? "Store Colors" : "Theme & Colors",
-    });
-    colorTabBtn.addEventListener("click", () => {
-      this.viewMenuTab = "colors";
-      this.render();
-    });
 
-    if (this.viewMenuTab === "colors") {
+    const renderAdvancedDrawer = () => {
+      if (!this.viewAdvancedOpen) return;
+      const drawer = pop.createDiv({ cls: "pt-pop-advanced-drawer" });
+
       if (isShoppingView) {
         const namedStores = this.shoppingData.stores.filter((s) => !s.isUnassigned);
         const storeColors = this.plugin.settings.storeColors || {};
-        const stHead = pop.createDiv({ cls: "pt-pop-row" });
+        const stHead = drawer.createDiv({ cls: "pt-pop-row" });
         stHead.createSpan({ cls: "pt-pop-heading", text: "Store Colors" });
         const stHeadActs = stHead.createDiv({ cls: "pt-shop-pop-head-acts" });
         const autoColorsBtn = stHeadActs.createEl("button", { cls: "pt-link-btn", text: "Auto" });
@@ -3052,7 +3038,7 @@ export class PureTasksView extends ItemView {
           await this.plugin.saveSettings();
         })(); });
 
-        const stList = pop.createDiv({ cls: "pt-pop-prio-list" });
+        const stList = drawer.createDiv({ cls: "pt-pop-prio-list" });
         if (namedStores.length === 0) {
           stList.createDiv({ cls: "pt-shop-pop-sub", text: "Add stores to assign colors." });
         }
@@ -3089,47 +3075,136 @@ export class PureTasksView extends ItemView {
         return;
       }
 
-      // Clean Obsidian-native Appearance controls (Priority & Date colors + Monochrome sidebar)
-      pop.createDiv({ cls: "pt-pop-heading", text: "Appearance" });
+      // Segmented sub-tabs inside drawer (matches Pomodoro's Timers | Theme drawer)
+      const drawerTabs = drawer.createDiv({ cls: "pt-pop-tabs pt-pop-drawer-tabs" });
+      const appTabBtn = drawerTabs.createEl("button", {
+        cls: `pt-pop-tab ${this.viewAdvancedTab === "appearance" ? "is-active" : ""}`,
+        text: "Appearance",
+        attr: { type: "button" },
+      });
+      appTabBtn.addEventListener("click", () => {
+        this.viewAdvancedTab = "appearance";
+        this.render();
+      });
+      const colTabBtn = drawerTabs.createEl("button", {
+        cls: `pt-pop-tab ${this.viewAdvancedTab === "colors" ? "is-active" : ""}`,
+        text: "Colors",
+        attr: { type: "button" },
+      });
+      colTabBtn.addEventListener("click", () => {
+        this.viewAdvancedTab = "colors";
+        this.render();
+      });
 
-      const monoRow = pop.createDiv({ cls: "pt-pop-row" });
-      monoRow.createSpan({ cls: "pt-pop-label", text: "Monochrome Sidebar" });
-      const monoToggle = monoRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
-      monoToggle.checked = Boolean(this.plugin.settings.monochromeSidebar);
-      monoToggle.addEventListener("change", () => { void (async () => {
-        this.plugin.settings.monochromeSidebar = monoToggle.checked;
-        await this.plugin.saveSettings();
-      })(); });
+      if (this.viewAdvancedTab === "appearance") {
+        const monoRow = drawer.createDiv({ cls: "pt-pop-row" });
+        monoRow.createSpan({ cls: "pt-pop-label", text: "Monochrome Sidebar" });
+        const monoToggle = monoRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
+        monoToggle.checked = Boolean(this.plugin.settings.monochromeSidebar);
+        monoToggle.addEventListener("change", () => { void (async () => {
+          this.plugin.settings.monochromeSidebar = monoToggle.checked;
+          await this.plugin.saveSettings();
+        })(); });
 
-      const surf = { ...DEFAULT_SURFACES, ...(this.plugin.settings.surfaces || {}) };
+        const surf = { ...DEFAULT_SURFACES, ...(this.plugin.settings.surfaces || {}) };
 
-      const framelessTasksRow = pop.createDiv({ cls: "pt-pop-row" });
-      framelessTasksRow.createSpan({ cls: "pt-pop-label", text: "Frameless Tasks" });
-      const framelessTasksToggle = framelessTasksRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
-      framelessTasksToggle.checked = Boolean(surf.trayFrameless);
-      framelessTasksToggle.addEventListener("change", () => { void (async () => {
-        this.plugin.settings.surfaces = {
-          ...DEFAULT_SURFACES,
-          ...this.plugin.settings.surfaces,
-          trayFrameless: framelessTasksToggle.checked,
-        };
-        await this.plugin.saveSettings();
-      })(); });
+        const framelessTasksRow = drawer.createDiv({ cls: "pt-pop-row" });
+        framelessTasksRow.createSpan({ cls: "pt-pop-label", text: "Frameless Tasks" });
+        const framelessTasksToggle = framelessTasksRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
+        framelessTasksToggle.checked = Boolean(surf.trayFrameless);
+        framelessTasksToggle.addEventListener("change", () => { void (async () => {
+          this.plugin.settings.surfaces = {
+            ...DEFAULT_SURFACES,
+            ...this.plugin.settings.surfaces,
+            trayFrameless: framelessTasksToggle.checked,
+          };
+          await this.plugin.saveSettings();
+        })(); });
 
-      const framelessSidebarRow = pop.createDiv({ cls: "pt-pop-row" });
-      framelessSidebarRow.createSpan({ cls: "pt-pop-label", text: "Frameless Sidebar" });
-      const framelessSidebarToggle = framelessSidebarRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
-      framelessSidebarToggle.checked = Boolean(surf.sidebarFrameless);
-      framelessSidebarToggle.addEventListener("change", () => { void (async () => {
-        this.plugin.settings.surfaces = {
-          ...DEFAULT_SURFACES,
-          ...this.plugin.settings.surfaces,
-          sidebarFrameless: framelessSidebarToggle.checked,
-        };
-        await this.plugin.saveSettings();
-      })(); });
+        const framelessSidebarRow = drawer.createDiv({ cls: "pt-pop-row" });
+        framelessSidebarRow.createSpan({ cls: "pt-pop-label", text: "Frameless Sidebar" });
+        const framelessSidebarToggle = framelessSidebarRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
+        framelessSidebarToggle.checked = Boolean(surf.sidebarFrameless);
+        framelessSidebarToggle.addEventListener("change", () => { void (async () => {
+          this.plugin.settings.surfaces = {
+            ...DEFAULT_SURFACES,
+            ...this.plugin.settings.surfaces,
+            sidebarFrameless: framelessSidebarToggle.checked,
+          };
+          await this.plugin.saveSettings();
+        })(); });
 
-      const prioHead = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
+        const surfHead = drawer.createDiv({ cls: "pt-pop-row pt-pop-divider" });
+        surfHead.createSpan({ cls: "pt-pop-heading", text: "Surfaces" });
+        const resetSurfBtn = surfHead.createEl("button", { cls: "pt-link-btn", text: "Reset" });
+        resetSurfBtn.addEventListener("click", () => { void (async () => {
+          this.plugin.settings.surfaces = { ...DEFAULT_SURFACES };
+          await this.plugin.saveSettings();
+        })(); });
+
+        const surfList = drawer.createDiv({ cls: "pt-pop-prio-list" });
+        const surfItems: Array<{
+          label: string;
+          colorKey: "trayColor" | "sidebarColor";
+          framelessKey: "trayFrameless" | "sidebarFrameless";
+          cssVar: string;
+          fallbackHex: string;
+        }> = [
+          {
+            label: "Task Frames",
+            colorKey: "trayColor",
+            framelessKey: "trayFrameless",
+            cssVar: "--pt-surface-tray",
+            fallbackHex: "#f4f4f5",
+          },
+          {
+            label: "Navigation Bar",
+            colorKey: "sidebarColor",
+            framelessKey: "sidebarFrameless",
+            cssVar: "--pt-surface-sidebar",
+            fallbackHex: "#ececee",
+          },
+        ];
+
+        for (const item of surfItems) {
+          const row = surfList.createDiv({ cls: "pt-pop-row" });
+          row.createSpan({ cls: "pt-pop-label", text: item.label });
+          const isFrameless = Boolean(surf[item.framelessKey]);
+          const col = surf[item.colorKey] || item.fallbackHex;
+          const swatch = row.createEl("label", {
+            cls: `pt-prio-color-btn pt-surface-swatch ${isFrameless ? "is-dimmed" : ""}`,
+            attr: { title: `Change color for ${item.label}` },
+          });
+          swatch.setCssStyles({ backgroundColor: surf[item.colorKey] || `var(${item.cssVar})` });
+          const picker = swatch.createEl("input", {
+            cls: "pt-color-overlay-input",
+            attr: {
+              type: "color",
+              value: /^#[0-9a-f]{6}$/i.test(col) ? col : item.fallbackHex,
+              "aria-label": `Change color for ${item.label}`,
+            },
+          });
+          picker.addEventListener("input", () => {
+            swatch.setCssStyles({ backgroundColor: picker.value });
+            swatch.removeClass("is-dimmed");
+            this.contentEl.removeClass(item.framelessKey === "trayFrameless" ? "pt-tray-frameless" : "pt-sidebar-frameless");
+            this.contentEl.setCssProps({ [item.cssVar]: picker.value });
+          });
+          picker.addEventListener("change", () => { void (async () => {
+            this.plugin.settings.surfaces = {
+              ...DEFAULT_SURFACES,
+              ...this.plugin.settings.surfaces,
+              [item.colorKey]: picker.value,
+              [item.framelessKey]: false,
+            };
+            await this.plugin.saveSettings();
+          })(); });
+        }
+        return;
+      }
+
+      // Colors sub-tab (Priority Colors + Date Colors)
+      const prioHead = drawer.createDiv({ cls: "pt-pop-row" });
       prioHead.createSpan({ cls: "pt-pop-heading", text: "Priority Colors" });
       const resetColorsBtn = prioHead.createEl("button", { cls: "pt-link-btn", text: "Reset" });
       resetColorsBtn.addEventListener("click", () => { void (async () => {
@@ -3137,7 +3212,7 @@ export class PureTasksView extends ItemView {
         await this.plugin.saveSettings();
       })(); });
 
-      const prioList = pop.createDiv({ cls: "pt-pop-prio-list" });
+      const prioList = drawer.createDiv({ cls: "pt-pop-prio-list" });
       const pColors = this.plugin.settings.priorityColors || DEFAULT_PRIORITY_COLORS;
       for (const lvl of [4, 3, 2, 1, 0] as PriorityLevel[]) {
         const row = prioList.createDiv({ cls: "pt-pop-row" });
@@ -3170,7 +3245,7 @@ export class PureTasksView extends ItemView {
         })(); });
       }
 
-      const dateHead = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
+      const dateHead = drawer.createDiv({ cls: "pt-pop-row pt-pop-divider" });
       dateHead.createSpan({ cls: "pt-pop-heading", text: "Date Colors" });
       const resetDatesBtn = dateHead.createEl("button", { cls: "pt-link-btn", text: "Reset" });
       resetDatesBtn.addEventListener("click", () => { void (async () => {
@@ -3178,7 +3253,7 @@ export class PureTasksView extends ItemView {
         await this.plugin.saveSettings();
       })(); });
 
-      const dateList = pop.createDiv({ cls: "pt-pop-prio-list" });
+      const dateList = drawer.createDiv({ cls: "pt-pop-prio-list" });
       const dColors = this.plugin.settings.dateColors || DEFAULT_DATE_COLORS;
       const dateItems: Array<{ key: "overdue" | "today" | "upcoming"; label: string }> = [
         { key: "overdue", label: "Overdue" },
@@ -3215,77 +3290,29 @@ export class PureTasksView extends ItemView {
           await this.plugin.saveSettings();
         })(); });
       }
+    };
 
-      // Surfaces (Task Frames & Navigation Bar colors)
-      const surfHead = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
-      surfHead.createSpan({ cls: "pt-pop-heading", text: "Surfaces" });
-      const resetSurfBtn = surfHead.createEl("button", { cls: "pt-link-btn", text: "Reset" });
-      resetSurfBtn.addEventListener("click", () => { void (async () => {
-        this.plugin.settings.surfaces = { ...DEFAULT_SURFACES };
-        await this.plugin.saveSettings();
-      })(); });
-
-      const surfList = pop.createDiv({ cls: "pt-pop-prio-list" });
-      const surfItems: Array<{
-        label: string;
-        colorKey: "trayColor" | "sidebarColor";
-        framelessKey: "trayFrameless" | "sidebarFrameless";
-        cssVar: string;
-        fallbackHex: string;
-      }> = [
-        {
-          label: "Task Frames",
-          colorKey: "trayColor",
-          framelessKey: "trayFrameless",
-          cssVar: "--pt-surface-tray",
-          fallbackHex: "#f4f4f5",
+    const appendFooterBar = (renderLeft: (leftEl: HTMLElement) => void, gearTitle: string) => {
+      const footer = pop.createDiv({ cls: "pt-pop-footer-bar pt-pop-divider" });
+      const leftEl = footer.createDiv({ cls: "pt-pop-footer-left" });
+      renderLeft(leftEl);
+      const gearBtn = footer.createEl("button", {
+        cls: `pt-pop-gear-btn ${this.viewAdvancedOpen ? "is-active" : ""}`,
+        attr: {
+          type: "button",
+          title: gearTitle,
+          "aria-label": gearTitle,
+          "aria-expanded": String(this.viewAdvancedOpen),
         },
-        {
-          label: "Navigation Bar",
-          colorKey: "sidebarColor",
-          framelessKey: "sidebarFrameless",
-          cssVar: "--pt-surface-sidebar",
-          fallbackHex: "#ececee",
-        },
-      ];
-
-      for (const item of surfItems) {
-        const row = surfList.createDiv({ cls: "pt-pop-row" });
-        row.createSpan({ cls: "pt-pop-label", text: item.label });
-        const isFrameless = Boolean(surf[item.framelessKey]);
-        const col = surf[item.colorKey] || item.fallbackHex;
-        const swatch = row.createEl("label", {
-          cls: `pt-prio-color-btn pt-surface-swatch ${isFrameless ? "is-dimmed" : ""}`,
-          attr: { title: `Change color for ${item.label}` },
-        });
-        swatch.setCssStyles({ backgroundColor: surf[item.colorKey] || `var(${item.cssVar})` });
-        const picker = swatch.createEl("input", {
-          cls: "pt-color-overlay-input",
-          attr: {
-            type: "color",
-            value: /^#[0-9a-f]{6}$/i.test(col) ? col : item.fallbackHex,
-            "aria-label": `Change color for ${item.label}`,
-          },
-        });
-        picker.addEventListener("input", () => {
-          swatch.setCssStyles({ backgroundColor: picker.value });
-          swatch.removeClass("is-dimmed");
-          this.contentEl.removeClass(item.framelessKey === "trayFrameless" ? "pt-tray-frameless" : "pt-sidebar-frameless");
-          this.contentEl.setCssProps({ [item.cssVar]: picker.value });
-        });
-        picker.addEventListener("change", () => { void (async () => {
-          this.plugin.settings.surfaces = {
-            ...DEFAULT_SURFACES,
-            ...this.plugin.settings.surfaces,
-            [item.colorKey]: picker.value,
-            [item.framelessKey]: false,
-          };
-          await this.plugin.saveSettings();
-        })(); });
-      }
-
-      return;
-    }
+      });
+      setIcon(gearBtn, "more-horizontal");
+      gearBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.viewAdvancedOpen = !this.viewAdvancedOpen;
+        this.render();
+      });
+      renderAdvancedDrawer();
+    };
 
     // Shopping-specific View options (List | Board | Card + Grouping + Sorting + Properties)
     if (this.filter.kind === "shopping") {
@@ -3405,29 +3432,30 @@ export class PureTasksView extends ItemView {
         });
       }
 
-      const mgrWrap = pop.createDiv({ cls: "pt-pop-divider pt-shop-pop-seed-wrap" });
-      const mgrBtn = mgrWrap.createEl("button", {
-        cls: "pt-shop-pop-mgr-btn",
-        attr: { type: "button" },
-      });
-      const mIco = mgrBtn.createSpan({ cls: "pt-shop-mini-ico" });
-      setIcon(mIco, "sliders-vertical");
-      mgrBtn.createSpan({ text: "Manage Stores" });
-      mgrBtn.addEventListener("click", () => {
-        const shoppingFolder = this.plugin.settings.shoppingFolder || "Pure Tasks/Shopping";
-        this.viewMenuOpen = false;
-        this.render();
-        openShoppingManagerModal(
-          this.app,
-          "stores",
-          () => this.shoppingData,
-          shoppingFolder,
-          this.plugin.settings.storeColors,
-          async () => {
-            await this.refresh();
-          }
-        );
-      });
+      appendFooterBar((leftEl) => {
+        const mgrBtn = leftEl.createEl("button", {
+          cls: "pt-pop-footer-pill-btn",
+          attr: { type: "button" },
+        });
+        const mIco = mgrBtn.createSpan({ cls: "pt-shop-mini-ico" });
+        setIcon(mIco, "sliders-vertical");
+        mgrBtn.createSpan({ text: "Manage Stores" });
+        mgrBtn.addEventListener("click", () => {
+          const shoppingFolder = this.plugin.settings.shoppingFolder || "Pure Tasks/Shopping";
+          this.viewMenuOpen = false;
+          this.render();
+          openShoppingManagerModal(
+            this.app,
+            "stores",
+            () => this.shoppingData,
+            shoppingFolder,
+            this.plugin.settings.storeColors,
+            async () => {
+              await this.refresh();
+            }
+          );
+        });
+      }, "Store Colors");
       return;
     }
 
@@ -3659,7 +3687,7 @@ export class PureTasksView extends ItemView {
     const propsChanged =
       this.visibleProperties.length !== viewDefaults.visibleProperties.length ||
       this.visibleProperties.some((p) => !viewDefaults.visibleProperties.includes(p));
-    if (
+    const isModified =
       this.sortMode !== viewDefaults.sortMode ||
       this.sortAsc !== viewDefaults.sortAsc ||
       this.secondarySortMode !== viewDefaults.secondarySortMode ||
@@ -3670,26 +3698,36 @@ export class PureTasksView extends ItemView {
       this.priorityFilter !== viewDefaults.priorityFilter ||
       this.showCompleted !== viewDefaults.showCompleted ||
       this.showUnassignedColumn !== viewDefaults.showUnassignedColumn ||
-      propsChanged
-    ) {
-      const resetWrap = pop.createDiv({ cls: "pt-pop-reset-wrap" });
-      const resetBtn = resetWrap.createEl("button", { cls: "pt-btn pt-pop-reset", text: "Reset All" });
-      resetBtn.addEventListener("click", () => {
-        this.sortMode = viewDefaults.sortMode;
-        this.sortAsc = viewDefaults.sortAsc;
-        this.secondarySortMode = viewDefaults.secondarySortMode;
-        this.secondarySortAsc = viewDefaults.secondarySortAsc;
-        this.groupMode = viewDefaults.groupMode;
-        this.swimlaneMode = viewDefaults.swimlaneMode;
-        this.dateFilter = viewDefaults.dateFilter;
-        this.priorityFilter = viewDefaults.priorityFilter;
-        this.showCompleted = viewDefaults.showCompleted;
-        this.showUnassignedColumn = viewDefaults.showUnassignedColumn;
-        this.visibleProperties = [...viewDefaults.visibleProperties];
-        this.persistCurrentViewSettings();
-        this.render();
-      });
-    }
+      propsChanged;
+
+    appendFooterBar((leftEl) => {
+      if (isModified) {
+        const resetBtn = leftEl.createEl("button", {
+          cls: "pt-pop-footer-pill-btn",
+          attr: { type: "button" },
+        });
+        const rIco = resetBtn.createSpan({ cls: "pt-shop-mini-ico" });
+        setIcon(rIco, "rotate-ccw");
+        resetBtn.createSpan({ text: "Reset View" });
+        resetBtn.addEventListener("click", () => {
+          this.sortMode = viewDefaults.sortMode;
+          this.sortAsc = viewDefaults.sortAsc;
+          this.secondarySortMode = viewDefaults.secondarySortMode;
+          this.secondarySortAsc = viewDefaults.secondarySortAsc;
+          this.groupMode = viewDefaults.groupMode;
+          this.swimlaneMode = viewDefaults.swimlaneMode;
+          this.dateFilter = viewDefaults.dateFilter;
+          this.priorityFilter = viewDefaults.priorityFilter;
+          this.showCompleted = viewDefaults.showCompleted;
+          this.showUnassignedColumn = viewDefaults.showUnassignedColumn;
+          this.visibleProperties = [...viewDefaults.visibleProperties];
+          this.persistCurrentViewSettings();
+          this.render();
+        });
+      } else {
+        leftEl.createSpan({ cls: "pt-pop-footer-meta", text: "Theme & Colors" });
+      }
+    }, "Theme & Colors");
   }
 
   private renderAddDrawer(container: HTMLElement): void {
