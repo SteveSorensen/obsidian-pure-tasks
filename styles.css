@@ -48,6 +48,41 @@
   --pt-shadow-modal: 0 28px 68px -12px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.09);
 }
 
+/* High-contrast text caret across Pure Tasks inputs/textareas (especially iPad/iOS dark mode) */
+:is(
+  .pure-tasks-root,
+  .pt-detail-modal-shell,
+  .pt-filter-modal-shell,
+  .pt-ai-modal-shell,
+  .pure-ai-modal-shell,
+  .pt-custom-repeat-shell,
+  .pt-picker-modal-shell,
+  .pt-search-modal-shell,
+  .pt-style-modal,
+  .pt-theme-modal,
+  .pt-modal,
+  .pt-col-popover
+) :is(input, textarea, [contenteditable="true"]) {
+  caret-color: var(--text-normal);
+}
+
+.theme-dark :is(
+  .pure-tasks-root,
+  .pt-detail-modal-shell,
+  .pt-filter-modal-shell,
+  .pt-ai-modal-shell,
+  .pure-ai-modal-shell,
+  .pt-custom-repeat-shell,
+  .pt-picker-modal-shell,
+  .pt-search-modal-shell,
+  .pt-style-modal,
+  .pt-theme-modal,
+  .pt-modal,
+  .pt-col-popover
+) :is(input, textarea, [contenteditable="true"]) {
+  caret-color: color-mix(in srgb, var(--text-normal) 85%, #ffffff);
+}
+
 .workspace-leaf-content .view-content.pure-tasks-root{
   --pt-accent: var(--interactive-accent);
   --pt-accent-soft: color-mix(in srgb, var(--pt-accent) 11%, transparent);
@@ -138,17 +173,70 @@
   padding-left: 50px;
 }
 
-@media (max-width: 720px) {
-  .pure-tasks-root button.pt-sidebar-edge-toggle {
-    left: 10px;
-    top: 18px;
-  }
-  .pure-tasks-root .pt-shell.pt-sidebar-open button.pt-sidebar-edge-toggle {
-    left: 235px;
-  }
-  .pure-tasks-root .pt-header {
-    padding-left: 46px;
-  }
+.pure-tasks-root .pt-shell:not(.is-compact) button.pt-hamburger-btn {
+  display: none;
+}
+
+.pure-tasks-root .pt-sidebar-backdrop {
+  display: none;
+}
+
+/* Compact / Narrow / iPad Windowed Mode: Hamburger menu + slide-over drawer */
+.pure-tasks-root .pt-shell.is-compact button.pt-hamburger-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.pure-tasks-root .pt-shell.is-compact button.pt-sidebar-edge-toggle,
+.pure-tasks-root .pt-shell.is-compact .pt-sidebar-resizer {
+  display: none;
+}
+
+.pure-tasks-root .pt-shell.is-compact .pt-header {
+  padding: 12px 14px;
+}
+
+.pure-tasks-root .pt-shell.is-compact .pt-quick-add-wrap {
+  padding: 10px 14px;
+}
+
+.pure-tasks-root .pt-shell.is-compact .pt-body {
+  padding: 12px 14px 36px;
+}
+
+.pure-tasks-root .pt-shell.is-compact .pt-main {
+  width: 100%;
+  min-width: 0;
+}
+
+.pure-tasks-root .pt-shell.is-compact .pt-sidebar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: min(280px, 82vw);
+  min-width: 0;
+  padding: 14px 14px 18px 12px;
+  border-right: 1px solid color-mix(in srgb, var(--background-modifier-border) 58%, transparent);
+  z-index: 40;
+  opacity: 1;
+  transform: translateX(-105%);
+  pointer-events: none;
+  box-shadow: 6px 0 24px rgba(0, 0, 0, 0.28);
+  transition: transform 200ms var(--pt-ease);
+}
+
+.pure-tasks-root .pt-shell.is-compact.pt-sidebar-open .pt-sidebar {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.pure-tasks-root .pt-shell.is-compact.pt-sidebar-open .pt-sidebar-backdrop {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  background: rgba(0, 0, 0, 0.36);
 }
 
 /* Collapsible & Resizable Sidebar */
@@ -1131,11 +1219,11 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-status {
-  width: 102px;
+  width: 108px;
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-priority {
-  width: 78px;
+  width: 84px;
 }
 
 /* Blank clickable property cells: invisible at rest, gentle cue on hover */
@@ -3126,20 +3214,35 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
   gap: 10px;
 }
 
+.pt-empty-today-art-wrap {
+  width: 100%;
+  max-width: 100%;
+  background: var(--pt-surface-canvas, var(--background-primary));
+  isolation: isolate;
+}
+
+.pt-empty-today-art-blend {
+  width: 100%;
+  mix-blend-mode: multiply;
+}
+
 .pt-empty-today-art {
   width: 100%;
-  max-width: 600px;
   height: auto;
   display: block;
-  mix-blend-mode: multiply;
   user-select: none;
   pointer-events: none;
 }
 
-.theme-dark .pt-empty-today-art {
-  filter: invert(1) contrast(0.92);
+.theme-dark .pt-empty-today-art-blend {
   mix-blend-mode: screen;
-  opacity: 0.82;
+}
+
+.theme-dark .pt-empty-today-art {
+  filter: invert(1) contrast(1.04) brightness(0.95);
+  opacity: 0.84;
+  -webkit-mask-image: radial-gradient(ellipse 76% 74% at 50% 50%, #000 58%, transparent 98%);
+  mask-image: radial-gradient(ellipse 76% 74% at 50% 50%, #000 58%, transparent 98%);
 }
 
 .pt-empty-today-title {
@@ -3589,11 +3692,24 @@ body.is-mobile .pt-modal-resize-handle {
 /* Expandable Todoist-Style Date & Recurrence Picker */
 .pt-date-picker-pop {
   --pt-base: 15px;
-  width: 268px;
+  width: 280px;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0;
   border: none;
   background: transparent;
   box-shadow: none;
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pt-date-picker-pop.is-repeat-open {
+  width: min(320px, calc(100vw - 24px));
+}
+
+body.is-mobile .pt-date-picker-pop,
+body.is-mobile .pt-date-picker-pop.is-repeat-open {
+  width: min(336px, calc(100vw - 24px));
 }
 
 .pt-date-picker-pop .pt-date-picker {
@@ -4663,20 +4779,7 @@ body.is-mobile .pt-modal-resize-handle {
 
 @media (max-width: 720px) {
   .pt-mobile-only { display: inline-flex; }
-  .pt-sidebar {
-    position: absolute;
-    left: -270px;
-    top: 0;
-    bottom: 0;
-    z-index: 30;
-    transition: left 0.2s ease;
-    box-shadow: 4px 0 18px rgba(0, 0, 0, 0.2);
-  }
-  .pt-shell.pt-sidebar-open .pt-sidebar { left: 0; }
   .pt-fm-view-grid { grid-template-columns: 1fr; }
-  .pt-header { padding: 12px 14px; }
-  .pt-quick-add-wrap { padding: 10px 14px; }
-  .pt-body { padding: 12px 14px 36px; }
   .pt-cal-cell { height: 96px; }
 }
 
@@ -4709,13 +4812,10 @@ body.is-mobile .pure-tasks-root .pt-shell.is-sidebar-collapsed button.pt-sidebar
   left: 12px;
 }
 
-@media (max-width: 720px) {
-  body.is-mobile .pure-tasks-root button.pt-sidebar-edge-toggle {
-    left: 10px;
-  }
-  body.is-mobile .pure-tasks-root .pt-shell.pt-sidebar-open button.pt-sidebar-edge-toggle {
-    left: 267px;
-  }
+body.is-mobile .pt-shell.is-compact .pt-sidebar {
+  width: min(280px, 82vw);
+  min-width: 0;
+  padding: 12px 14px 16px 10px;
 }
 
 body.is-mobile .pt-sidebar {
@@ -9697,6 +9797,215 @@ body.is-mobile .pt-shop-editor-grid {
   font-weight: 600;
 }
 
+/* Task quick-add type-to-search (Reopen / Clone / Open existing) */
+.pt-task-suggest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(38vh, 320px);
+  overflow-y: auto;
+  margin-top: 6px;
+  margin-bottom: 4px;
+  border-top: 1px solid var(--background-modifier-border);
+  padding-top: 6px;
+}
+
+.pt-task-suggest-list.is-empty {
+  display: none;
+}
+
+.pt-task-suggest-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--text-muted);
+  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pt-task-suggest-row:hover,
+.pt-task-suggest-row.is-active {
+  background: var(--background-modifier-hover);
+}
+
+.pt-task-suggest-ico {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-faint);
+  transition: color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pt-task-suggest-ico svg {
+  width: 15px;
+  height: 15px;
+}
+
+.pt-task-suggest-row.is-completed:hover .pt-task-suggest-ico,
+.pt-task-suggest-row.is-completed.is-active .pt-task-suggest-ico {
+  color: var(--pt-accent);
+}
+
+.pt-task-suggest-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pt-task-suggest-title {
+  font-size: var(--pt-text-body);
+  line-height: 1.3;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pt-task-suggest-title strong {
+  font-weight: 650;
+  color: var(--text-normal);
+}
+
+.pt-task-suggest-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: calc(var(--pt-base, 14px) * 0.8);
+  line-height: 1.3;
+  color: var(--text-faint);
+}
+
+.pt-task-suggest-loc {
+  flex: 0 0 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pt-task-suggest-note {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+}
+
+.pt-task-suggest-note-ico {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-faint);
+}
+
+.pt-task-suggest-note-ico svg {
+  width: 11px;
+  height: 11px;
+}
+
+.pt-task-suggest-note-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pt-task-suggest-note-text strong {
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.pt-task-suggest-right {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pt-task-suggest-status {
+  font-size: calc(var(--pt-base, 14px) * 0.78);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.pt-task-suggest-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: calc(var(--pt-base, 14px) * 0.76);
+  color: var(--pt-accent);
+  background: color-mix(in srgb, var(--pt-accent) 14%, transparent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pure-tasks-root button.pt-task-suggest-clone,
+.pt-modal button.pt-task-suggest-clone {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-faint);
+  opacity: 0.55;
+  cursor: pointer;
+  transition:
+    opacity 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pt-task-suggest-row:hover button.pt-task-suggest-clone,
+.pt-task-suggest-row.is-active button.pt-task-suggest-clone,
+.pure-tasks-root button.pt-task-suggest-clone:focus-visible,
+.pt-modal button.pt-task-suggest-clone:focus-visible {
+  opacity: 1;
+}
+
+.pure-tasks-root button.pt-task-suggest-clone:hover,
+.pt-modal button.pt-task-suggest-clone:hover {
+  background: var(--background-modifier-active-hover);
+  color: var(--text-normal);
+  opacity: 1;
+}
+
+.pure-tasks-root button.pt-task-suggest-clone svg,
+.pt-modal button.pt-task-suggest-clone svg {
+  width: 14px;
+  height: 14px;
+}
+
+body.is-mobile .pure-tasks-root button.pt-task-suggest-clone,
+body.is-mobile .pt-modal button.pt-task-suggest-clone {
+  width: 34px;
+  height: 34px;
+  opacity: 0.9;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pt-task-suggest-row,
+  .pt-task-suggest-ico,
+  .pure-tasks-root button.pt-task-suggest-clone,
+  .pt-modal button.pt-task-suggest-clone {
+    transition: none;
+  }
+}
+
 /* ── Plan Trip Chip Cloud & Recurring ──────────────────────────────────── */
 .pt-shop-pantry-sticky {
   position: sticky;
@@ -11132,16 +11441,16 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-ca
   }
 
   body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-loc.is-wide {
-    width: 196px;
-    max-width: 196px;
+    width: 180px;
+    max-width: 180px;
   }
 
   body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-status {
-    width: 106px;
+    width: 122px;
   }
 
   body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-card) button.pt-prop-col-priority {
-    width: 82px;
+    width: 96px;
   }
 }
 
@@ -11831,4 +12140,469 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-row:not(.is-ca
   align-items: center;
   justify-content: flex-start;
   gap: 7px;
+}
+
+/* Inline Touch-Friendly Repeat Drawer (Pomodoro Settings Drawer Style) */
+.pt-dp-rep-row.is-open {
+  border-color: color-mix(in srgb, var(--pt-accent) 45%, var(--background-modifier-border));
+  background: color-mix(in srgb, var(--pt-accent) 6%, var(--background-primary));
+}
+
+.pt-dp-rep-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pt-dp-rep-chev {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+  color: var(--text-faint);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pt-dp-rep-chev svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pt-dp-rep-row.is-open .pt-dp-rep-chev {
+  transform: rotate(180deg);
+  color: var(--pt-accent);
+}
+
+.pt-repeat-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 2px;
+  padding: 10px 2px 2px;
+  border-top: 1px solid var(--background-modifier-border);
+  animation: pt-pomo-drawer-in 160ms var(--pt-ease);
+}
+
+.pt-rep-seg {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 9px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  box-sizing: border-box;
+}
+
+.pt-rep-mini-seg {
+  width: auto;
+  min-width: 158px;
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-seg-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  height: auto;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
+  transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-seg-btn:hover {
+  color: var(--text-normal);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-seg-btn.is-active {
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.theme-dark :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-seg-btn.is-active {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
+}
+
+.pt-rep-sub-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  height: auto;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-normal);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-pill-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-pill-btn.is-active {
+  background: var(--background-primary);
+  border-color: color-mix(in srgb, var(--pt-accent) 55%, var(--background-modifier-border));
+  color: var(--pt-accent);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.pt-rep-pill-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-faint);
+}
+
+.pt-rep-pill-ico,
+.pt-rep-pill-chev {
+  display: inline-flex;
+  align-items: center;
+}
+
+.pt-rep-pill-ico svg,
+.pt-rep-pill-chev svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pt-rep-pill-chev {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pt-rep-custom-toggle.is-expanded .pt-rep-pill-chev {
+  transform: rotate(180deg);
+}
+
+.pt-rep-summary {
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 2px 6px 0;
+}
+
+.pt-rep-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: pt-pomo-drawer-in 160ms var(--pt-ease);
+}
+
+.pt-rep-divider {
+  height: 1px;
+  background: var(--background-modifier-border);
+}
+
+.pt-rep-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+}
+
+.pt-rep-lbl {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-normal);
+  flex-shrink: 0;
+}
+
+.pt-rep-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pt-rep-sublbl {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.pt-rep-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-step-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-step-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) input.pt-rep-step-input {
+  width: 40px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-normal);
+  -moz-appearance: textfield;
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) input.pt-rep-step-input::-webkit-outer-spin-button,
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) input.pt-rep-step-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.pt-rep-dow-row {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  justify-items: center;
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-dow-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-dow-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-dow-btn.is-selected {
+  background: var(--pt-accent);
+  border-color: var(--pt-accent);
+  color: #ffffff;
+}
+
+.pt-rep-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-chip-btn {
+  min-height: 30px;
+  height: auto;
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  box-shadow: none;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-chip-btn.is-active {
+  background: var(--background-primary);
+  border-color: var(--pt-accent);
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.pt-rep-pair-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) select.pt-rep-select,
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) input.pt-rep-date-input {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: 12.5px;
+  box-shadow: none;
+}
+
+.pt-rep-preview {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-normal);
+  text-align: center;
+  line-height: 1.35;
+}
+
+.pt-rep-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-clear-btn {
+  min-height: 32px;
+  height: auto;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-clear-btn:hover {
+  background: var(--background-modifier-hover);
+  color: #d1453b;
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-apply-btn {
+  flex: 1;
+  min-height: 34px;
+  height: auto;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: none;
+  background: var(--pt-accent);
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #ffffff;
+  cursor: pointer;
+  transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-apply-btn:hover {
+  opacity: 0.92;
+}
+
+/* iPad & Mobile Touch Target Tuning for Repeat Drawer */
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) .pt-dp-foot-trigger {
+  min-height: 38px;
+  padding: 6px 2px;
+  font-size: 14px;
+}
+
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-seg-btn {
+  min-height: 38px;
+  padding: 7px 6px;
+  font-size: 13px;
+}
+
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-pill-btn {
+  min-height: 38px;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-step-btn {
+  width: 34px;
+  height: 34px;
+}
+
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) input.pt-rep-step-input {
+  height: 32px;
+  font-size: 14px;
+}
+
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-dow-btn {
+  width: 38px;
+  height: 38px;
+  font-size: 13px;
+}
+
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-chip-btn {
+  min-height: 36px;
+  font-size: 12.5px;
+}
+
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) select.pt-rep-select,
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) input.pt-rep-date-input {
+  min-height: 38px;
+  font-size: 14px;
+}
+
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-clear-btn,
+body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-pop) button.pt-rep-apply-btn {
+  min-height: 40px;
+  font-size: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pt-date-picker-pop,
+  .pt-repeat-drawer,
+  .pt-rep-custom,
+  .pt-dp-rep-chev,
+  .pt-rep-pill-chev {
+    animation: none;
+    transition: none;
+  }
 }

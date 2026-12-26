@@ -213,6 +213,22 @@ export type SwimlaneMode = "none" | "section" | "project" | "priority" | "tag";
 export type DateFilterMode = "all" | "overdue" | "today" | "week" | "nodate";
 export type PriorityFilterMode = "all" | "4" | "3" | "2" | "1" | "0";
 
+export interface ViewDisplaySettings {
+  layout?: LayoutMode;
+  groupMode?: GroupMode;
+  swimlaneMode?: SwimlaneMode;
+  sortMode?: SortMode;
+  sortAsc?: boolean;
+  secondarySortMode?: SortMode;
+  secondarySortAsc?: boolean;
+  dateFilter?: DateFilterMode;
+  priorityFilter?: PriorityFilterMode;
+  calSubView?: CalendarSubView;
+  visibleProperties?: string[];
+  showCompleted?: boolean;
+  showUnassignedColumn?: boolean;
+}
+
 export const BUILTIN_VISIBLE_PROPERTIES: Array<{ key: string; label: string }> = [
   { key: "date", label: "Date" },
   { key: "priority", label: "Priority" },
@@ -465,6 +481,7 @@ export interface PureTasksSettings {
   visiblePropertiesMigrated?: boolean;
   boardColWidth?: number;
   boardStretchToFill?: boolean;
+  viewSettings?: Record<string, ViewDisplaySettings>;
   savedFilters: SavedFilter[];
   favoriteTags: string[];
   favoriteProjects: string[];
@@ -508,6 +525,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   visiblePropertiesMigrated: true,
   boardColWidth: 280,
   boardStretchToFill: false,
+  viewSettings: {},
   savedFilters: DEFAULT_SAVED_FILTERS.map((f) => ({ ...f, rules: f.rules.map((r) => ({ ...r })) })),
   favoriteTags: [],
   favoriteProjects: [],

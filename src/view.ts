@@ -24,12 +24,14 @@ import {
   SwimlaneMode,
   TASK_STATUSES,
   TaskStatus,
+  ViewDisplaySettings,
   ViewFilter,
 } from "./types";
 import { TODAY_EMPTY_ART_DATA_URL } from "./todayEmptyArt";
 import {
   addChecklistItem,
   clearSectionInProject,
+  cloneTaskNote,
   convertProjectToTemplate,
   convertSectionToProject,
   convertSectionToTemplate,
@@ -45,6 +47,7 @@ import {
   readCompletionHistory,
   renameProjectFolder,
   renameSectionInProject,
+  reopenTaskNote,
   runTemplate,
   toggleSubtask,
   toggleTaskComplete,
@@ -55,6 +58,7 @@ import {
   updateTaskTags,
   updateTaskType,
 } from "./parser";
+import { attachTaskSuggest } from "./taskSuggest";
 import { addDays, formatDateISO, normalizeRecurrenceLabel, parseDateISO, parseQuickAdd, QuickAddTokenKind, todayISO } from "./recurrence";
 import { isAiEnabled } from "./ai";
 import { AiFilterPromptModal, BrainDumpModal } from "./aiModals";
@@ -141,6 +145,9 @@ export class PureTasksView extends ItemView {
   private swimlaneMode: SwimlaneMode = "none";
   private dateFilter: DateFilterMode = "all";
   private priorityFilter: PriorityFilterMode = "all";
+  private visibleProperties: string[] = ["date", "subtasks"];
+  private showCompleted = false;
+  private showUnassignedColumn = true;
   private viewMenuOpen = false;
   private viewMenuTab: "view" | "colors" = "view";
   private searchQuery = "";
@@ -148,6 +155,8 @@ export class PureTasksView extends ItemView {
   private recentViews: RecentViewEntry[] = [];
   private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
   private bodyThemeObserver: MutationObserver | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private isCompactViewport = false;
   private sidebarOpenMobile = false;
   private projectsCollapsed = false;
   private checklistsCollapsed = false;
@@ -213,6 +222,11 @@ export class PureTasksView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.keydownHandler = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && this.sidebarOpenMobile) {
+        this.sidebarOpenMobile = false;
+        this.render();
+        return;
+      }
       if (e.key === "Escape" && this.viewMenuOpen) {
         this.viewMenuOpen = false;
         this.render();
@@ -287,13 +301,37 @@ export class PureTasksView extends ItemView {
       attributes: true,
       attributeFilter: ["class"],
     });
+    this.isCompactViewport = this.computeIsCompact();
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect?.width ?? this.contentEl.clientWidth;
+        if (!width) return;
+        const nextCompact = width <= 720;
+        if (nextCompact !== this.isCompactViewport) {
+          this.isCompactViewport = nextCompact;
+          this.sidebarOpenMobile = false;
+          this.render();
+        }
+      });
+      this.resizeObserver.observe(this.contentEl);
+    }
+    this.applyViewSettingsForCurrentFilter();
     await this.refresh();
+  }
+
+  private computeIsCompact(): boolean {
+    const w = this.contentEl.clientWidth;
+    return w > 0 ? w <= 720 : window.innerWidth <= 720;
   }
 
   onClose(): Promise<void> {
     this.closeColumnMenu();
     this.pomodoroChromeUnsub?.();
     this.pomodoroChromeUnsub = null;
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
     if (this.bodyThemeObserver) {
       this.bodyThemeObserver.disconnect();
       this.bodyThemeObserver = null;
@@ -317,8 +355,131 @@ export class PureTasksView extends ItemView {
     this.openTaskEditor(task);
   }
 
+  private getViewSettingsKey(filter: ViewFilter = this.filter): string | null {
+    if (filter.kind === "smart") return `smart:${filter.smart}`;
+    if (filter.kind === "project") return `project:${filter.folderPath}`;
+    if (filter.kind === "savedFilter") return `savedFilter:${filter.filterId}`;
+    if (filter.kind === "tag") return `tag:${filter.tag.toLowerCase()}`;
+    if (filter.kind === "active") return `active:${filter.filePath}`;
+    if (filter.kind === "completedDrilldown") return `completedDrilldown:${filter.scope}`;
+    return null;
+  }
+
+  private isUpcomingFilter(filter: ViewFilter = this.filter): boolean {
+    return filter.kind === "smart" && filter.smart === "scheduled";
+  }
+
+  private getDefaultViewSettings(filter: ViewFilter = this.filter): Required<ViewDisplaySettings> {
+    const base: Required<ViewDisplaySettings> = {
+      layout: "list",
+      groupMode: "default",
+      swimlaneMode: "none",
+      sortMode: "default",
+      sortAsc: true,
+      secondarySortMode: "default",
+      secondarySortAsc: true,
+      dateFilter: "all",
+      priorityFilter: "all",
+      calSubView: "month",
+      visibleProperties: [...(this.plugin.settings.visibleProperties || ["date", "subtasks"])],
+      showCompleted: Boolean(this.plugin.settings.showCompleted),
+      showUnassignedColumn: this.plugin.settings.showUnassignedColumn !== false,
+    };
+    if (this.isUpcomingFilter(filter)) {
+      base.groupMode = "dueDate";
+      base.sortMode = "dueDate";
+      base.sortAsc = true;
+      return base;
+    }
+    if (filter.kind === "savedFilter") {
+      const sf = (this.plugin.settings.savedFilters || []).find((f) => f.id === filter.filterId);
+      if (sf) {
+        if (sf.defaultLayout) base.layout = sf.defaultLayout;
+        if (sf.defaultGroupMode) base.groupMode = sf.defaultGroupMode;
+        if (sf.defaultSwimlaneMode) base.swimlaneMode = sf.defaultSwimlaneMode;
+        if (sf.defaultSortMode) base.sortMode = sf.defaultSortMode;
+        if (sf.defaultSecondarySortMode) base.secondarySortMode = sf.defaultSecondarySortMode;
+      }
+    }
+    return base;
+  }
+
+  private applyViewSettingsForCurrentFilter(): void {
+    const defaults = this.getDefaultViewSettings(this.filter);
+    const key = this.getViewSettingsKey(this.filter);
+    const saved = key ? this.plugin.settings.viewSettings?.[key] : undefined;
+
+    this.layout = saved?.layout ?? defaults.layout;
+    this.swimlaneMode = saved?.swimlaneMode ?? defaults.swimlaneMode;
+    this.dateFilter = saved?.dateFilter ?? defaults.dateFilter;
+    this.priorityFilter = saved?.priorityFilter ?? defaults.priorityFilter;
+    this.calSubView = saved?.calSubView ?? defaults.calSubView;
+    this.visibleProperties = Array.isArray(saved?.visibleProperties)
+      ? [...saved.visibleProperties]
+      : [...defaults.visibleProperties];
+    this.showCompleted = saved?.showCompleted ?? defaults.showCompleted;
+    this.showUnassignedColumn = saved?.showUnassignedColumn ?? defaults.showUnassignedColumn;
+
+    if (this.isUpcomingFilter(this.filter)) {
+      // Upcoming always defaults to group by Due Date and sort by Due Date on every open
+      this.groupMode = "dueDate";
+      this.sortMode = "dueDate";
+      this.sortAsc = true;
+      this.secondarySortMode = "default";
+      this.secondarySortAsc = true;
+    } else {
+      this.groupMode = saved?.groupMode ?? defaults.groupMode;
+      this.sortMode = saved?.sortMode ?? defaults.sortMode;
+      this.sortAsc = saved?.sortAsc ?? defaults.sortAsc;
+      this.secondarySortMode = saved?.secondarySortMode ?? defaults.secondarySortMode;
+      this.secondarySortAsc = saved?.secondarySortAsc ?? defaults.secondarySortAsc;
+    }
+  }
+
+  private persistCurrentViewSettings(): void {
+    const key = this.getViewSettingsKey(this.filter);
+    if (!key) return;
+    if (!this.plugin.settings.viewSettings) {
+      this.plugin.settings.viewSettings = {};
+    }
+    if (this.isUpcomingFilter(this.filter)) {
+      this.plugin.settings.viewSettings[key] = {
+        layout: this.layout,
+        swimlaneMode: this.swimlaneMode,
+        dateFilter: this.dateFilter,
+        priorityFilter: this.priorityFilter,
+        calSubView: this.calSubView,
+        visibleProperties: [...this.visibleProperties],
+        showCompleted: this.showCompleted,
+        showUnassignedColumn: this.showUnassignedColumn,
+      };
+    } else {
+      this.plugin.settings.viewSettings[key] = {
+        layout: this.layout,
+        groupMode: this.groupMode,
+        swimlaneMode: this.swimlaneMode,
+        sortMode: this.sortMode,
+        sortAsc: this.sortAsc,
+        secondarySortMode: this.secondarySortMode,
+        secondarySortAsc: this.secondarySortAsc,
+        dateFilter: this.dateFilter,
+        priorityFilter: this.priorityFilter,
+        calSubView: this.calSubView,
+        visibleProperties: [...this.visibleProperties],
+        showCompleted: this.showCompleted,
+        showUnassignedColumn: this.showUnassignedColumn,
+      };
+    }
+    void this.plugin.saveSettingsQuiet();
+  }
+
+  private setFilter(nextFilter: ViewFilter): void {
+    this.filter = nextFilter;
+    this.applyViewSettingsForCurrentFilter();
+  }
+
   openDashboardView(scrollToFocus = false): void {
-    this.filter = { kind: "dashboard" };
+    this.setFilter({ kind: "dashboard" });
     this.pendingScrollToFocus = scrollToFocus;
     this.sidebarOpenMobile = false;
     this.render();
@@ -332,12 +493,13 @@ export class PureTasksView extends ItemView {
       savedFilters: this.plugin.settings.savedFilters || [],
       recentViews: this.recentViews,
       onNavigate: (nextFilter) => {
-        this.filter = nextFilter;
+        this.setFilter(nextFilter);
         this.sidebarOpenMobile = false;
         this.render();
       },
       onSetLayout: (nextLayout) => {
         this.layout = nextLayout;
+        this.persistCurrentViewSettings();
         this.render();
       },
       onOpenTask: (task) => {
@@ -436,9 +598,9 @@ export class PureTasksView extends ItemView {
     const task = this.tasks.find((t) => t.filePath === filePath);
     if (!task) return;
     if (task.projectName.toLowerCase() === "inbox") {
-      this.filter = { kind: "smart", smart: "inbox" };
+      this.setFilter({ kind: "smart", smart: "inbox" });
     } else {
-      this.filter = { kind: "project", folderPath: task.projectFolder, name: task.projectName };
+      this.setFilter({ kind: "project", folderPath: task.projectFolder, name: task.projectName });
     }
     this.render();
     this.openTaskEditor(task);
@@ -468,7 +630,7 @@ export class PureTasksView extends ItemView {
         totalCompleted: 0,
       };
       if (this.filter.kind === "shopping") {
-        this.filter = { kind: "smart", smart: "today" };
+        this.setFilter({ kind: "smart", smart: "today" });
       }
     }
     const validIds = new Set(this.tasks.map((t) => t.id));
@@ -559,7 +721,7 @@ export class PureTasksView extends ItemView {
         : null;
     const filterHasStatusRule = Boolean(activeSavedFilter?.rules.some((r) => r.field === "status"));
     const showComp =
-      this.plugin.settings.showCompleted ||
+      this.showCompleted ||
       (Boolean(q) && this.searchShowCompleted) ||
       filterHasStatusRule;
 
@@ -1006,6 +1168,13 @@ export class PureTasksView extends ItemView {
             this.plugin.settings.projectSections[proj.folderPath];
           delete this.plugin.settings.projectSections[proj.folderPath];
         }
+        const oldViewKey = `project:${proj.folderPath}`;
+        const newViewKey = `project:${renamed.folderPath}`;
+        if (this.plugin.settings.viewSettings?.[oldViewKey]) {
+          this.plugin.settings.viewSettings[newViewKey] =
+            this.plugin.settings.viewSettings[oldViewKey];
+          delete this.plugin.settings.viewSettings[oldViewKey];
+        }
         if (Array.isArray(this.plugin.settings.favoriteProjects)) {
           this.plugin.settings.favoriteProjects = this.plugin.settings.favoriteProjects.map((fp) =>
             fp === proj.folderPath ? renamed.folderPath : fp
@@ -1077,8 +1246,12 @@ export class PureTasksView extends ItemView {
           if (this.plugin.settings.projectStyles?.[proj.folderPath]) {
             delete this.plugin.settings.projectStyles[proj.folderPath];
           }
+          const delViewKey = `project:${proj.folderPath}`;
+          if (this.plugin.settings.viewSettings?.[delViewKey]) {
+            delete this.plugin.settings.viewSettings[delViewKey];
+          }
           if (this.filter.kind === "project" && this.filter.folderPath === proj.folderPath) {
-            this.filter = { kind: "smart", smart: "inbox" };
+            this.setFilter({ kind: "smart", smart: "inbox" });
           }
           await this.plugin.saveSettings();
           await this.refresh();
@@ -1144,7 +1317,7 @@ export class PureTasksView extends ItemView {
           proj.folderPath,
           proj.name
         );
-        this.filter = { kind: "templates" };
+        this.setFilter({ kind: "templates" });
         await this.refresh();
       });
     }
@@ -1163,7 +1336,7 @@ export class PureTasksView extends ItemView {
             proj.name,
             target.folderPath
           );
-          this.filter = { kind: "project", folderPath: target.folderPath, name: target.name };
+          this.setFilter({ kind: "project", folderPath: target.folderPath, name: target.name });
           await this.refresh();
         });
       }
@@ -1436,7 +1609,7 @@ export class PureTasksView extends ItemView {
         sectionName
       );
       await this.removeSectionFromSettings(sourceProjectFolder, sectionName);
-      this.filter = { kind: "project", folderPath: res.targetFolder, name: res.projectName };
+      this.setFilter({ kind: "project", folderPath: res.targetFolder, name: res.projectName });
       await this.refresh();
     });
 
@@ -1447,7 +1620,7 @@ export class PureTasksView extends ItemView {
         sourceProjectFolder,
         sectionName
       );
-      this.filter = { kind: "templates" };
+      this.setFilter({ kind: "templates" });
       await this.refresh();
     });
 
@@ -1601,9 +1774,11 @@ export class PureTasksView extends ItemView {
       root.removeClass("pt-sidebar-light");
     }
 
+    const compact = this.computeIsCompact();
+    this.isCompactViewport = compact;
     const collapsed = this.plugin.settings.sidebarCollapsed ? "is-sidebar-collapsed" : "";
     const shell = root.createDiv({
-      cls: `pt-shell ${collapsed} ${this.sidebarOpenMobile ? "pt-sidebar-open" : ""}`,
+      cls: `pt-shell ${collapsed} ${compact ? "is-compact" : ""} ${this.sidebarOpenMobile ? "pt-sidebar-open" : ""}`,
     });
     if (this.plugin.settings.sidebarWidth) {
       shell.setCssProps({ "--pt-sidebar-w": `${this.plugin.settings.sidebarWidth}px` });
@@ -1612,6 +1787,14 @@ export class PureTasksView extends ItemView {
     // --- SIDEBAR (Todoist-style) ---
     const sidebar = shell.createDiv({ cls: "pt-sidebar" });
     this.renderSidebar(sidebar);
+
+    // Backdrop scrim for compact/windowed slide-over navigation drawer
+    const backdrop = shell.createDiv({ cls: "pt-sidebar-backdrop" });
+    backdrop.addEventListener("click", () => {
+      if (!this.sidebarOpenMobile) return;
+      this.sidebarOpenMobile = false;
+      this.render();
+    });
 
     // Drag handle along the sidebar seam to resize width (double-click to reset)
     const sidebarResizer = shell.createDiv({
@@ -1656,7 +1839,7 @@ export class PureTasksView extends ItemView {
 
     // Simplifi-style circular edge toggle straddling the sidebar seam
     const isCollapsedNow =
-      window.innerWidth <= 720 ? !this.sidebarOpenMobile : Boolean(this.plugin.settings.sidebarCollapsed);
+      compact ? !this.sidebarOpenMobile : Boolean(this.plugin.settings.sidebarCollapsed);
     const edgeBtn = shell.createEl("button", {
       cls: "pt-sidebar-edge-toggle",
       attr: {
@@ -1667,7 +1850,7 @@ export class PureTasksView extends ItemView {
     });
     setIcon(edgeBtn, isCollapsedNow ? "chevron-right" : "chevron-left");
     edgeBtn.addEventListener("click", () => { void (async () => {
-      if (window.innerWidth <= 720) {
+      if (this.isCompactViewport) {
         this.sidebarOpenMobile = !this.sidebarOpenMobile;
         this.render();
       } else {
@@ -1802,7 +1985,7 @@ export class PureTasksView extends ItemView {
         row.createSpan({ cls: "pt-nav-count", text: String(s.count) });
       }
       row.addEventListener("click", () => {
-        this.filter = { kind: "smart", smart: s.key };
+        this.setFilter({ kind: "smart", smart: s.key });
         this.sidebarOpenMobile = false;
         this.render();
       });
@@ -1843,7 +2026,7 @@ export class PureTasksView extends ItemView {
         shopRow.createSpan({ cls: "pt-nav-count", text: String(this.shoppingData.totalOpen) });
       }
       shopRow.addEventListener("click", () => {
-        this.filter = { kind: "shopping" };
+        this.setFilter({ kind: "shopping" });
         this.sidebarOpenMobile = false;
         this.render();
       });
@@ -1856,7 +2039,7 @@ export class PureTasksView extends ItemView {
     setIcon(fltHomeIco, "layout-grid");
     fltHomeRow.createSpan({ cls: "pt-nav-name", text: "Filters & Tags" });
     fltHomeRow.addEventListener("click", () => {
-      this.filter = { kind: "filtersHome" };
+      this.setFilter({ kind: "filtersHome" });
       this.sidebarOpenMobile = false;
       this.render();
     });
@@ -1868,7 +2051,7 @@ export class PureTasksView extends ItemView {
     setIcon(dashIco, "bar-chart-3");
     dashRow.createSpan({ cls: "pt-nav-name", text: "Dashboard" });
     dashRow.addEventListener("click", () => {
-      this.filter = { kind: "dashboard" };
+      this.setFilter({ kind: "dashboard" });
       this.sidebarOpenMobile = false;
       this.render();
     });
@@ -1907,7 +2090,7 @@ export class PureTasksView extends ItemView {
         row.createSpan({ cls: "pt-nav-name", text: tag });
         if (count > 0) row.createSpan({ cls: "pt-nav-count", text: String(count) });
         row.addEventListener("click", () => {
-          this.filter = { kind: "tag", tag };
+          this.setFilter({ kind: "tag", tag });
           this.sidebarOpenMobile = false;
           this.render();
         });
@@ -1922,7 +2105,7 @@ export class PureTasksView extends ItemView {
         row.createSpan({ cls: "pt-nav-name", text: p.name });
         if (p.openCount > 0) row.createSpan({ cls: "pt-nav-count", text: String(p.openCount) });
         row.addEventListener("click", () => {
-          this.filter = { kind: "project", folderPath: p.folderPath, name: p.name };
+          this.setFilter({ kind: "project", folderPath: p.folderPath, name: p.name });
           this.sidebarOpenMobile = false;
           this.render();
         });
@@ -1968,7 +2151,7 @@ export class PureTasksView extends ItemView {
         }
 
         row.addEventListener("click", () => {
-          this.filter = { kind: "project", folderPath: p.folderPath, name: p.name };
+          this.setFilter({ kind: "project", folderPath: p.folderPath, name: p.name });
           this.sidebarOpenMobile = false;
           this.render();
         });
@@ -2009,7 +2192,7 @@ export class PureTasksView extends ItemView {
       tplRow.createSpan({ cls: "pt-nav-name", text: "Templates" });
       tplRow.createSpan({ cls: "pt-nav-count", text: String(this.templates.length) });
       tplRow.addEventListener("click", () => {
-        this.filter = { kind: "templates" };
+        this.setFilter({ kind: "templates" });
         this.sidebarOpenMobile = false;
         this.render();
       });
@@ -2024,7 +2207,7 @@ export class PureTasksView extends ItemView {
           row.createSpan({ cls: "pt-nav-name", text: a.name });
           row.createSpan({ cls: "pt-nav-count", text: `${a.totalCount - a.openCount}/${a.totalCount}` });
           row.addEventListener("click", () => {
-            this.filter = { kind: "active", filePath: a.filePath, name: a.name };
+            this.setFilter({ kind: "active", filePath: a.filePath, name: a.name });
             this.sidebarOpenMobile = false;
             this.render();
           });
@@ -2134,6 +2317,22 @@ export class PureTasksView extends ItemView {
     const header = main.createDiv({ cls: "pt-header" });
     const left = header.createDiv({ cls: "pt-header-left" });
 
+    const menuBtn = left.createEl("button", {
+      cls: "pt-icon-btn pt-header-icon-btn pt-hamburger-btn",
+      attr: {
+        type: "button",
+        title: "Navigation Menu",
+        "aria-label": "Toggle navigation menu",
+        "aria-expanded": this.sidebarOpenMobile ? "true" : "false",
+      },
+    });
+    setIcon(menuBtn, "menu");
+    menuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.sidebarOpenMobile = !this.sidebarOpenMobile;
+      this.render();
+    });
+
     if (this.filter.kind === "completedDrilldown") {
       const backBtn = left.createEl("button", {
         cls: "pt-dash-back-btn",
@@ -2143,7 +2342,7 @@ export class PureTasksView extends ItemView {
       setIcon(backIco, "arrow-left");
       backBtn.createSpan({ text: "Dashboard" });
       backBtn.addEventListener("click", () => {
-        this.filter = { kind: "dashboard" };
+        this.setFilter({ kind: "dashboard" });
         this.render();
       });
     }
@@ -2453,7 +2652,7 @@ export class PureTasksView extends ItemView {
       const discardBtn = actions.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Finish & Discard" });
       discardBtn.addEventListener("click", () => { void (async () => {
         await discardActiveChecklist(this.app, filePath);
-        this.filter = { kind: "smart", smart: "today" };
+        this.setFilter({ kind: "smart", smart: "today" });
         await this.refresh();
       })(); });
     }
@@ -3139,6 +3338,7 @@ export class PureTasksView extends ItemView {
       tile.createSpan({ text: m.label });
       tile.addEventListener("click", () => {
         this.layout = m.key;
+        this.persistCurrentViewSettings();
         this.render();
       });
     }
@@ -3147,11 +3347,12 @@ export class PureTasksView extends ItemView {
     const compRow = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
     compRow.createSpan({ cls: "pt-pop-label", text: "Completed Tasks" });
     const toggle = compRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
-    toggle.checked = this.plugin.settings.showCompleted;
-    toggle.addEventListener("change", () => { void (async () => {
-      this.plugin.settings.showCompleted = toggle.checked;
-      await this.plugin.saveSettings();
-    })(); });
+    toggle.checked = this.showCompleted;
+    toggle.addEventListener("change", () => {
+      this.showCompleted = toggle.checked;
+      this.persistCurrentViewSettings();
+      this.render();
+    });
 
     // Sort section
     pop.createDiv({ cls: "pt-pop-heading pt-pop-divider", text: "Sort" });
@@ -3171,6 +3372,7 @@ export class PureTasksView extends ItemView {
       }
       sel.addEventListener("change", () => {
         onChange(sel.value);
+        this.persistCurrentViewSettings();
         this.render();
       });
     };
@@ -3208,11 +3410,12 @@ export class PureTasksView extends ItemView {
       const unassRow = pop.createDiv({ cls: "pt-pop-row" });
       unassRow.createSpan({ cls: "pt-pop-label", text: "Show Unassigned Column" });
       const unassToggle = unassRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
-      unassToggle.checked = this.plugin.settings.showUnassignedColumn !== false;
-      unassToggle.addEventListener("change", () => { void (async () => {
-        this.plugin.settings.showUnassignedColumn = unassToggle.checked;
-        await this.plugin.saveSettings();
-      })(); });
+      unassToggle.checked = this.showUnassignedColumn;
+      unassToggle.addEventListener("change", () => {
+        this.showUnassignedColumn = unassToggle.checked;
+        this.persistCurrentViewSettings();
+        this.render();
+      });
     }
 
     const addSortRow = (
@@ -3240,6 +3443,7 @@ export class PureTasksView extends ItemView {
       }
       sel.addEventListener("change", () => {
         onChange(sel.value as SortMode);
+        this.persistCurrentViewSettings();
         this.render();
       });
       if (value !== "default") {
@@ -3253,6 +3457,7 @@ export class PureTasksView extends ItemView {
         setIcon(dirBtn, asc ? "arrow-up" : "arrow-down");
         dirBtn.addEventListener("click", () => {
           onToggleDir();
+          this.persistCurrentViewSettings();
           this.render();
         });
       }
@@ -3289,7 +3494,7 @@ export class PureTasksView extends ItemView {
     // Visible Properties section (clean 2-column toggle grid)
     pop.createDiv({ cls: "pt-pop-heading pt-pop-divider", text: "Properties" });
     const propsWrap = pop.createDiv({ cls: "pt-pop-props" });
-    const activeProps = new Set(this.plugin.settings.visibleProperties || []);
+    const activeProps = new Set(this.visibleProperties);
     for (const prop of BUILTIN_VISIBLE_PROPERTIES) {
       const isOn = activeProps.has(prop.key);
       const chip = propsWrap.createEl("button", {
@@ -3299,16 +3504,14 @@ export class PureTasksView extends ItemView {
       chip.createSpan({ cls: "pt-prop-chip-lbl", text: prop.label });
       const checkEl = chip.createSpan({ cls: "pt-prop-chip-check" });
       setIcon(checkEl, "check");
-      chip.addEventListener("click", () => { void (async () => {
-        const next = new Set(this.plugin.settings.visibleProperties || []);
+      chip.addEventListener("click", () => {
+        const next = new Set(this.visibleProperties);
         if (next.has(prop.key)) next.delete(prop.key);
         else next.add(prop.key);
-        this.plugin.settings.visibleProperties = Array.from(next);
-        const nowOn = next.has(prop.key);
-        chip.toggleClass("is-active", nowOn);
-        chip.setAttr("aria-pressed", nowOn ? "true" : "false");
-        await this.plugin.saveSettings();
-      })(); });
+        this.visibleProperties = Array.from(next);
+        this.persistCurrentViewSettings();
+        this.render();
+      });
     }
 
     // Filter section
@@ -3341,25 +3544,38 @@ export class PureTasksView extends ItemView {
       (v) => (this.priorityFilter = v as PriorityFilterMode)
     );
 
+    const viewDefaults = this.getDefaultViewSettings(this.filter);
+    const propsChanged =
+      this.visibleProperties.length !== viewDefaults.visibleProperties.length ||
+      this.visibleProperties.some((p) => !viewDefaults.visibleProperties.includes(p));
     if (
-      this.sortMode !== "default" ||
-      this.secondarySortMode !== "default" ||
-      this.groupMode !== "default" ||
-      this.swimlaneMode !== "none" ||
-      this.dateFilter !== "all" ||
-      this.priorityFilter !== "all"
+      this.sortMode !== viewDefaults.sortMode ||
+      this.sortAsc !== viewDefaults.sortAsc ||
+      this.secondarySortMode !== viewDefaults.secondarySortMode ||
+      this.secondarySortAsc !== viewDefaults.secondarySortAsc ||
+      this.groupMode !== viewDefaults.groupMode ||
+      this.swimlaneMode !== viewDefaults.swimlaneMode ||
+      this.dateFilter !== viewDefaults.dateFilter ||
+      this.priorityFilter !== viewDefaults.priorityFilter ||
+      this.showCompleted !== viewDefaults.showCompleted ||
+      this.showUnassignedColumn !== viewDefaults.showUnassignedColumn ||
+      propsChanged
     ) {
       const resetWrap = pop.createDiv({ cls: "pt-pop-reset-wrap" });
       const resetBtn = resetWrap.createEl("button", { cls: "pt-btn pt-pop-reset", text: "Reset All" });
       resetBtn.addEventListener("click", () => {
-        this.sortMode = "default";
-        this.sortAsc = true;
-        this.secondarySortMode = "default";
-        this.secondarySortAsc = true;
-        this.groupMode = "default";
-        this.swimlaneMode = "none";
-        this.dateFilter = "all";
-        this.priorityFilter = "all";
+        this.sortMode = viewDefaults.sortMode;
+        this.sortAsc = viewDefaults.sortAsc;
+        this.secondarySortMode = viewDefaults.secondarySortMode;
+        this.secondarySortAsc = viewDefaults.secondarySortAsc;
+        this.groupMode = viewDefaults.groupMode;
+        this.swimlaneMode = viewDefaults.swimlaneMode;
+        this.dateFilter = viewDefaults.dateFilter;
+        this.priorityFilter = viewDefaults.priorityFilter;
+        this.showCompleted = viewDefaults.showCompleted;
+        this.showUnassignedColumn = viewDefaults.showUnassignedColumn;
+        this.visibleProperties = [...viewDefaults.visibleProperties];
+        this.persistCurrentViewSettings();
         this.render();
       });
     }
@@ -3557,6 +3773,10 @@ export class PureTasksView extends ItemView {
     });
 
     const preview = card.createDiv({ cls: "pt-qa-preview pt-add-drawer-preview" });
+    const suggestListEl = card.createDiv({
+      cls: "pt-task-suggest-list is-empty",
+      attr: { role: "listbox", "aria-label": "Matching existing tasks" },
+    });
     const pillRow = card.createDiv({ cls: "pt-add-drawer-pills" });
     const notesSlot = card.createDiv({ cls: "pt-add-drawer-notes-slot" });
     let notesArea: HTMLTextAreaElement | null = null;
@@ -3963,12 +4183,60 @@ export class PureTasksView extends ItemView {
       await this.refresh();
     };
 
+    const suggest = attachTaskSuggest({
+      inputEl: input,
+      listEl: suggestListEl,
+      getTasks: () => this.tasks,
+      onReopen: async (task) => {
+        input.value = "";
+        suggest.clear();
+        const ok = await reopenTaskNote(this.app, task, {
+          dueDate: this.addDrawerDueDate,
+          dueTime: this.addDrawerDueTime,
+          recurrence: this.addDrawerRecurrence,
+        });
+        if (ok) {
+          this.addDrawerStatusMsg = "Reopened ✓";
+          this.addDrawerFocusRequested = true;
+          await this.refresh();
+        }
+      },
+      onClone: async (task) => {
+        input.value = "";
+        suggest.clear();
+        const cloned = await cloneTaskNote(
+          this.app,
+          task,
+          {
+            dueDate: this.addDrawerDueDate,
+            dueTime: this.addDrawerDueTime,
+            recurrence: this.addDrawerRecurrence,
+          },
+          `${this.plugin.settings.tasksFolder}/Inbox`
+        );
+        if (cloned) {
+          this.addDrawerStatusMsg = "Cloned ✓";
+          this.addDrawerFocusRequested = true;
+          await this.refresh();
+        }
+      },
+      onOpenExisting: (task) => {
+        input.value = "";
+        suggest.clear();
+        this.openTaskEditor(task);
+      },
+    });
+
     renderPills();
     renderNotesSlot();
     updatePreview();
-    input.addEventListener("input", updatePreview);
+    input.addEventListener("input", () => {
+      updatePreview();
+      suggest.update();
+    });
 
     input.addEventListener("keydown", (e) => {
+      if (suggest.handleKeyDown(e)) return;
       if (e.key === "Enter") {
         e.preventDefault();
         void submit();
@@ -4031,7 +4299,7 @@ export class PureTasksView extends ItemView {
         await this.refresh();
         const spawned = this.activeChecklists.find((a) => a.filePath === newPath);
         if (spawned) {
-          this.filter = { kind: "active", filePath: spawned.filePath, name: spawned.name };
+          this.setFilter({ kind: "active", filePath: spawned.filePath, name: spawned.name });
           this.render();
         }
       })(); });
@@ -4039,12 +4307,7 @@ export class PureTasksView extends ItemView {
   }
 
   private openSavedFilter(sf: SavedFilter): void {
-    this.filter = { kind: "savedFilter", filterId: sf.id };
-    if (sf.defaultLayout) this.layout = sf.defaultLayout;
-    if (sf.defaultGroupMode) this.groupMode = sf.defaultGroupMode;
-    if (sf.defaultSwimlaneMode) this.swimlaneMode = sf.defaultSwimlaneMode;
-    if (sf.defaultSortMode) this.sortMode = sf.defaultSortMode;
-    if (sf.defaultSecondarySortMode) this.secondarySortMode = sf.defaultSecondarySortMode;
+    this.setFilter({ kind: "savedFilter", filterId: sf.id });
     this.sidebarOpenMobile = false;
     this.render();
   }
@@ -4068,8 +4331,12 @@ export class PureTasksView extends ItemView {
         this.plugin.settings.savedFilters = (this.plugin.settings.savedFilters || []).filter(
           (f) => f.id !== deleteId
         );
+        const delFltKey = `savedFilter:${deleteId}`;
+        if (this.plugin.settings.viewSettings?.[delFltKey]) {
+          delete this.plugin.settings.viewSettings[delFltKey];
+        }
         if (this.filter.kind === "savedFilter" && this.filter.filterId === deleteId) {
-          this.filter = { kind: "filtersHome" };
+          this.setFilter({ kind: "filtersHome" });
         }
         await this.plugin.saveSettings();
       }
@@ -4234,7 +4501,7 @@ export class PureTasksView extends ItemView {
 
         row.createSpan({ cls: "pt-fl-count", text: item.count > 0 ? String(item.count) : "" });
         row.addEventListener("click", () => {
-          this.filter = { kind: "tag", tag: item.tag };
+          this.setFilter({ kind: "tag", tag: item.tag });
           this.sidebarOpenMobile = false;
           this.render();
         });
@@ -4453,7 +4720,7 @@ export class PureTasksView extends ItemView {
       card.createDiv({ cls: "pt-dash-kpi-val", text: k.value });
       card.createDiv({ cls: "pt-dash-kpi-lbl", text: k.label });
       const activate = () => {
-        this.filter = k.target;
+        this.setFilter(k.target);
         this.render();
       };
       card.addEventListener("click", activate);
@@ -5140,7 +5407,7 @@ export class PureTasksView extends ItemView {
     if (this.groupMode === "status") {
       const defCtx = this.getDefaultAddContext();
       const showClosedCols =
-        this.plugin.settings.showCompleted ||
+        this.showCompleted ||
         (Boolean(this.searchQuery.trim()) && this.searchShowCompleted);
       const visibleStatuses = showClosedCols
         ? TASK_STATUSES
@@ -5448,7 +5715,7 @@ export class PureTasksView extends ItemView {
     };
 
     if (this.layout === "board") {
-      const showUnassigned = this.plugin.settings.showUnassignedColumn !== false;
+      const showUnassigned = this.showUnassignedColumn;
       const boardBuckets = showUnassigned
         ? orderedBuckets
         : orderedBuckets.filter((b) => {
@@ -6109,6 +6376,7 @@ export class PureTasksView extends ItemView {
       });
       btn.addEventListener("click", () => {
         this.calSubView = sm.key;
+        this.persistCurrentViewSettings();
         this.renderTaskArea(bodyEl);
       });
     }
@@ -6373,7 +6641,9 @@ export class PureTasksView extends ItemView {
       this.plugin.settings.showTodayEmptyArt !== false
     ) {
       const wrap = bodyEl.createDiv({ cls: "pt-empty pt-empty-today" });
-      wrap.createEl("img", {
+      const artWrap = wrap.createDiv({ cls: "pt-empty-today-art-wrap" });
+      const artBlend = artWrap.createDiv({ cls: "pt-empty-today-art-blend" });
+      artBlend.createEl("img", {
         cls: "pt-empty-today-art",
         attr: {
           src: TODAY_EMPTY_ART_DATA_URL,
@@ -6839,7 +7109,7 @@ export class PureTasksView extends ItemView {
       this.openTaskEditor(task);
     });
 
-    const visibleProps = this.plugin.settings.visibleProperties || [];
+    const visibleProps = this.visibleProperties;
     const wantDate = visibleProps.includes("date");
     const wantSubtasks = visibleProps.includes("subtasks");
     const wantTags = visibleProps.includes("tags") || (task.isActiveChecklist && task.tags.length > 0);

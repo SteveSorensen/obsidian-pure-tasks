@@ -1,4 +1,4 @@
-import { App, Component, MarkdownRenderer, Menu, Modal, Notice, TFile, setIcon } from "obsidian";
+import { App, Component, MarkdownRenderer, Menu, Modal, Notice, Scope, TFile, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { askTaskAssistant, isAiEnabled, suggestTagsForTask, TaskAiResult } from "./ai";
 import { PureAiModal } from "./aiKit/pureAiModal";
@@ -61,7 +61,7 @@ import {
   updateTaskType,
   writeTaskNoteBody,
 } from "./parser";
-import { addDays, formatDateISO, formatOrdinal, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
+import { addDays, formatDateISO, formatOrdinal, normalizeRecurrenceLabel, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
 import {
   createProjectEntry,
   getAllVaultTags,
@@ -119,6 +119,724 @@ export interface DatePickerValue {
   recurrence: string | null;
 }
 
+type RepeatUnit = "day" | "week" | "weekday" | "month" | "year";
+type MonthOnMode = "same" | "first_day" | "last_day" | "nth";
+type YearOnMode = "same" | "first_day" | "last_day" | "first_workday" | "last_workday" | "nth";
+type OrdinalVal = "1st" | "2nd" | "3rd" | "4th" | "last";
+type QuickRepeatPreset = "daily" | "weekly" | "monthly" | "yearly" | "weekdays" | "custom" | null;
+
+interface RepeatDrawerState {
+  open: boolean;
+  customOpen: boolean;
+  basedOn: "scheduled" | "completed";
+  interval: number;
+  unit: RepeatUnit;
+  selectedDays: Set<number>;
+  monthOnMode: MonthOnMode;
+  yearOnMode: YearOnMode;
+  nthOrdinal: OrdinalVal;
+  nthDaySpec: string;
+  yearMonthIdx: number;
+  endsMode: "never" | "date";
+  endDateISO: string;
+}
+
+function createRepeatDrawerState(refDateISO: string, existingRule: string | null): RepeatDrawerState {
+  const refDate = parseDateISO(refDateISO);
+  const st: RepeatDrawerState = {
+    open: false,
+    customOpen: false,
+    basedOn: "scheduled",
+    interval: 1,
+    unit: "day",
+    selectedDays: new Set<number>([refDate.getDay()]),
+    monthOnMode: "same",
+    yearOnMode: "same",
+    nthOrdinal: "last",
+    nthDaySpec: "workday",
+    yearMonthIdx: refDate.getMonth(),
+    endsMode: "never",
+    endDateISO: formatDateISO(addDays(refDate, 30)),
+  };
+  syncRepeatDrawerFromRule(st, refDateISO, existingRule);
+  return st;
+}
+
+function syncRepeatDrawerFromRule(st: RepeatDrawerState, refDateISO: string, existingRule: string | null): void {
+  const refDate = parseDateISO(refDateISO);
+  st.basedOn = "scheduled";
+  st.interval = 1;
+  st.unit = "day";
+  st.selectedDays = new Set<number>([refDate.getDay()]);
+  st.monthOnMode = "same";
+  st.yearOnMode = "same";
+  st.nthOrdinal = "last";
+  st.nthDaySpec = "workday";
+  st.yearMonthIdx = refDate.getMonth();
+  st.endsMode = "never";
+  st.endDateISO = formatDateISO(addDays(refDate, 30));
+
+  if (!existingRule || !existingRule.trim()) return;
+
+  let r = existingRule.trim().toLowerCase();
+  const untilMatch = r.match(/\s+until\s+(\d{4}-\d{2}-\d{2})$/);
+  if (untilMatch) {
+    st.endsMode = "date";
+    st.endDateISO = untilMatch[1];
+    r = r.slice(0, untilMatch.index).trim();
+  }
+  if (r.startsWith("every!")) {
+    st.basedOn = "completed";
+    r = "every" + r.slice(6);
+  }
+
+  if (r === "daily" || r === "every daily" || r === "every day") {
+    st.unit = "day";
+    st.interval = 1;
+    return;
+  }
+  if (r === "weekdays" || r === "every weekdays" || r === "every weekday" || r === "every workday") {
+    st.unit = "weekday";
+    st.interval = 1;
+    return;
+  }
+  if (r === "weekends" || r === "every weekend" || r === "every weekends") {
+    st.unit = "week";
+    st.interval = 1;
+    st.selectedDays = new Set<number>([0, 6]);
+    return;
+  }
+  if (r === "weekly" || r === "every weekly") {
+    st.unit = "week";
+    st.interval = 1;
+    return;
+  }
+  if (r === "biweekly" || r === "bi-weekly" || r === "every biweekly" || r === "every bi-weekly") {
+    st.unit = "week";
+    st.interval = 2;
+    return;
+  }
+  if (r === "monthly" || r === "every monthly") {
+    st.unit = "month";
+    st.interval = 1;
+    return;
+  }
+  if (r === "quarterly" || r === "every quarterly") {
+    st.unit = "month";
+    st.interval = 3;
+    return;
+  }
+  if (r === "yearly" || r === "annually" || r === "every yearly" || r === "every annually") {
+    st.unit = "year";
+    st.interval = 1;
+    return;
+  }
+
+  const ordNorm = (raw: string): OrdinalVal => {
+    if (raw === "first" || raw === "1st") return "1st";
+    if (raw === "second" || raw === "2nd") return "2nd";
+    if (raw === "third" || raw === "3rd") return "3rd";
+    if (raw === "fourth" || raw === "4th") return "4th";
+    return "last";
+  };
+
+  const yearNth = r.match(
+    /^every\s+(?:(\d+)\s+)?years?\s+on\s+(?:the\s+)?(1st|first|2nd|second|3rd|third|4th|fourth|last)\s+([a-z]+)\s+of\s+([a-z]+)$/
+  );
+  if (yearNth) {
+    st.unit = "year";
+    st.interval = yearNth[1] ? Math.max(1, parseInt(yearNth[1], 10)) : 1;
+    st.yearOnMode = "nth";
+    st.nthOrdinal = ordNorm(yearNth[2]);
+    st.nthDaySpec = yearNth[3];
+    const mIdx = FULL_MONTHS.findIndex((m) => m.toLowerCase().startsWith(yearNth[4].slice(0, 3)));
+    if (mIdx >= 0) st.yearMonthIdx = mIdx;
+    return;
+  }
+
+  if (r.includes("last workday of the year") || r.includes("years on the last workday") || r.includes("year on the last workday")) {
+    st.unit = "year";
+    st.yearOnMode = "last_workday";
+    const m = r.match(/^every\s+(\d+)\s+years?/);
+    if (m) st.interval = Math.max(1, parseInt(m[1], 10));
+    return;
+  }
+  if (r.includes("first workday of the year") || r.includes("years on the first workday") || r.includes("year on the first workday")) {
+    st.unit = "year";
+    st.yearOnMode = "first_workday";
+    const m = r.match(/^every\s+(\d+)\s+years?/);
+    if (m) st.interval = Math.max(1, parseInt(m[1], 10));
+    return;
+  }
+  if (r.includes("last day of the year") || r.includes("years on the last day") || r.includes("year on the last day")) {
+    st.unit = "year";
+    st.yearOnMode = "last_day";
+    const m = r.match(/^every\s+(\d+)\s+years?/);
+    if (m) st.interval = Math.max(1, parseInt(m[1], 10));
+    return;
+  }
+  if (r.includes("first day of the year") || r.includes("1st day of the year") || r.includes("year on the first day") || r.includes("years on the first day")) {
+    st.unit = "year";
+    st.yearOnMode = "first_day";
+    const m = r.match(/^every\s+(\d+)\s+years?/);
+    if (m) st.interval = Math.max(1, parseInt(m[1], 10));
+    return;
+  }
+
+  const monthNth = r.match(
+    /^every\s+(?:(?:(\d+)\s+)?months?\s+on\s+(?:the\s+)?(1st|first|2nd|second|3rd|third|4th|fourth|last)\s+([a-z]+)|(1st|first|2nd|second|3rd|third|4th|fourth|last)\s+([a-z]+)\s+of\s+(?:the\s+)?month)$/
+  );
+  if (monthNth) {
+    const ordRaw = monthNth[2] || monthNth[4];
+    const specRaw = monthNth[3] || monthNth[5];
+    st.unit = "month";
+    st.interval = monthNth[1] ? Math.max(1, parseInt(monthNth[1], 10)) : 1;
+    if ((ordRaw === "first" || ordRaw === "1st") && specRaw === "day") {
+      st.monthOnMode = "first_day";
+    } else if (ordRaw === "last" && specRaw === "day") {
+      st.monthOnMode = "last_day";
+    } else {
+      st.monthOnMode = "nth";
+      st.nthOrdinal = ordNorm(ordRaw);
+      st.nthDaySpec = specRaw;
+    }
+    return;
+  }
+
+  if (r.includes("last day") && !r.includes("year")) {
+    st.unit = "month";
+    st.monthOnMode = "last_day";
+    const m = r.match(/^every\s+(\d+)\s+months?/);
+    if (m) st.interval = Math.max(1, parseInt(m[1], 10));
+    return;
+  }
+  if ((r.includes("first day of") || r.includes("1st day of")) && r.includes("month")) {
+    st.unit = "month";
+    st.monthOnMode = "first_day";
+    const m = r.match(/^every\s+(\d+)\s+months?/);
+    if (m) st.interval = Math.max(1, parseInt(m[1], 10));
+    return;
+  }
+
+  const m = r.match(/^every\s+(?:(\d+)\s+)?(weekday|workday|day|week|month|year)s?/);
+  if (m) {
+    st.interval = m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
+    const u = m[2];
+    if (u === "weekday" || u === "workday") st.unit = "weekday";
+    else if (u === "day" || u === "week" || u === "month" || u === "year") st.unit = u;
+  } else if (r.startsWith("every ")) {
+    const rest = r.slice(6).trim();
+    const parsedDays = new Set<number>();
+    const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    for (const part of rest.split(/,\s*|\s+and\s+/)) {
+      const idx = dayNames.findIndex((d) => part.trim().startsWith(d));
+      if (idx >= 0) parsedDays.add(idx);
+    }
+    if (parsedDays.size > 0) {
+      st.unit = "week";
+      st.interval = 1;
+      st.selectedDays = parsedDays;
+      return;
+    }
+  }
+
+  const onMatch = r.match(/\bon\s+(.+)$/);
+  if (onMatch && st.unit === "week") {
+    const parsedDays = new Set<number>();
+    const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    for (const part of onMatch[1].split(/,\s*|\s+and\s+/)) {
+      const idx = dayNames.findIndex((d) => part.trim().startsWith(d));
+      if (idx >= 0) parsedDays.add(idx);
+    }
+    if (parsedDays.size > 0) st.selectedDays = parsedDays;
+  }
+}
+
+function buildRepeatRule(st: RepeatDrawerState, refDate: Date): string {
+  const prefix = st.basedOn === "completed" ? "every!" : "every";
+  const n = Math.max(1, Math.floor(st.interval) || 1);
+  const unitLabel = n === 1 ? st.unit : `${st.unit}s`;
+  let rule = n === 1 ? `${prefix} ${st.unit}` : `${prefix} ${n} ${unitLabel}`;
+
+  if (st.unit === "week" && st.selectedDays.size > 0) {
+    const names = Array.from(st.selectedDays)
+      .sort((a, b) => a - b)
+      .map((d) => SHORT_DAYS[d]);
+    rule += ` on ${names.join(", ")}`;
+  } else if (st.unit === "month") {
+    if (st.monthOnMode === "same") {
+      const ord = formatOrdinal(refDate.getDate());
+      rule = n === 1 ? `${prefix} month on the ${ord}` : `${prefix} ${n} months on the ${ord}`;
+    } else if (st.monthOnMode === "first_day") {
+      rule = n === 1 ? `${prefix} first day of the month` : `${prefix} ${n} months on the first day`;
+    } else if (st.monthOnMode === "last_day") {
+      rule = n === 1 ? `${prefix} last day of the month` : `${prefix} ${n} months on the last day`;
+    } else if (st.monthOnMode === "nth") {
+      rule = n === 1
+        ? `${prefix} ${st.nthOrdinal} ${st.nthDaySpec} of the month`
+        : `${prefix} ${n} months on the ${st.nthOrdinal} ${st.nthDaySpec}`;
+    }
+  } else if (st.unit === "year") {
+    if (st.yearOnMode === "same") {
+      rule = n === 1
+        ? `${prefix} year on ${FULL_MONTHS[refDate.getMonth()]} ${formatOrdinal(refDate.getDate())}`
+        : `${prefix} ${n} years on ${FULL_MONTHS[refDate.getMonth()]} ${formatOrdinal(refDate.getDate())}`;
+    } else if (st.yearOnMode === "first_day") {
+      rule = n === 1 ? `${prefix} first day of the year` : `${prefix} ${n} years on the first day`;
+    } else if (st.yearOnMode === "last_day") {
+      rule = n === 1 ? `${prefix} last day of the year` : `${prefix} ${n} years on the last day`;
+    } else if (st.yearOnMode === "first_workday") {
+      rule = n === 1 ? `${prefix} first workday of the year` : `${prefix} ${n} years on the first workday`;
+    } else if (st.yearOnMode === "last_workday") {
+      rule = n === 1 ? `${prefix} last workday of the year` : `${prefix} ${n} years on the last workday`;
+    } else if (st.yearOnMode === "nth") {
+      const monthName = FULL_MONTHS[st.yearMonthIdx];
+      rule = n === 1
+        ? `${prefix} year on the ${st.nthOrdinal} ${st.nthDaySpec} of ${monthName}`
+        : `${prefix} ${n} years on the ${st.nthOrdinal} ${st.nthDaySpec} of ${monthName}`;
+    }
+  }
+
+  if (st.endsMode === "date" && st.endDateISO) {
+    rule += ` until ${st.endDateISO}`;
+  }
+  return rule;
+}
+
+function detectQuickRepeatPreset(rule: string | null, refDate: Date): QuickRepeatPreset {
+  if (!rule || !rule.trim()) return null;
+  const low = rule.trim().toLowerCase();
+  const dowName = FULL_DAYS[refDate.getDay()].toLowerCase();
+  const shortDow = SHORT_DAYS[refDate.getDay()].toLowerCase();
+  const dayOrd = formatOrdinal(refDate.getDate()).toLowerCase();
+  const monthName = FULL_MONTHS[refDate.getMonth()].toLowerCase();
+
+  if (low === "daily" || low === "every day") return "daily";
+  if (low === "weekdays" || low === "every weekday" || low === "every workday") return "weekdays";
+  if (low === "weekly" || low === "every week" || low === `every week on ${dowName}` || low === `every week on ${shortDow}`) {
+    return "weekly";
+  }
+  if (low === "monthly" || low === "every month" || low === `every month on the ${dayOrd}`) {
+    return "monthly";
+  }
+  if (low === "yearly" || low === "annually" || low === "every year" || low === `every year on ${monthName} ${dayOrd}`) {
+    return "yearly";
+  }
+  return "custom";
+}
+
+function renderRepeatDrawer(opts: {
+  parent: HTMLElement;
+  refDateISO: string;
+  currentRule: string | null;
+  drawerState: RepeatDrawerState;
+  onApplyRule: (rule: string | null) => void;
+  onRerender: () => void;
+}): void {
+  const { parent, refDateISO, currentRule, drawerState, onApplyRule, onRerender } = opts;
+  const refDate = parseDateISO(refDateISO);
+  const dowName = FULL_DAYS[refDate.getDay()];
+  const dayOrd = formatOrdinal(refDate.getDate());
+  const monthName = FULL_MONTHS[refDate.getMonth()];
+  const activePreset = detectQuickRepeatPreset(currentRule, refDate);
+
+  const drawer = parent.createDiv({ cls: "pt-repeat-drawer" });
+
+  // 1. Touch-friendly Segmented Slider Bar: Daily | Weekly | Monthly | Yearly
+  const quickSeg = drawer.createDiv({ cls: "pt-rep-seg" });
+  const quickOptions: Array<{ id: "daily" | "weekly" | "monthly" | "yearly"; label: string; rule: string; detail: string }> = [
+    { id: "daily", label: "Daily", rule: "Daily", detail: "Repeats every day" },
+    { id: "weekly", label: "Weekly", rule: `every week on ${dowName}`, detail: `Every week on ${dowName}` },
+    { id: "monthly", label: "Monthly", rule: `every month on the ${dayOrd}`, detail: `Every month on the ${dayOrd}` },
+    { id: "yearly", label: "Yearly", rule: `every year on ${monthName} ${dayOrd}`, detail: `Every year on ${monthName} ${dayOrd}` },
+  ];
+
+  for (const q of quickOptions) {
+    const isAct = !drawerState.customOpen && activePreset === q.id;
+    const btn = quickSeg.createEl("button", {
+      cls: `pt-rep-seg-btn ${isAct ? "is-active" : ""}`,
+      text: q.label,
+      attr: { type: "button", "aria-pressed": isAct ? "true" : "false" },
+    });
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      drawerState.customOpen = false;
+      syncRepeatDrawerFromRule(drawerState, refDateISO, q.rule);
+      onApplyRule(q.rule);
+    });
+  }
+
+  // 2. Secondary Touch Row: Weekdays quick toggle + Custom expandable disclosure
+  const subRow = drawer.createDiv({ cls: "pt-rep-sub-actions" });
+
+  const isWeekdays = !drawerState.customOpen && activePreset === "weekdays";
+  const wdBtn = subRow.createEl("button", {
+    cls: `pt-rep-pill-btn ${isWeekdays ? "is-active" : ""}`,
+    attr: { type: "button", "aria-pressed": isWeekdays ? "true" : "false" },
+  });
+  wdBtn.createSpan({ text: "Weekdays" });
+  wdBtn.createSpan({ cls: "pt-rep-pill-hint", text: "Mon–Fri" });
+  wdBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    drawerState.customOpen = false;
+    syncRepeatDrawerFromRule(drawerState, refDateISO, "Weekdays");
+    onApplyRule("Weekdays");
+  });
+
+  const isCustomHighlighted = drawerState.customOpen || activePreset === "custom";
+  const customBtn = subRow.createEl("button", {
+    cls: `pt-rep-pill-btn pt-rep-custom-toggle ${isCustomHighlighted ? "is-active" : ""} ${drawerState.customOpen ? "is-expanded" : ""}`,
+    attr: { type: "button", "aria-expanded": drawerState.customOpen ? "true" : "false" },
+  });
+  const customIco = customBtn.createSpan({ cls: "pt-rep-pill-ico" });
+  setIcon(customIco, "sliders-horizontal");
+  customBtn.createSpan({ text: "Custom" });
+  const customChev = customBtn.createSpan({ cls: "pt-rep-pill-chev" });
+  setIcon(customChev, "chevron-down");
+  customBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (!drawerState.customOpen) {
+      syncRepeatDrawerFromRule(drawerState, refDateISO, currentRule);
+    }
+    drawerState.customOpen = !drawerState.customOpen;
+    onRerender();
+  });
+
+  // Contextual summary line when a quick preset is active and custom builder is closed
+  if (!drawerState.customOpen && currentRule) {
+    const matched = quickOptions.find((q) => q.id === activePreset);
+    const summaryText = matched
+      ? matched.detail
+      : activePreset === "weekdays"
+      ? "Every weekday (Mon – Fri)"
+      : normalizeRecurrenceLabel(currentRule);
+    drawer.createDiv({ cls: "pt-rep-summary", text: summaryText });
+  }
+
+  // 3. Level 2: Expanded Custom Pattern Builder (Pomodoro-style touch controls)
+  if (!drawerState.customOpen) return;
+
+  const customWrap = drawer.createDiv({ cls: "pt-rep-custom" });
+  customWrap.createDiv({ cls: "pt-rep-divider" });
+
+  let previewEl: HTMLElement | null = null;
+  const updatePreview = () => {
+    if (previewEl) previewEl.setText(normalizeRecurrenceLabel(buildRepeatRule(drawerState, refDate)));
+  };
+
+  // Every [ - N + ] Stepper row
+  const everyRow = customWrap.createDiv({ cls: "pt-rep-row" });
+  everyRow.createSpan({ cls: "pt-rep-lbl", text: "Every" });
+  const stepper = everyRow.createDiv({ cls: "pt-rep-stepper" });
+
+  const decBtn = stepper.createEl("button", {
+    cls: "pt-rep-step-btn",
+    attr: { type: "button", "aria-label": "Decrease interval" },
+  });
+  setIcon(decBtn, "minus");
+
+  const numInput = stepper.createEl("input", {
+    cls: "pt-rep-step-input",
+    attr: {
+      type: "number",
+      inputmode: "numeric",
+      min: "1",
+      max: "365",
+      value: String(drawerState.interval),
+      "aria-label": "Repeat interval",
+    },
+  });
+
+  const incBtn = stepper.createEl("button", {
+    cls: "pt-rep-step-btn",
+    attr: { type: "button", "aria-label": "Increase interval" },
+  });
+  setIcon(incBtn, "plus");
+
+  const commitInterval = (next: number) => {
+    const clamped = Math.max(1, Math.min(365, Math.round(next)));
+    drawerState.interval = clamped;
+    numInput.value = String(clamped);
+    updatePreview();
+  };
+  decBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    commitInterval(drawerState.interval - 1);
+  });
+  incBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    commitInterval(drawerState.interval + 1);
+  });
+  numInput.addEventListener("input", () => {
+    const parsed = parseInt(numInput.value, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      drawerState.interval = Math.min(365, parsed);
+      updatePreview();
+    }
+  });
+  numInput.addEventListener("change", () => {
+    const parsed = parseInt(numInput.value, 10);
+    commitInterval(Number.isFinite(parsed) ? parsed : drawerState.interval);
+  });
+
+  // Unit Segmented Slider Bar: Day | Week | Month | Year | Wkday
+  const unitSeg = customWrap.createDiv({ cls: "pt-rep-seg pt-rep-unit-seg" });
+  const units: Array<{ val: RepeatUnit; label: string }> = [
+    { val: "day", label: "Day" },
+    { val: "week", label: "Week" },
+    { val: "month", label: "Month" },
+    { val: "year", label: "Year" },
+    { val: "weekday", label: "Wkday" },
+  ];
+  for (const u of units) {
+    const isAct = drawerState.unit === u.val;
+    const btn = unitSeg.createEl("button", {
+      cls: `pt-rep-seg-btn ${isAct ? "is-active" : ""}`,
+      text: u.label,
+      attr: { type: "button", "aria-pressed": isAct ? "true" : "false" },
+    });
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (drawerState.unit === u.val) return;
+      drawerState.unit = u.val;
+      onRerender();
+    });
+  }
+
+  // Unit-specific touch controls
+  if (drawerState.unit === "week") {
+    const dowWrap = customWrap.createDiv({ cls: "pt-rep-dow-row" });
+    const letters = ["S", "M", "T", "W", "T", "F", "S"];
+    for (let i = 0; i < 7; i++) {
+      const sel = drawerState.selectedDays.has(i);
+      const btn = dowWrap.createEl("button", {
+        cls: `pt-rep-dow-btn ${sel ? "is-selected" : ""}`,
+        text: letters[i],
+        attr: { type: "button", title: FULL_DAYS[i], "aria-label": FULL_DAYS[i], "aria-pressed": sel ? "true" : "false" },
+      });
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (drawerState.selectedDays.has(i)) drawerState.selectedDays.delete(i);
+        else drawerState.selectedDays.add(i);
+        onRerender();
+      });
+    }
+  }
+
+  if (drawerState.unit === "month") {
+    const onBlock = customWrap.createDiv({ cls: "pt-rep-subblock" });
+    onBlock.createDiv({ cls: "pt-rep-sublbl", text: "On" });
+    const mSeg = onBlock.createDiv({ cls: "pt-rep-seg" });
+    const monthModes: Array<{ val: MonthOnMode; label: string }> = [
+      { val: "same", label: formatOrdinal(refDate.getDate()) },
+      { val: "first_day", label: "1st" },
+      { val: "last_day", label: "Last" },
+      { val: "nth", label: "Weekday" },
+    ];
+    for (const optDef of monthModes) {
+      const isAct = drawerState.monthOnMode === optDef.val;
+      const btn = mSeg.createEl("button", {
+        cls: `pt-rep-seg-btn ${isAct ? "is-active" : ""}`,
+        text: optDef.label,
+        attr: { type: "button", "aria-pressed": isAct ? "true" : "false" },
+      });
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        drawerState.monthOnMode = optDef.val;
+        onRerender();
+      });
+    }
+
+    if (drawerState.monthOnMode === "nth") {
+      const ordSeg = onBlock.createDiv({ cls: "pt-rep-seg" });
+      for (const ord of ["1st", "2nd", "3rd", "4th", "last"] as OrdinalVal[]) {
+        const isAct = drawerState.nthOrdinal === ord;
+        const btn = ordSeg.createEl("button", {
+          cls: `pt-rep-seg-btn ${isAct ? "is-active" : ""}`,
+          text: ord === "last" ? "Last" : ord,
+          attr: { type: "button", "aria-pressed": isAct ? "true" : "false" },
+        });
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          drawerState.nthOrdinal = ord;
+          onRerender();
+        });
+      }
+
+      const daySel = onBlock.createEl("select", { cls: "pt-rep-select" });
+      const daySpecs: Array<{ val: string; label: string }> = [
+        { val: "day", label: "Day" },
+        { val: "workday", label: "Workday" },
+        ...FULL_DAYS.map((d) => ({ val: d, label: d })),
+      ];
+      for (const ds of daySpecs) {
+        const opt = daySel.createEl("option", { text: ds.label, attr: { value: ds.val } });
+        if (ds.val.toLowerCase() === drawerState.nthDaySpec.toLowerCase()) opt.selected = true;
+      }
+      daySel.addEventListener("change", () => {
+        drawerState.nthDaySpec = daySel.value;
+        updatePreview();
+      });
+    }
+  }
+
+  if (drawerState.unit === "year") {
+    const onBlock = customWrap.createDiv({ cls: "pt-rep-subblock" });
+    onBlock.createDiv({ cls: "pt-rep-sublbl", text: "On" });
+    const yGrid = onBlock.createDiv({ cls: "pt-rep-chip-grid" });
+    const yearModes: Array<{ val: YearOnMode; label: string }> = [
+      { val: "same", label: `${SHORT_MONTHS[refDate.getMonth()]} ${refDate.getDate()}` },
+      { val: "first_day", label: "Jan 1" },
+      { val: "last_day", label: "Dec 31" },
+      { val: "first_workday", label: "1st Workday" },
+      { val: "last_workday", label: "Last Workday" },
+      { val: "nth", label: "Nth Weekday" },
+    ];
+    for (const optDef of yearModes) {
+      const isAct = drawerState.yearOnMode === optDef.val;
+      const btn = yGrid.createEl("button", {
+        cls: `pt-rep-chip-btn ${isAct ? "is-active" : ""}`,
+        text: optDef.label,
+        attr: { type: "button", "aria-pressed": isAct ? "true" : "false" },
+      });
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        drawerState.yearOnMode = optDef.val;
+        onRerender();
+      });
+    }
+
+    if (drawerState.yearOnMode === "nth") {
+      const ordSeg = onBlock.createDiv({ cls: "pt-rep-seg" });
+      for (const ord of ["1st", "2nd", "3rd", "4th", "last"] as OrdinalVal[]) {
+        const isAct = drawerState.nthOrdinal === ord;
+        const btn = ordSeg.createEl("button", {
+          cls: `pt-rep-seg-btn ${isAct ? "is-active" : ""}`,
+          text: ord === "last" ? "Last" : ord,
+          attr: { type: "button", "aria-pressed": isAct ? "true" : "false" },
+        });
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          drawerState.nthOrdinal = ord;
+          onRerender();
+        });
+      }
+
+      const pairRow = onBlock.createDiv({ cls: "pt-rep-pair-row" });
+      const daySel = pairRow.createEl("select", { cls: "pt-rep-select" });
+      const daySpecs: Array<{ val: string; label: string }> = [
+        { val: "day", label: "Day" },
+        { val: "workday", label: "Workday" },
+        ...FULL_DAYS.map((d) => ({ val: d, label: d })),
+      ];
+      for (const ds of daySpecs) {
+        const opt = daySel.createEl("option", { text: ds.label, attr: { value: ds.val } });
+        if (ds.val.toLowerCase() === drawerState.nthDaySpec.toLowerCase()) opt.selected = true;
+      }
+      daySel.addEventListener("change", () => {
+        drawerState.nthDaySpec = daySel.value;
+        updatePreview();
+      });
+
+      const monthSel = pairRow.createEl("select", { cls: "pt-rep-select" });
+      FULL_MONTHS.forEach((mName, idx) => {
+        const opt = monthSel.createEl("option", { text: mName, attr: { value: String(idx) } });
+        if (idx === drawerState.yearMonthIdx) opt.selected = true;
+      });
+      monthSel.addEventListener("change", () => {
+        drawerState.yearMonthIdx = parseInt(monthSel.value, 10) || 0;
+        updatePreview();
+      });
+    }
+  }
+
+  customWrap.createDiv({ cls: "pt-rep-divider" });
+
+  // Based on: Scheduled | Completed
+  const basedRow = customWrap.createDiv({ cls: "pt-rep-row" });
+  basedRow.createSpan({ cls: "pt-rep-lbl", text: "Based on" });
+  const basedSeg = basedRow.createDiv({ cls: "pt-rep-seg pt-rep-mini-seg" });
+  for (const b of [
+    { val: "scheduled" as const, label: "Scheduled" },
+    { val: "completed" as const, label: "Completed" },
+  ]) {
+    const isAct = drawerState.basedOn === b.val;
+    const btn = basedSeg.createEl("button", {
+      cls: `pt-rep-seg-btn ${isAct ? "is-active" : ""}`,
+      text: b.label,
+      attr: { type: "button", "aria-pressed": isAct ? "true" : "false" },
+    });
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      drawerState.basedOn = b.val;
+      onRerender();
+    });
+  }
+
+  // Ends: Never | On Date
+  const endsRow = customWrap.createDiv({ cls: "pt-rep-row" });
+  endsRow.createSpan({ cls: "pt-rep-lbl", text: "Ends" });
+  const endsSeg = endsRow.createDiv({ cls: "pt-rep-seg pt-rep-mini-seg" });
+  for (const em of [
+    { val: "never" as const, label: "Never" },
+    { val: "date" as const, label: "On Date" },
+  ]) {
+    const isAct = drawerState.endsMode === em.val;
+    const btn = endsSeg.createEl("button", {
+      cls: `pt-rep-seg-btn ${isAct ? "is-active" : ""}`,
+      text: em.label,
+      attr: { type: "button", "aria-pressed": isAct ? "true" : "false" },
+    });
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      drawerState.endsMode = em.val;
+      onRerender();
+    });
+  }
+
+  if (drawerState.endsMode === "date") {
+    const dateInp = customWrap.createEl("input", {
+      cls: "pt-rep-date-input",
+      attr: { type: "date", value: drawerState.endDateISO, "aria-label": "End date" },
+    });
+    dateInp.addEventListener("change", () => {
+      drawerState.endDateISO = dateInp.value;
+      updatePreview();
+    });
+  }
+
+  // Live preview + Apply actions
+  previewEl = customWrap.createDiv({
+    cls: "pt-rep-preview",
+    text: normalizeRecurrenceLabel(buildRepeatRule(drawerState, refDate)),
+  });
+
+  const actionRow = customWrap.createDiv({ cls: "pt-rep-actions" });
+  if (currentRule) {
+    const clearBtn = actionRow.createEl("button", {
+      cls: "pt-rep-clear-btn",
+      text: "Clear",
+      attr: { type: "button" },
+    });
+    clearBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      drawerState.customOpen = false;
+      onApplyRule(null);
+    });
+  }
+  const applyBtn = actionRow.createEl("button", {
+    cls: "pt-rep-apply-btn",
+    text: "Apply Pattern",
+    attr: { type: "button" },
+  });
+  applyBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const nextRule = buildRepeatRule(drawerState, refDate);
+    drawerState.customOpen = false;
+    onApplyRule(nextRule);
+  });
+}
+
 export function openDatePopover(opts: {
   app: App;
   triggerEl: HTMLElement | null;
@@ -139,14 +857,16 @@ export function openDatePopover(opts: {
   const closeOnDateSelect = opts.closeOnDateSelect ?? (!showTime && !showRepeat);
 
   const rect = opts.triggerEl?.getBoundingClientRect();
+  const anchorLeft = rect ? rect.left : opts.clientX;
+  const anchorTop = rect ? rect.bottom + 6 : opts.clientY + 6;
   const hostEl = (opts.triggerEl?.closest(".modal-container") as HTMLElement | null) ?? document.body;
   const pop = hostEl.createDiv({ cls: "pt-col-popover pt-date-picker-pop" });
   pop.addEventListener("mousedown", (ev) => ev.stopPropagation());
   pop.addEventListener("click", (ev) => ev.stopPropagation());
   pop.setCssProps({
     "--pt-accent": opts.accentColor || "#3f4a5a",
-    "--pt-col-pop-left": `${Math.round(rect ? rect.left : opts.clientX)}px`,
-    "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 6 : opts.clientY + 6)}px`,
+    "--pt-col-pop-left": `${Math.round(anchorLeft)}px`,
+    "--pt-col-pop-top": `${Math.round(anchorTop)}px`,
   });
 
   const state: DatePickerValue = {
@@ -159,21 +879,30 @@ export function openDatePopover(opts: {
   let calYear = refInit.getFullYear();
   let calMonth = refInit.getMonth();
   let editingTime = false;
+  const repeatDrawer = createRepeatDrawerState(state.dueDate || todayISO(), state.recurrence);
   let closed = false;
+
+  const popScope = new Scope();
+  popScope.register([], "Escape", () => {
+    cleanup();
+    return false;
+  });
+  opts.app.keymap.pushScope(popScope);
 
   const cleanup = () => {
     if (closed) return;
     closed = true;
+    opts.app.keymap.popScope(popScope);
     document.removeEventListener("mousedown", onOutside);
-    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("keydown", onKey, true);
     pop.remove();
     opts.onClose?.();
   };
 
   const clampPosition = () => {
     const popRect = pop.getBoundingClientRect();
-    const clampedLeft = Math.max(12, Math.min(popRect.left, window.innerWidth - popRect.width - 12));
-    const clampedTop = Math.max(12, Math.min(popRect.top, window.innerHeight - popRect.height - 12));
+    const clampedLeft = Math.max(12, Math.min(anchorLeft, window.innerWidth - popRect.width - 12));
+    const clampedTop = Math.max(12, Math.min(anchorTop, window.innerHeight - popRect.height - 12));
     pop.setCssProps({
       "--pt-col-pop-left": `${Math.round(clampedLeft)}px`,
       "--pt-col-pop-top": `${Math.round(clampedTop)}px`,
@@ -218,7 +947,7 @@ export function openDatePopover(opts: {
       if (showTime && parsed.dueTime) state.dueTime = parsed.dueTime;
       if (showRepeat) {
         state.recurrence =
-          parsed.recurrence ?? (raw.toLowerCase().startsWith("every ") ? raw : state.recurrence);
+          parsed.recurrence ?? (/^every!?\s+/i.test(raw) ? raw : state.recurrence);
       }
       if (state.dueDate) {
         const d = parseDateISO(state.dueDate);
@@ -381,55 +1110,31 @@ export function openDatePopover(opts: {
       }
 
       if (showRepeat) {
-        const repRow = footer.createDiv({ cls: "pt-dp-foot-btn" });
-        const repBtn = repRow.createEl("button", { cls: "pt-dp-foot-trigger", attr: { type: "button" } });
+        pop.toggleClass("is-repeat-open", repeatDrawer.open);
+        const repRow = footer.createDiv({ cls: `pt-dp-foot-btn pt-dp-rep-row ${repeatDrawer.open ? "is-open" : ""}` });
+        const repBtn = repRow.createEl("button", {
+          cls: "pt-dp-foot-trigger",
+          attr: { type: "button", "aria-expanded": repeatDrawer.open ? "true" : "false" },
+        });
         const repIco = repBtn.createSpan({ cls: "pt-dp-preset-ico" });
         setIcon(repIco, "repeat-2");
-        repBtn.createSpan({ text: state.recurrence || "Repeat" });
+        repBtn.createSpan({
+          cls: "pt-dp-rep-text",
+          text: state.recurrence ? normalizeRecurrenceLabel(state.recurrence) : "Repeat",
+        });
+        const repChev = repBtn.createSpan({ cls: "pt-dp-rep-chev" });
+        setIcon(repChev, "chevron-down");
         repBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          const menu = new Menu();
-          const refDate = parseDateISO(state.dueDate || today);
-          const dowName = FULL_DAYS[refDate.getDay()];
-          const dayOrd = formatOrdinal(refDate.getDate());
-          const monthName = FULL_MONTHS[refDate.getMonth()];
-
-          const repPresets: Array<{ label: string; rule: string }> = [
-            { label: "Daily", rule: "Daily" },
-            { label: `Every week on ${dowName}`, rule: `every week on ${dowName}` },
-            { label: "Weekdays (Mon - Fri)", rule: "Weekdays" },
-            { label: `Every month on the ${dayOrd}`, rule: `every month on the ${dayOrd}` },
-            { label: `Every year on ${monthName} ${dayOrd}`, rule: `every year on ${monthName} ${dayOrd}` },
-          ];
-          for (const p of repPresets) {
-            menu.addItem((item) =>
-              item
-                .setTitle(p.label)
-                .setChecked(state.recurrence?.toLowerCase() === p.rule.toLowerCase())
-                .onClick(() => {
-                  state.dueDate = state.dueDate || today;
-                  state.recurrence = p.rule;
-                  emit(false);
-                })
-            );
+          repeatDrawer.open = !repeatDrawer.open;
+          if (repeatDrawer.open) {
+            const refISO = state.dueDate || today;
+            syncRepeatDrawerFromRule(repeatDrawer, refISO, state.recurrence);
+            repeatDrawer.customOpen = detectQuickRepeatPreset(state.recurrence, parseDateISO(refISO)) === "custom";
+          } else {
+            repeatDrawer.customOpen = false;
           }
-          menu.addSeparator();
-          menu.addItem((item) =>
-            item.setTitle("Custom...").onClick(() => {
-              new CustomRepeatModal(
-                opts.app,
-                opts.accentColor || "#3f4a5a",
-                state.dueDate || today,
-                state.recurrence,
-                async (rule) => {
-                  state.dueDate = state.dueDate || today;
-                  state.recurrence = rule;
-                  emit(false);
-                }
-              ).open();
-            })
-          );
-          menu.showAtMouseEvent(e);
+          render();
         });
         if (state.recurrence) {
           const clearRep = repRow.createEl("button", {
@@ -440,18 +1145,42 @@ export function openDatePopover(opts: {
           clearRep.addEventListener("click", (ev) => {
             ev.stopPropagation();
             state.recurrence = null;
+            repeatDrawer.customOpen = false;
             emit(false);
+          });
+        }
+
+        if (repeatDrawer.open) {
+          renderRepeatDrawer({
+            parent: footer,
+            refDateISO: state.dueDate || today,
+            currentRule: state.recurrence,
+            drawerState: repeatDrawer,
+            onApplyRule: (rule) => {
+              if (rule) state.dueDate = state.dueDate || today;
+              state.recurrence = rule;
+              emit(false);
+            },
+            onRerender: () => render(),
           });
         }
       }
     }
 
-    window.requestAnimationFrame(clampPosition);
+    window.requestAnimationFrame(() => {
+      clampPosition();
+      if (repeatDrawer.open) {
+        const drawerEl = pop.querySelector(".pt-repeat-drawer");
+        if (drawerEl instanceof HTMLElement) {
+          drawerEl.scrollIntoView({ block: "nearest" });
+        }
+      }
+    });
   };
 
   const onOutside = (ev: MouseEvent) => {
     const target = ev.target as HTMLElement | null;
-    if (target && (pop.contains(target) || target.closest(".menu") || target.closest(".pt-custom-repeat-shell"))) {
+    if (target && (pop.contains(target) || target.closest(".menu"))) {
       return;
     }
     cleanup();
@@ -461,12 +1190,13 @@ export function openDatePopover(opts: {
     if (ev.key === "Escape") {
       ev.preventDefault();
       ev.stopPropagation();
+      ev.stopImmediatePropagation();
       cleanup();
     }
   };
 
   document.addEventListener("mousedown", onOutside);
-  document.addEventListener("keydown", onKey);
+  window.addEventListener("keydown", onKey, true);
 
   render();
   return cleanup;
@@ -569,6 +1299,7 @@ export class TaskDetailModal extends Modal {
   private resizeCleanup: (() => void) | null = null;
   private addingType = false;
   private editingTime = false;
+  private repeatDrawer: RepeatDrawerState;
   private noteBody = "";
   private noteBodyLoaded = false;
   private noteSavedFlash = false;
@@ -602,6 +1333,7 @@ export class TaskDetailModal extends Modal {
     const refDate = task.dueDate ? parseDateISO(task.dueDate) : new Date();
     this.calYear = refDate.getFullYear();
     this.calMonth = refDate.getMonth();
+    this.repeatDrawer = createRepeatDrawerState(task.dueDate || todayISO(), task.recurrence);
   }
 
   onOpen(): void {
@@ -697,6 +1429,8 @@ export class TaskDetailModal extends Modal {
     this.mdComponent.load();
 
     const { contentEl } = this;
+    const prevLeftScroll = contentEl.querySelector(".pt-detail-left")?.scrollTop ?? 0;
+    const prevRightScroll = contentEl.querySelector(".pt-detail-right")?.scrollTop ?? 0;
     contentEl.empty();
     contentEl.addClass("pt-detail-modal");
 
@@ -1528,6 +2262,17 @@ export class TaskDetailModal extends Modal {
         })(); });
       }
     }
+
+    leftPane.scrollTop = prevLeftScroll;
+    rightPane.scrollTop = prevRightScroll;
+    if (this.datePickerOpen && this.repeatDrawer.open) {
+      window.requestAnimationFrame(() => {
+        const drawerEl = rightPane.querySelector(".pt-repeat-drawer");
+        if (drawerEl instanceof HTMLElement) {
+          drawerEl.scrollIntoView({ block: "nearest" });
+        }
+      });
+    }
   }
 
   private renderDatePicker(container: HTMLElement): void {
@@ -1554,10 +2299,16 @@ export class TaskDetailModal extends Modal {
       const raw = nlInput.value.trim();
       if (!raw) return;
       const parsed = parseQuickAdd(`placeholder ${raw}`);
+      const nextDue = parsed.dueDate ?? task.dueDate ?? today;
+      if (nextDue) {
+        const d = parseDateISO(nextDue);
+        this.calYear = d.getFullYear();
+        this.calMonth = d.getMonth();
+      }
       await updateTaskSchedule(this.app, task, {
-        dueDate: parsed.dueDate ?? task.dueDate ?? today,
+        dueDate: nextDue,
         dueTime: parsed.dueTime ?? task.dueTime,
-        recurrence: parsed.recurrence ?? (raw.toLowerCase().startsWith("every ") ? raw : task.recurrence),
+        recurrence: parsed.recurrence ?? (/^every!?\s+/i.test(raw) ? raw : task.recurrence),
       });
       await this.reloadTask();
     })(); });
@@ -1580,7 +2331,14 @@ export class TaskDetailModal extends Modal {
       btn.createSpan({ cls: "pt-dp-preset-label", text: p.label });
       if (p.sub) btn.createSpan({ cls: "pt-dp-preset-sub", text: p.sub });
       btn.addEventListener("click", () => { void (async () => {
-        await updateTaskSchedule(this.app, task, { dueDate: p.date });
+        if (p.date === null) {
+          await updateTaskSchedule(this.app, task, { dueDate: null, dueTime: null, recurrence: null });
+        } else {
+          const d = parseDateISO(p.date);
+          this.calYear = d.getFullYear();
+          this.calMonth = d.getMonth();
+          await updateTaskSchedule(this.app, task, { dueDate: p.date });
+        }
         await this.reloadTask();
       })(); });
     }
@@ -1691,426 +2449,57 @@ export class TaskDetailModal extends Modal {
       }
     }
 
-    // Repeat row (Todoist-style presets + Custom repeat modal)
-    const repRow = footer.createDiv({ cls: "pt-dp-foot-btn" });
-    const repBtn = repRow.createEl("button", { cls: "pt-dp-foot-trigger" });
+    // Repeat row (Inline touch-friendly drawer)
+    const repRow = footer.createDiv({ cls: `pt-dp-foot-btn pt-dp-rep-row ${this.repeatDrawer.open ? "is-open" : ""}` });
+    const repBtn = repRow.createEl("button", {
+      cls: "pt-dp-foot-trigger",
+      attr: { type: "button", "aria-expanded": this.repeatDrawer.open ? "true" : "false" },
+    });
     const repIco = repBtn.createSpan({ cls: "pt-dp-preset-ico" });
     setIcon(repIco, "repeat-2");
-    repBtn.createSpan({ text: task.recurrence || "Repeat" });
-    repBtn.addEventListener("click", (e) => {
-      const menu = new Menu();
-      const refDate = parseDateISO(task.dueDate || today);
-      const dowName = FULL_DAYS[refDate.getDay()];
-      const dayOrd = formatOrdinal(refDate.getDate());
-      const monthName = FULL_MONTHS[refDate.getMonth()];
-
-      const presets: Array<{ label: string; rule: string }> = [
-        { label: "Daily", rule: "Daily" },
-        { label: `Every week on ${dowName}`, rule: `every week on ${dowName}` },
-        { label: "Weekdays (Mon - Fri)", rule: "Weekdays" },
-        { label: `Every month on the ${dayOrd}`, rule: `every month on the ${dayOrd}` },
-        { label: `Every year on ${monthName} ${dayOrd}`, rule: `every year on ${monthName} ${dayOrd}` },
-      ];
-      for (const p of presets) {
-        menu.addItem((item) =>
-          item
-            .setTitle(p.label)
-            .setChecked(task.recurrence?.toLowerCase() === p.rule.toLowerCase())
-            .onClick(() => { void (async () => {
-              await updateTaskSchedule(this.app, task, {
-                dueDate: task.dueDate || today,
-                recurrence: p.rule,
-              });
-              await this.reloadTask();
-            })(); })
-        );
+    repBtn.createSpan({
+      cls: "pt-dp-rep-text",
+      text: task.recurrence ? normalizeRecurrenceLabel(task.recurrence) : "Repeat",
+    });
+    const repChev = repBtn.createSpan({ cls: "pt-dp-rep-chev" });
+    setIcon(repChev, "chevron-down");
+    repBtn.addEventListener("click", () => {
+      this.repeatDrawer.open = !this.repeatDrawer.open;
+      if (this.repeatDrawer.open) {
+        const refISO = task.dueDate || today;
+        syncRepeatDrawerFromRule(this.repeatDrawer, refISO, task.recurrence);
+        this.repeatDrawer.customOpen = detectQuickRepeatPreset(task.recurrence, parseDateISO(refISO)) === "custom";
+      } else {
+        this.repeatDrawer.customOpen = false;
       }
-      menu.addSeparator();
-      menu.addItem((item) =>
-        item.setTitle("Custom...").onClick(() => {
-          new CustomRepeatModal(
-            this.app,
-            this.plugin.settings.accentColor || "#3f4a5a",
-            task.dueDate || today,
-            task.recurrence,
-            async (rule) => {
-              await updateTaskSchedule(this.app, task, {
-                dueDate: task.dueDate || today,
-                recurrence: rule,
-              });
-              await this.reloadTask();
-            }
-          ).open();
-        })
-      );
-      menu.showAtMouseEvent(e);
+      this.render();
     });
     if (task.recurrence) {
-      const clearRep = repRow.createEl("button", { cls: "pt-dp-clear-x", text: "×", attr: { title: "Clear repeat" } });
+      const clearRep = repRow.createEl("button", { cls: "pt-dp-clear-x", text: "×", attr: { type: "button", title: "Clear repeat" } });
       clearRep.addEventListener("click", () => { void (async () => {
+        this.repeatDrawer.customOpen = false;
         await updateTaskSchedule(this.app, task, { recurrence: null });
         await this.reloadTask();
       })(); });
     }
-  }
-}
 
-type RepeatUnit = "day" | "week" | "weekday" | "month" | "year";
-type MonthOnMode = "same" | "first_day" | "last_day" | "nth";
-type YearOnMode = "same" | "first_day" | "last_day" | "first_workday" | "last_workday" | "nth";
-type OrdinalVal = "1st" | "2nd" | "3rd" | "4th" | "last";
-
-class CustomRepeatModal extends Modal {
-  private accentColor: string;
-  private refDate: Date;
-  private onSave: (rule: string) => Promise<void>;
-
-  private basedOn: "scheduled" | "completed" = "scheduled";
-  private interval = 1;
-  private unit: RepeatUnit = "day";
-  private selectedDays = new Set<number>();
-  private monthOnMode: MonthOnMode = "same";
-  private yearOnMode: YearOnMode = "same";
-  private nthOrdinal: OrdinalVal = "last";
-  private nthDaySpec = "workday";
-  private yearMonthIdx: number;
-  private endsMode: "never" | "date" = "never";
-  private endDateISO: string;
-
-  constructor(
-    app: App,
-    accentColor: string,
-    refDateISO: string,
-    existingRule: string | null,
-    onSave: (rule: string) => Promise<void>
-  ) {
-    super(app);
-    this.accentColor = accentColor;
-    this.refDate = parseDateISO(refDateISO);
-    this.yearMonthIdx = this.refDate.getMonth();
-    this.onSave = onSave;
-    this.endDateISO = formatDateISO(addDays(this.refDate, 30));
-
-    if (existingRule) {
-      let r = existingRule.trim().toLowerCase();
-      const untilMatch = r.match(/\s+until\s+(\d{4}-\d{2}-\d{2})$/);
-      if (untilMatch) {
-        this.endsMode = "date";
-        this.endDateISO = untilMatch[1];
-        r = r.slice(0, untilMatch.index).trim();
-      }
-      if (r.startsWith("every!")) {
-        this.basedOn = "completed";
-        r = "every" + r.slice(6);
-      }
-
-      if (r.includes("last day of the year") || r.includes("years on the last day") || r.includes("year on the last day")) {
-        this.unit = "year";
-        this.yearOnMode = "last_day";
-      } else if (r.includes("first day of the year") || r.includes("1st day of the year") || r.includes("year on the first day")) {
-        this.unit = "year";
-        this.yearOnMode = "first_day";
-      } else if (r.includes("last day") && !r.includes("year")) {
-        this.unit = "month";
-        this.monthOnMode = "last_day";
-      } else if ((r.includes("first day of") || r.includes("1st day of")) && r.includes("month")) {
-        this.unit = "month";
-        this.monthOnMode = "first_day";
-      } else {
-        const m = r.match(/^every\s+(?:(\d+)\s+)?(weekday|workday|day|week|month|year)s?/);
-        if (m) {
-          this.interval = m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
-          const u = m[2];
-          if (u === "weekday" || u === "workday") this.unit = "weekday";
-          else if (u === "day" || u === "week" || u === "month" || u === "year") this.unit = u;
-        }
-      }
-
-      const onMatch = r.match(/\bon\s+(.+)$/);
-      if (onMatch && this.unit === "week") {
-        const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-        for (const part of onMatch[1].split(/,\s*|\s+and\s+/)) {
-          const idx = dayNames.findIndex((d) => part.trim().startsWith(d));
-          if (idx >= 0) this.selectedDays.add(idx);
-        }
-      }
-    }
-  }
-
-  onOpen(): void {
-    this.modalEl.addClass("pt-custom-repeat-shell");
-    this.contentEl.style.setProperty("--pt-accent", this.accentColor);
-    this.contentEl.style.setProperty("--pt-accent-soft", `color-mix(in srgb, ${this.accentColor} 12%, transparent)`);
-    this.render();
-  }
-
-  private buildRule(): string {
-    const prefix = this.basedOn === "completed" ? "every!" : "every";
-    const n = Math.max(1, Math.floor(this.interval) || 1);
-    const unitLabel = n === 1 ? this.unit : `${this.unit}s`;
-    let rule = n === 1 ? `${prefix} ${this.unit}` : `${prefix} ${n} ${unitLabel}`;
-
-    if (this.unit === "week" && this.selectedDays.size > 0) {
-      const names = Array.from(this.selectedDays)
-        .sort((a, b) => a - b)
-        .map((d) => SHORT_DAYS[d]);
-      rule += ` on ${names.join(", ")}`;
-    } else if (this.unit === "month") {
-      if (this.monthOnMode === "first_day") {
-        rule = n === 1 ? `${prefix} first day of the month` : `${prefix} ${n} months on the first day`;
-      } else if (this.monthOnMode === "last_day") {
-        rule = n === 1 ? `${prefix} last day of the month` : `${prefix} ${n} months on the last day`;
-      } else if (this.monthOnMode === "nth") {
-        rule = n === 1
-          ? `${prefix} ${this.nthOrdinal} ${this.nthDaySpec} of the month`
-          : `${prefix} ${n} months on the ${this.nthOrdinal} ${this.nthDaySpec}`;
-      }
-    } else if (this.unit === "year") {
-      if (this.yearOnMode === "first_day") {
-        rule = n === 1 ? `${prefix} first day of the year` : `${prefix} ${n} years on the first day`;
-      } else if (this.yearOnMode === "last_day") {
-        rule = n === 1 ? `${prefix} last day of the year` : `${prefix} ${n} years on the last day`;
-      } else if (this.yearOnMode === "first_workday") {
-        rule = n === 1 ? `${prefix} first workday of the year` : `${prefix} ${n} years on the first workday`;
-      } else if (this.yearOnMode === "last_workday") {
-        rule = n === 1 ? `${prefix} last workday of the year` : `${prefix} ${n} years on the last workday`;
-      } else if (this.yearOnMode === "nth") {
-        const monthName = FULL_MONTHS[this.yearMonthIdx];
-        rule = n === 1
-          ? `${prefix} year on the ${this.nthOrdinal} ${this.nthDaySpec} of ${monthName}`
-          : `${prefix} ${n} years on the ${this.nthOrdinal} ${this.nthDaySpec} of ${monthName}`;
-      }
-    }
-
-    if (this.endsMode === "date" && this.endDateISO) {
-      rule += ` until ${this.endDateISO}`;
-    }
-    return rule;
-  }
-
-  private render(): void {
-    const { contentEl } = this;
-    contentEl.empty();
-    contentEl.addClass("pt-custom-repeat");
-
-    contentEl.createEl("h3", { cls: "pt-modal-title pt-cr-title", text: "Custom repeat" });
-
-    // Based on
-    const basedSec = contentEl.createDiv({ cls: "pt-cr-section" });
-    basedSec.createDiv({ cls: "pt-cr-heading", text: "Based on" });
-    const addRadio = (
-      parent: HTMLElement,
-      name: string,
-      label: string,
-      checked: boolean,
-      onSelect: () => void
-    ): HTMLElement => {
-      const row = parent.createEl("label", { cls: "pt-cr-radio-row" });
-      const inp = row.createEl("input", { attr: { type: "radio", name } });
-      inp.checked = checked;
-      inp.addEventListener("change", onSelect);
-      row.createSpan({ text: label });
-      return row;
-    };
-
-    addRadio(basedSec, "pt-cr-based", "Scheduled date", this.basedOn === "scheduled", () => {
-      this.basedOn = "scheduled";
-      this.render();
-    });
-    addRadio(basedSec, "pt-cr-based", "Completed date", this.basedOn === "completed", () => {
-      this.basedOn = "completed";
-      this.render();
-    });
-
-    // Every N Unit
-    const everySec = contentEl.createDiv({ cls: "pt-cr-section" });
-    everySec.createDiv({ cls: "pt-cr-heading", text: "Every" });
-    const everyRow = everySec.createDiv({ cls: "pt-cr-every-row" });
-    const numInput = everyRow.createEl("input", {
-      cls: "pt-cr-num",
-      attr: { type: "number", min: "1", max: "365", value: String(this.interval) },
-    });
-    numInput.addEventListener("input", () => {
-      this.interval = Math.max(1, parseInt(numInput.value, 10) || 1);
-      const prevEl = contentEl.querySelector(".pt-cr-preview");
-      if (prevEl) prevEl.setText(this.buildRule());
-    });
-
-    const unitSel = everyRow.createEl("select", { cls: "pt-cr-unit" });
-    const units: Array<{ val: RepeatUnit; label: string }> = [
-      { val: "day", label: "Day" },
-      { val: "week", label: "Week" },
-      { val: "weekday", label: "Weekday" },
-      { val: "month", label: "Month" },
-      { val: "year", label: "Year" },
-    ];
-    for (const u of units) {
-      const opt = unitSel.createEl("option", { text: u.label, attr: { value: u.val } });
-      if (u.val === this.unit) opt.selected = true;
-    }
-    unitSel.addEventListener("change", () => {
-      this.unit = unitSel.value as RepeatUnit;
-      this.render();
-    });
-
-    if (this.unit === "week") {
-      const dowWrap = everySec.createDiv({ cls: "pt-cr-dow-row" });
-      const letters = ["S", "M", "T", "W", "T", "F", "S"];
-      for (let i = 0; i < 7; i++) {
-        const btn = dowWrap.createEl("button", {
-          cls: `pt-cr-dow-btn ${this.selectedDays.has(i) ? "is-selected" : ""}`,
-          text: letters[i],
-          attr: { title: FULL_DAYS[i] },
-        });
-        btn.addEventListener("click", () => {
-          if (this.selectedDays.has(i)) this.selectedDays.delete(i);
-          else this.selectedDays.add(i);
-          this.render();
-        });
-      }
-    }
-
-    if (this.unit === "month") {
-      const onSec = contentEl.createDiv({ cls: "pt-cr-section" });
-      onSec.createDiv({ cls: "pt-cr-heading", text: "On" });
-      const modeSel = onSec.createEl("select", { cls: "pt-cr-unit pt-cr-full-sel" });
-      const monthModes: Array<{ val: MonthOnMode; label: string }> = [
-        { val: "same", label: `Same day (${formatOrdinal(this.refDate.getDate())})` },
-        { val: "first_day", label: "First day of month" },
-        { val: "last_day", label: "Last day of month" },
-        { val: "nth", label: "Specific weekday / workday..." },
-      ];
-      for (const optDef of monthModes) {
-        const opt = modeSel.createEl("option", { text: optDef.label, attr: { value: optDef.val } });
-        if (optDef.val === this.monthOnMode) opt.selected = true;
-      }
-      modeSel.addEventListener("change", () => {
-        this.monthOnMode = modeSel.value as MonthOnMode;
-        this.render();
-      });
-
-      if (this.monthOnMode === "nth") {
-        const nthRow = onSec.createDiv({ cls: "pt-cr-every-row pt-cr-subrow" });
-        const ordSel = nthRow.createEl("select", { cls: "pt-cr-unit" });
-        for (const ord of ["1st", "2nd", "3rd", "4th", "last"] as OrdinalVal[]) {
-          const opt = ordSel.createEl("option", { text: ord === "last" ? "Last" : ord, attr: { value: ord } });
-          if (ord === this.nthOrdinal) opt.selected = true;
-        }
-        ordSel.addEventListener("change", () => {
-          this.nthOrdinal = ordSel.value as OrdinalVal;
-          this.render();
-        });
-
-        const daySel = nthRow.createEl("select", { cls: "pt-cr-unit" });
-        const daySpecs: Array<{ val: string; label: string }> = [
-          { val: "day", label: "Day" },
-          { val: "workday", label: "Workday" },
-          ...FULL_DAYS.map((d) => ({ val: d, label: d })),
-        ];
-        for (const ds of daySpecs) {
-          const opt = daySel.createEl("option", { text: ds.label, attr: { value: ds.val } });
-          if (ds.val.toLowerCase() === this.nthDaySpec.toLowerCase()) opt.selected = true;
-        }
-        daySel.addEventListener("change", () => {
-          this.nthDaySpec = daySel.value;
-          this.render();
-        });
-      }
-    }
-
-    if (this.unit === "year") {
-      const onSec = contentEl.createDiv({ cls: "pt-cr-section" });
-      onSec.createDiv({ cls: "pt-cr-heading", text: "On" });
-      const modeSel = onSec.createEl("select", { cls: "pt-cr-unit pt-cr-full-sel" });
-      const yearModes: Array<{ val: YearOnMode; label: string }> = [
-        { val: "same", label: `Same date (${SHORT_MONTHS[this.refDate.getMonth()]} ${this.refDate.getDate()})` },
-        { val: "first_day", label: "First day of year (Jan 1)" },
-        { val: "last_day", label: "Last day of year (Dec 31)" },
-        { val: "first_workday", label: "First workday of year" },
-        { val: "last_workday", label: "Last workday of year" },
-        { val: "nth", label: "Specific weekday / workday of month..." },
-      ];
-      for (const optDef of yearModes) {
-        const opt = modeSel.createEl("option", { text: optDef.label, attr: { value: optDef.val } });
-        if (optDef.val === this.yearOnMode) opt.selected = true;
-      }
-      modeSel.addEventListener("change", () => {
-        this.yearOnMode = modeSel.value as YearOnMode;
-        this.render();
-      });
-
-      if (this.yearOnMode === "nth") {
-        const nthRow = onSec.createDiv({ cls: "pt-cr-every-row pt-cr-subrow" });
-        const ordSel = nthRow.createEl("select", { cls: "pt-cr-unit" });
-        for (const ord of ["1st", "2nd", "3rd", "4th", "last"] as OrdinalVal[]) {
-          const opt = ordSel.createEl("option", { text: ord === "last" ? "Last" : ord, attr: { value: ord } });
-          if (ord === this.nthOrdinal) opt.selected = true;
-        }
-        ordSel.addEventListener("change", () => {
-          this.nthOrdinal = ordSel.value as OrdinalVal;
-          this.render();
-        });
-
-        const daySel = nthRow.createEl("select", { cls: "pt-cr-unit" });
-        const daySpecs: Array<{ val: string; label: string }> = [
-          { val: "day", label: "Day" },
-          { val: "workday", label: "Workday" },
-          ...FULL_DAYS.map((d) => ({ val: d, label: d })),
-        ];
-        for (const ds of daySpecs) {
-          const opt = daySel.createEl("option", { text: ds.label, attr: { value: ds.val } });
-          if (ds.val.toLowerCase() === this.nthDaySpec.toLowerCase()) opt.selected = true;
-        }
-        daySel.addEventListener("change", () => {
-          this.nthDaySpec = daySel.value;
-          this.render();
-        });
-
-        const monthSel = onSec.createEl("select", { cls: "pt-cr-unit pt-cr-full-sel pt-cr-subrow" });
-        FULL_MONTHS.forEach((mName, idx) => {
-          const opt = monthSel.createEl("option", { text: `of ${mName}`, attr: { value: String(idx) } });
-          if (idx === this.yearMonthIdx) opt.selected = true;
-        });
-        monthSel.addEventListener("change", () => {
-          this.yearMonthIdx = parseInt(monthSel.value, 10) || 0;
-          this.render();
-        });
-      }
-    }
-
-    // Ends
-    const endsSec = contentEl.createDiv({ cls: "pt-cr-section" });
-    endsSec.createDiv({ cls: "pt-cr-heading", text: "Ends" });
-    addRadio(endsSec, "pt-cr-ends", "Never", this.endsMode === "never", () => {
-      this.endsMode = "never";
-      this.render();
-    });
-    const onDateRow = addRadio(endsSec, "pt-cr-ends", "On date", this.endsMode === "date", () => {
-      this.endsMode = "date";
-      this.render();
-    });
-    if (this.endsMode === "date") {
-      const dateInp = onDateRow.createEl("input", {
-        cls: "pt-cr-end-date",
-        attr: { type: "date", value: this.endDateISO },
-      });
-      dateInp.addEventListener("change", () => {
-        this.endDateISO = dateInp.value;
-        const prevEl = contentEl.querySelector(".pt-cr-preview");
-        if (prevEl) prevEl.setText(this.buildRule());
+    if (this.repeatDrawer.open) {
+      renderRepeatDrawer({
+        parent: footer,
+        refDateISO: task.dueDate || today,
+        currentRule: task.recurrence,
+        drawerState: this.repeatDrawer,
+        onApplyRule: (rule) => {
+          void (async () => {
+            await updateTaskSchedule(this.app, task, {
+              dueDate: rule ? (task.dueDate || today) : task.dueDate,
+              recurrence: rule,
+            });
+            await this.reloadTask();
+          })();
+        },
+        onRerender: () => this.render(),
       });
     }
-
-    contentEl.createDiv({ cls: "pt-cr-preview", text: this.buildRule() });
-
-    // Footer
-    const footer = contentEl.createDiv({ cls: "pt-modal-footer pt-cr-footer" });
-    const cancelBtn = footer.createEl("button", { cls: "pt-btn", text: "Cancel" });
-    const saveBtn = footer.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Save" });
-    cancelBtn.addEventListener("click", () => this.close());
-    saveBtn.addEventListener("click", () => { void (async () => {
-      await this.onSave(this.buildRule());
-      this.close();
-    })(); });
   }
 }

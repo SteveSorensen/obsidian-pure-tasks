@@ -489,6 +489,7 @@ export async function loadVaultData(
 
       const content = await app.vault.cachedRead(file);
       const subtasks = parseBodySubtasks(content);
+      const notes = parseBodyNotes(content);
 
       tasks.push({
         id: file.path,
@@ -506,7 +507,7 @@ export async function loadVaultData(
         priority: parsePriorityValue(fm.priority),
         hasPriority: fm.priority !== undefined && fm.priority !== null && String(fm.priority).trim() !== "",
         tags: normalizeTagsField(fm.tags),
-        notes: [],
+        notes,
         subtasks,
         completedDate: normalizeDateField(fm.completed_date),
         mtime: file.stat?.mtime,
@@ -534,6 +535,7 @@ export async function loadVaultData(
 
       const content = await app.vault.cachedRead(file);
       const subtasks = parseBodySubtasks(content);
+      const notes = parseBodyNotes(content);
 
       tasks.push({
         id: file.path,
@@ -554,7 +556,7 @@ export async function loadVaultData(
           extFm.priority !== null &&
           String(extFm.priority).trim() !== "",
         tags: normalizeTagsField(extFm.tags),
-        notes: [],
+        notes,
         subtasks,
         completedDate: normalizeDateField(extFm.completed_date),
         mtime: file.stat?.mtime,
@@ -1141,6 +1143,109 @@ export async function createTaskNote(
 ): Promise<string> {
   const res = await createOrMergeTaskNote(app, folderPath, section, task, bodyNotes);
   return res.path;
+}
+
+export interface TaskScheduleOverride {
+  dueDate: string | null;
+  dueTime: string | null;
+  recurrence: string | null;
+}
+
+/**
+ * Reopen a completed YAML task note in place: flips status back to Todo,
+ * clears completed_date, applies the given schedule (or clears any stale old due date),
+ * preserves project/section/priority/tags/notes, and resets checked-off subtasks to open.
+ */
+export async function reopenTaskNote(
+  app: App,
+  task: PureTask,
+  schedule: TaskScheduleOverride
+): Promise<boolean> {
+  if (!task.isYamlNote) return false;
+  const file = app.vault.getAbstractFileByPath(task.filePath);
+  if (!(file instanceof TFile)) return false;
+
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+    fm.status = "Todo";
+    delete fm.completed_date;
+    if (schedule.dueDate) fm.due = schedule.dueDate;
+    else delete fm.due;
+    if (schedule.dueTime) fm.due_time = schedule.dueTime;
+    else delete fm.due_time;
+    if (schedule.recurrence) fm.recurrence = schedule.recurrence;
+    else delete fm.recurrence;
+  });
+
+  if (task.subtasks.length > 0) {
+    await setAllBodySubtasksState(app, file, false);
+  }
+  return true;
+}
+
+/**
+ * Clone an existing YAML task note into a fresh Todo note in the same project/section,
+ * preserving priority, tags, and full Markdown body (with any checked-off subtasks reset
+ * to unchecked), applying the given schedule, and leaving the original note untouched.
+ */
+export async function cloneTaskNote(
+  app: App,
+  task: PureTask,
+  schedule: TaskScheduleOverride,
+  fallbackFolder: string
+): Promise<{ path: string; title: string } | null> {
+  if (!task.isYamlNote) return null;
+  const rawBody = await readTaskNoteBody(app, task);
+  const resetBody = rawBody
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^(\s*-\s+\[)[xX](\])/, "$1 $2"))
+    .join("\n")
+    .trimEnd();
+
+  const targetFolder =
+    task.projectFolder && task.projectFolder !== "__external__"
+      ? task.projectFolder
+      : fallbackFolder;
+  const cleanFolder = targetFolder.replace(/\/+$/, "");
+  if (!(app.vault.getAbstractFileByPath(cleanFolder) instanceof TFolder)) {
+    await app.vault.createFolder(cleanFolder);
+  }
+
+  const finalTitle = task.title.trim();
+  const baseName = sanitizeFilename(finalTitle);
+  let targetPath = `${cleanFolder}/${baseName}.md`;
+  let counter = 2;
+  while (app.vault.getAbstractFileByPath(targetPath)) {
+    targetPath = `${cleanFolder}/${baseName} ${counter++}.md`;
+  }
+
+  const fmLines: string[] = ["---", "status: Todo"];
+  if (baseName !== finalTitle) {
+    fmLines.push(`title: "${finalTitle.replace(/"/g, '\\"')}"`);
+  }
+  if (task.section) fmLines.push(`section: ${task.section}`);
+  if (schedule.dueDate) fmLines.push(`due: ${schedule.dueDate}`);
+  if (schedule.dueTime) fmLines.push(`due_time: "${schedule.dueTime}"`);
+  if (schedule.recurrence) fmLines.push(`recurrence: ${schedule.recurrence}`);
+  if (task.hasPriority || task.priority > 0) {
+    fmLines.push(`priority: ${formatPriorityValue(task.priority)}`);
+  }
+  const cleanTags = Array.from(
+    new Set(task.tags.map((t) => t.trim().replace(/^#/, "")).filter(Boolean))
+  );
+  if (cleanTags.length > 0) {
+    fmLines.push("tags:");
+    for (const tag of cleanTags) {
+      fmLines.push(`  - ${tag}`);
+    }
+  }
+  fmLines.push("---", "");
+
+  if (resetBody) {
+    fmLines.push(resetBody, "");
+  }
+
+  await app.vault.create(targetPath, fmLines.join("\n"));
+  return { path: targetPath, title: finalTitle };
 }
 
 export async function addChecklistItem(app: App, filePath: string, title: string): Promise<void> {

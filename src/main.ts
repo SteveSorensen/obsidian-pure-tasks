@@ -443,6 +443,9 @@ export default class PureTasksPlugin extends Plugin {
     if (!Array.isArray(saved?.favoriteProjects)) {
       this.settings.favoriteProjects = [];
     }
+    if (!this.settings.viewSettings || typeof this.settings.viewSettings !== "object") {
+      this.settings.viewSettings = {};
+    }
     if (saved && !saved.visiblePropertiesMigrated) {
       const merged = new Set(Array.isArray(saved.visibleProperties) ? saved.visibleProperties : []);
       merged.add("date");
@@ -456,5 +459,9 @@ export default class PureTasksPlugin extends Plugin {
     await this.saveData(this.settings);
     this.pomodoro?.syncSettings();
     this.refreshOpenViews();
+  }
+
+  async saveSettingsQuiet(): Promise<void> {
+    await this.saveData(this.settings);
   }
 }

@@ -1,17 +1,17 @@
 {
-	"name": "obsidian-pure-tasks",
-	"version": "2.1.0",
-	"description": "A clean, Apple Reminders & Todoist-inspired YAML task manager.",
-	"main": "main.js",
-	"scripts": {
-		"dev": "node esbuild.config.mjs",
-		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
-		"deploy": "node scripts/deploy.mjs"
-	},
-	"devDependencies": {
-		"@types/node": "^22.0.0",
-		"esbuild": "^0.24.2",
-		"obsidian": "^1.7.2",
-		"typescript": "^5.7.2"
-	}
+  "name": "obsidian-pure-tasks",
+  "version": "2.1.1",
+  "description": "A clean, Apple Reminders & Todoist-inspired YAML task manager.",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "deploy": "node scripts/deploy.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.24.2",
+    "obsidian": "^1.7.2",
+    "typescript": "^5.7.2"
+  }
 }

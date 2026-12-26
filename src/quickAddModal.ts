@@ -1,9 +1,10 @@
 import { App, Menu, Modal, Notice, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
-import { createOrMergeTaskNote, createProjectFolder, loadVaultData } from "./parser";
-import { openDatePopover } from "./taskDetailModal";
-import { addDays, formatDateISO, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
-import { PRIORITY_LABELS, PriorityLevel, PureProject } from "./types";
+import { cloneTaskNote, createOrMergeTaskNote, createProjectFolder, loadVaultData, reopenTaskNote } from "./parser";
+import { openDatePopover, TaskDetailModal } from "./taskDetailModal";
+import { attachTaskSuggest } from "./taskSuggest";
+import { addDays, formatDateISO, normalizeRecurrenceLabel, parseDateISO, parseQuickAdd, todayISO } from "./recurrence";
+import { PRIORITY_LABELS, PriorityLevel, PureProject, PureTask } from "./types";
 
 export async function createProjectEntry(
   app: App,
@@ -682,6 +683,7 @@ export function openTagsPopover(opts: {
 
 export class QuickAddModal extends Modal {
   plugin: PureTasksPlugin;
+  private tasks: PureTask[] = [];
   private projects: PureProject[] = [];
   private vaultTags: string[] = [];
 
@@ -702,6 +704,7 @@ export class QuickAddModal extends Modal {
 
   async onOpen(): Promise<void> {
     const data = await loadVaultData(this.app, this.plugin.settings);
+    this.tasks = data.tasks;
     this.projects = data.projects;
     const tagSet = new Set<string>();
     for (const t of data.tasks) {
@@ -725,6 +728,11 @@ export class QuickAddModal extends Modal {
         placeholder: "",
         "aria-label": "Task name",
       },
+    });
+
+    const suggestListEl = contentEl.createDiv({
+      cls: "pt-task-suggest-list is-empty",
+      attr: { role: "listbox", "aria-label": "Matching existing tasks" },
     });
 
     // Todoist-style quick-pick pill bar
@@ -753,7 +761,7 @@ export class QuickAddModal extends Modal {
       const scheduleParts: string[] = [];
       if (baseDateLabel) scheduleParts.push(baseDateLabel);
       if (this.pickedTime) scheduleParts.push(this.pickedTime);
-      if (this.pickedRecurrence) scheduleParts.push(this.pickedRecurrence);
+      if (this.pickedRecurrence) scheduleParts.push(normalizeRecurrenceLabel(this.pickedRecurrence));
       dateBtn.createSpan({ text: scheduleParts.length > 0 ? scheduleParts.join(" · ") : "Date" });
       dateBtn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -773,6 +781,9 @@ export class QuickAddModal extends Modal {
             this.pickedRecurrence = next.recurrence;
             renderPills();
             updatePreview();
+          },
+          onClose: () => {
+            this.activePopoverCleanup = null;
           },
         });
       });
@@ -906,7 +917,7 @@ export class QuickAddModal extends Modal {
       const effRec = this.pickedRecurrence ?? p.recurrence;
       const effPrio = this.pickedPriority ?? p.priority;
       if (effDate) preview.createSpan({ cls: "pt-pill pt-pill-today", text: effTime ? `${effDate} · ${effTime}` : effDate });
-      if (effRec) preview.createSpan({ cls: "pt-pill pt-pill-rec", text: `↻ ${effRec}` });
+      if (effRec) preview.createSpan({ cls: "pt-pill pt-pill-rec", text: `↻ ${normalizeRecurrenceLabel(effRec)}` });
       if (effPrio > 0) preview.createSpan({ cls: `pt-pill pt-prio-${effPrio}`, text: PRIORITY_LABELS[effPrio] });
       if (p.projectHint || p.sectionHint) {
         const label = [p.projectHint ? `#${p.projectHint}` : "", p.sectionHint ? `/${p.sectionHint}` : ""]
@@ -916,7 +927,58 @@ export class QuickAddModal extends Modal {
       }
     };
 
-    input.addEventListener("input", updatePreview);
+    const suggest = attachTaskSuggest({
+      inputEl: input,
+      listEl: suggestListEl,
+      getTasks: () => this.tasks,
+      onReopen: async (task) => {
+        const ok = await reopenTaskNote(this.app, task, {
+          dueDate: this.pickedDate,
+          dueTime: this.pickedTime,
+          recurrence: this.pickedRecurrence,
+        });
+        if (ok) {
+          new Notice(`Reopened "${task.title}"`);
+          this.plugin.refreshOpenViews();
+          this.close();
+        }
+      },
+      onClone: async (task) => {
+        const cloned = await cloneTaskNote(
+          this.app,
+          task,
+          {
+            dueDate: this.pickedDate,
+            dueTime: this.pickedTime,
+            recurrence: this.pickedRecurrence,
+          },
+          `${this.plugin.settings.tasksFolder}/Inbox`
+        );
+        if (cloned) {
+          new Notice(`Cloned "${cloned.title}"`);
+          this.plugin.refreshOpenViews();
+          this.close();
+        }
+      },
+      onOpenExisting: (task) => {
+        this.close();
+        new TaskDetailModal(
+          this.app,
+          this.plugin,
+          task,
+          this.tasks,
+          this.projects,
+          async () => {
+            this.plugin.refreshOpenViews();
+          }
+        ).open();
+      },
+    });
+
+    input.addEventListener("input", () => {
+      updatePreview();
+      suggest.update();
+    });
     renderPills();
     updatePreview();
 
@@ -960,6 +1022,7 @@ export class QuickAddModal extends Modal {
     cancelBtn.addEventListener("click", () => this.close());
     addBtn.addEventListener("click", () => { void submit(); });
     input.addEventListener("keydown", (e) => {
+      if (suggest.handleKeyDown(e)) return;
       if (e.key === "Enter") {
         e.preventDefault();
         void submit();
