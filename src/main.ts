@@ -3,7 +3,7 @@ import { DEFAULT_POMODORO_SETTINGS, DEFAULT_SETTINGS, PickerPreferences, Pomodor
 import { PureTasksView, VIEW_TYPE_PURE_TASKS } from "./view";
 import { PureTasksSettingTab } from "./settings";
 import { QuickAddModal } from "./quickAddModal";
-import { loadVaultData, migrateTypeToSectionFrontmatter, toggleTaskComplete } from "./parser";
+import { loadVaultData, migrateTypeToSectionFrontmatter, recordSubtaskCompletionChanges, toggleTaskComplete } from "./parser";
 import { formatPomodoroTime, PomodoroEngine } from "./pomodoroEngine";
 import { openPomodoroPopover } from "./pomodoroView";
 
@@ -145,6 +145,21 @@ export default class PureTasksPlugin extends Plugin {
       });
       btn.addClass("pure-tasks-switch-action");
     });
+  }
+
+  public async recordExternalTaskCompletions(
+    file: TFile,
+    changes: Array<{ title: string; completed: boolean }>
+  ): Promise<void> {
+    const mutated = await recordSubtaskCompletionChanges(
+      this.app,
+      this.settings.tasksFolder,
+      file,
+      changes
+    );
+    if (mutated) {
+      this.refreshOpenViews();
+    }
   }
 
   public async handleOpenFileInPureTasks(file: TFile, evt?: MouseEvent): Promise<void> {

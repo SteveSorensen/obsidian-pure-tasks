@@ -227,6 +227,7 @@ export interface ViewDisplaySettings {
   visibleProperties?: string[];
   showCompleted?: boolean;
   showUnassignedColumn?: boolean;
+  showFutureRecurrences?: boolean;
 }
 
 export const BUILTIN_VISIBLE_PROPERTIES: Array<{ key: string; label: string }> = [
@@ -474,6 +475,9 @@ export interface PureTasksSettings {
   priorityColors: Record<PriorityLevel, string>;
   dateColors: DateColors;
   storeColors?: Record<string, string>;
+  pantryRailWidth?: number;
+  pantryRailCollapsed?: boolean;
+  pantryRailColor?: string;
   surfaces: SurfaceSettings;
   wheelPalette: WheelPaletteId;
   pickerPrefs?: PickerPreferences;
@@ -519,6 +523,8 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   priorityColors: { ...DEFAULT_PRIORITY_COLORS },
   dateColors: { ...DEFAULT_DATE_COLORS },
   storeColors: {},
+  pantryRailCollapsed: false,
+  pantryRailColor: "",
   surfaces: { ...DEFAULT_SURFACES },
   wheelPalette: "decide",
   visibleProperties: ["date", "subtasks"],

@@ -11,6 +11,10 @@ import {
   addCatalogItem,
   addRecurringItems,
   addShoppingItem,
+  bulkMoveCatalogAisle,
+  bulkRemoveCatalogItems,
+  bulkSetCatalogDefaultStore,
+  bulkSetCatalogRecurring,
   clearCompletedInStore,
   createShoppingStore,
   deleteOrMergeCatalogAisle,
@@ -399,9 +403,12 @@ export interface ShoppingViewState {
   selectMode: boolean;
   selectedIds: Set<string>;
   selectedPantryTitles: Set<string>;
+  confirmingPantryBulkDelete: boolean;
   pantryQuery: string;
   pantryTargetStore: string; // "AUTO" or store name
   pantryDeptFilters: Set<string>; // empty = All Aisles
+  pantryActiveGroup: string; // "" = auto, "__USUALS__", "__ONLIST__", or group name
+  pantryRailScrollTop: number;
   aisleMenuOpen: boolean;
   collapsedAisles: Set<string>;
   expandedBoughtStores: Set<string>;
@@ -411,6 +418,10 @@ export interface ShoppingViewState {
   draggingItem: ShoppingItem | null;
   draggingCatalogItem: CatalogItem | null;
   draggingColName: string | null;
+  pendingCompletions: Map<string, { item: ShoppingItem; rowEl: HTMLElement; checkEl: HTMLButtonElement }>;
+  pendingFadeTimer: number | null;
+  pendingCommitTimer: number | null;
+  pendingFadeActive: boolean;
 }
 
 export function createInitialShoppingState(): ShoppingViewState {
@@ -431,9 +442,12 @@ export function createInitialShoppingState(): ShoppingViewState {
     selectMode: false,
     selectedIds: new Set<string>(),
     selectedPantryTitles: new Set<string>(),
+    confirmingPantryBulkDelete: false,
     pantryQuery: "",
     pantryTargetStore: "AUTO",
     pantryDeptFilters: new Set<string>(),
+    pantryActiveGroup: "",
+    pantryRailScrollTop: 0,
     aisleMenuOpen: false,
     collapsedAisles: new Set<string>(),
     expandedBoughtStores: new Set<string>(),
@@ -443,7 +457,108 @@ export function createInitialShoppingState(): ShoppingViewState {
     draggingItem: null,
     draggingCatalogItem: null,
     draggingColName: null,
+    pendingCompletions: new Map(),
+    pendingFadeTimer: null,
+    pendingCommitTimer: null,
+    pendingFadeActive: false,
   };
+}
+
+const SHOP_COMPLETION_FADE_DELAY_MS = 520;
+const SHOP_COMPLETION_COMMIT_DELAY_MS = 700;
+
+function clearShoppingCompletionTimers(state: ShoppingViewState): void {
+  if (state.pendingFadeTimer !== null) {
+    window.clearTimeout(state.pendingFadeTimer);
+    state.pendingFadeTimer = null;
+  }
+  if (state.pendingCommitTimer !== null) {
+    window.clearTimeout(state.pendingCommitTimer);
+    state.pendingCommitTimer = null;
+  }
+  state.pendingFadeActive = false;
+}
+
+async function flushShoppingCompletions(
+  app: App,
+  tasksFolder: string,
+  state: ShoppingViewState,
+  onRefresh: () => Promise<void>
+): Promise<void> {
+  clearShoppingCompletionTimers(state);
+  if (state.pendingCompletions.size === 0) return;
+  const entries = Array.from(state.pendingCompletions.values());
+  state.pendingCompletions.clear();
+  for (const entry of entries) {
+    await toggleShoppingItem(app, tasksFolder, entry.item);
+  }
+  await onRefresh();
+}
+
+function handleShoppingCheckClick(
+  app: App,
+  tasksFolder: string,
+  item: ShoppingItem,
+  rowEl: HTMLElement,
+  checkEl: HTMLButtonElement,
+  state: ShoppingViewState,
+  onRefresh: () => Promise<void>
+): void {
+  // Unchecking an already-bought item executes immediately (matches task behavior)
+  if (item.completed) {
+    void (async () => {
+      await toggleShoppingItem(app, tasksFolder, item);
+      await onRefresh();
+    })();
+    return;
+  }
+
+  // Clicking again during the brief grace period cancels completion (accidental-click undo)
+  if (state.pendingCompletions.has(item.id)) {
+    state.pendingCompletions.delete(item.id);
+    checkEl.removeClass("is-checked");
+    checkEl.removeClass("is-popping");
+    checkEl.empty();
+    rowEl.removeClass("is-completed");
+    rowEl.removeClass("is-completing");
+    rowEl.removeClass("is-completing-out");
+    if (state.pendingCompletions.size === 0) {
+      clearShoppingCompletionTimers(state);
+    }
+    return;
+  }
+
+  // If a fade-out was already underway, keep existing checked items steady while tapping more
+  if (state.pendingFadeActive) {
+    state.pendingFadeActive = false;
+    for (const entry of state.pendingCompletions.values()) {
+      entry.rowEl.removeClass("is-completing-out");
+    }
+  }
+
+  state.pendingCompletions.set(item.id, { item, rowEl, checkEl });
+  checkEl.addClass("is-checked");
+  checkEl.addClass("is-popping");
+  checkEl.empty();
+  setIcon(checkEl, "check");
+  rowEl.addClass("is-completed");
+  rowEl.addClass("is-completing");
+
+  clearShoppingCompletionTimers(state);
+  state.pendingFadeTimer = window.setTimeout(() => {
+    state.pendingFadeTimer = null;
+    state.pendingFadeActive = true;
+    for (const entry of state.pendingCompletions.values()) {
+      if (!state.showBought) {
+        entry.rowEl.addClass("is-completing-out");
+      }
+    }
+  }, SHOP_COMPLETION_FADE_DELAY_MS);
+
+  state.pendingCommitTimer = window.setTimeout(() => {
+    state.pendingCommitTimer = null;
+    void flushShoppingCompletions(app, tasksFolder, state, onRefresh);
+  }, SHOP_COMPLETION_COMMIT_DELAY_MS);
 }
 
 function attachShopColResizer(
@@ -702,52 +817,26 @@ function renderActiveShoppingMode(
   onRerender: () => void,
   onRefresh: () => Promise<void>
 ): void {
-  // 1. Store Filter Strip (underline tabs)
-  const tabBar = wrap.createDiv({ cls: "pt-shop-store-tabs" });
-
-  const makeTab = (key: string, label: string, count: number) => {
-    const active = state.selectedStore === key;
-    const tab = tabBar.createEl("button", {
-      cls: `pt-shop-store-tab ${active ? "is-active" : ""}`,
-      attr: { type: "button" },
+  // 1. Active single-store filter pill (only shown when filtered to one store via ≡ → Store)
+  if (state.selectedStore !== "ALL") {
+    const filterBar = wrap.createDiv({ cls: "pt-shop-active-filter-bar" });
+    const pill = filterBar.createDiv({ cls: "pt-shop-active-filter-pill" });
+    const col = resolveStoreColor(state.selectedStore, plugin.settings.storeColors);
+    if (col) {
+      const dot = pill.createSpan({ cls: "pt-shop-store-dot" });
+      dot.setCssProps({ "--pt-store-color": col });
+    }
+    pill.createSpan({ text: state.selectedStore });
+    const clearBtn = pill.createEl("button", {
+      cls: "pt-shop-active-filter-clear",
+      attr: { type: "button", title: "Show all stores", "aria-label": "Show all stores" },
     });
-    if (key !== "ALL" && normKey(key) !== normKey(UNASSIGNED_STORE)) {
-      const col = resolveStoreColor(key, plugin.settings.storeColors);
-      if (col) {
-        const dot = tab.createSpan({ cls: "pt-shop-store-dot" });
-        dot.setCssProps({ "--pt-store-color": col });
-      }
-    }
-    tab.createSpan({ text: label });
-    if (count > 0) {
-      tab.createSpan({ cls: "pt-shop-tab-count", text: String(count) });
-    }
-    tab.addEventListener("click", () => {
-      state.selectedStore = key;
-      if (key !== "ALL") state.quickAddStore = key;
-      else state.quickAddStore = "AUTO";
+    setIcon(clearBtn, "x");
+    clearBtn.addEventListener("click", () => {
+      state.selectedStore = "ALL";
+      state.quickAddStore = "AUTO";
       onRerender();
     });
-  };
-
-  makeTab("ALL", "All Stores", data.totalOpen);
-  if (unassignedStore && (unassignedStore.openCount > 0 || unassignedStore.completedCount > 0)) {
-    makeTab(unassignedStore.name, UNASSIGNED_STORE, unassignedStore.openCount);
-  }
-  for (const s of namedStores) {
-    makeTab(s.name, s.name, s.openCount);
-  }
-
-  const recurringCount = data.catalog.filter((c) => c.recurring).length;
-  if (recurringCount > 0) {
-    const recurBtn = tabBar.createEl("button", {
-      cls: "pt-shop-recur-btn pt-shop-tab-recur",
-      attr: { type: "button", title: "Add all items flagged Recurring to their stores" },
-    });
-    const rIco = recurBtn.createSpan({ cls: "pt-shop-mini-ico" });
-    setIcon(rIco, "repeat");
-    recurBtn.createSpan({ text: `Add Recurring (${recurringCount})` });
-    recurBtn.addEventListener("click", () => runAddRecurring(app, data, shoppingFolder, onRefresh));
   }
 
   // 2. Sticky Rapid-Entry Add Drawer (exact same markup & CSS as Pure Tasks Add Drawer)
@@ -966,13 +1055,6 @@ function renderActiveShoppingMode(
       return true;
     };
     qInput.addEventListener("input", updateGhost);
-    // Virtual keyboards often report keydown as "Unidentified"; beforeinput is reliable for Space.
-    qInput.addEventListener("beforeinput", (e) => {
-      if (e.inputType === "insertText" && e.data === " " && ghostSuggestion && !e.isComposing) {
-        e.preventDefault();
-        acceptGhost(true);
-      }
-    });
     qInput.addEventListener("click", updateGhost);
     qInput.addEventListener("keyup", (e) => {
       if (e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") updateGhost();
@@ -1032,11 +1114,6 @@ function renderActiveShoppingMode(
         } else {
           acceptGhost(false);
         }
-        return;
-      }
-      if (e.key === "ArrowRight" && ghostSuggestion && qInput.selectionStart === qInput.value.length) {
-        e.preventDefault();
-        acceptGhost(false);
         return;
       }
       if (e.key === "Enter" && activeIdx >= 0 && results[activeIdx]) {
@@ -1100,6 +1177,11 @@ function renderActiveShoppingMode(
   const effGroup: "store" | "aisle" | "recurring" | "none" =
     state.groupBy === "default" ? "store" : state.groupBy;
 
+  if (state.selectMode || state.selectedIds.size > 0) {
+    const visibleOpen = visibleStores.flatMap((s) => s.items.filter((i) => !i.completed));
+    renderShoppingBulkBar(wrap, app, data, visibleOpen, allStoreNames, shoppingFolder, tasksFolder, state, onRerender, onRefresh);
+  }
+
   if (state.layout === "card") {
     const cardGrid = wrap.createDiv({ cls: "pt-shop-card-grid" });
     const allOpen = sortItems(
@@ -1118,8 +1200,11 @@ function renderActiveShoppingMode(
       const showSel = state.selectMode || state.selectedIds.size > 0;
       const cat = catalogByKey.get(normKey(item.title));
       const stCol = resolveStoreColor(item.store, storeColors);
+      const isPending = state.pendingCompletions.has(item.id);
+      const isVisDone = item.completed || isPending;
+      const isFading = isPending && state.pendingFadeActive && !state.showBought;
       const card = cardGrid.createDiv({
-        cls: `pt-shop-card ${item.completed ? "is-completed" : ""} ${isSelected ? "is-selected" : ""} ${stCol ? "has-store-color" : ""}`,
+        cls: `pt-shop-card ${isVisDone ? "is-completed" : ""} ${isPending ? "is-completing" : ""} ${isFading ? "is-completing-out" : ""} ${isSelected ? "is-selected" : ""} ${stCol ? "has-store-color" : ""}`,
         attr: { "data-shop-id": item.id },
       });
       if (stCol) card.setCssProps({ "--pt-store-color": stCol });
@@ -1147,15 +1232,20 @@ function renderActiveShoppingMode(
         });
       }
       const check = top.createEl("button", {
-        cls: `pt-check ${item.completed ? "is-checked" : ""}`,
+        cls: `pt-check ${isVisDone ? "is-checked" : ""}`,
         attr: { type: "button", "aria-label": item.completed ? "Uncheck item" : "Mark as bought" },
       });
+      if (isVisDone) setIcon(check, "check");
+      if (isPending) {
+        const entry = state.pendingCompletions.get(item.id);
+        if (entry) {
+          entry.rowEl = card;
+          entry.checkEl = check;
+        }
+      }
       check.addEventListener("click", (e) => {
         e.stopPropagation();
-        void (async () => {
-          await toggleShoppingItem(app, tasksFolder, item);
-          await onRefresh();
-        })();
+        handleShoppingCheckClick(app, tasksFolder, item, card, check, state, onRefresh);
       });
 
       const moreBtn = top.createEl("button", {
@@ -1196,9 +1286,6 @@ function renderActiveShoppingMode(
     for (const item of allOpen) renderCard(item);
     if (state.showBought) {
       for (const item of allBought) renderCard(item);
-    }
-    if (state.selectMode || state.selectedIds.size > 0) {
-      renderShoppingBulkBar(wrap, app, data, allOpen, allStoreNames, shoppingFolder, tasksFolder, state, onRerender, onRefresh);
     }
     return;
   }
@@ -1323,10 +1410,6 @@ function renderActiveShoppingMode(
     if (isBoardGrp && effGroup === "aisle") {
       renderBoardAddColumn(gridGrp, "aisle", app, shoppingFolder, data.departments, onRefresh);
     }
-    if (state.selectMode || state.selectedIds.size > 0) {
-      const visibleOpen = visibleStores.flatMap((s) => s.items.filter((i) => !i.completed));
-      renderShoppingBulkBar(wrap, app, data, visibleOpen, allStoreNames, shoppingFolder, tasksFolder, state, onRerender, onRefresh);
-    }
     return;
   }
 
@@ -1416,17 +1499,29 @@ function renderActiveShoppingMode(
         void (async () => {
           aiBtn.disabled = true;
           try {
-            const openTitles = store.items.filter((i) => !i.completed).map((i) => i.title);
+            const openToSort = store.items
+              .filter((i) => !i.completed)
+              .sort((a, b) => b.lineNumber - a.lineNumber);
+            const openTitles = openToSort.map((i) => i.title);
             const map = await aiAssignStoresToItems(
               plugin.settings,
               openTitles,
               allStoreNames,
               data.catalog.map((c) => ({ title: c.title, defaultStore: c.defaultStore }))
             );
-            for (const item of store.items.filter((i) => !i.completed)) {
-              const target = map[item.title];
-              if (target && allStoreNames.includes(target)) {
-                await moveShoppingItem(app, shoppingFolder, item, target, true);
+            const normMap = new Map<string, string>();
+            for (const [k, v] of Object.entries(map)) {
+              normMap.set(normKey(k), v);
+            }
+            const storeByNorm = new Map<string, string>();
+            for (const sn of allStoreNames) {
+              storeByNorm.set(normKey(sn), sn);
+            }
+            for (const item of openToSort) {
+              const rawTarget = map[item.title] ?? normMap.get(normKey(item.title));
+              const matchedStore = rawTarget ? storeByNorm.get(normKey(rawTarget)) : undefined;
+              if (matchedStore) {
+                await moveShoppingItem(app, shoppingFolder, item, matchedStore, true);
               }
             }
             await onRefresh();
@@ -1439,27 +1534,15 @@ function renderActiveShoppingMode(
       });
     }
 
-    if (store.completedCount > 0) {
-      const clrBtn = colActions.createEl("button", {
-        cls: "pt-shop-col-action",
-        text: "Clear Bought",
-        attr: { type: "button" },
-      });
-      clrBtn.addEventListener("click", () => {
-        void (async () => {
-          await clearCompletedInStore(app, store.filePath);
-          await onRefresh();
-        })();
-      });
-    }
-
     if (isCollapsed) continue;
 
     const openItems = sortItems(store.items.filter((i) => !i.completed));
     const boughtItems = sortItems(store.items.filter((i) => i.completed));
 
-    const listEl = col.createDiv({ cls: "pt-shop-items" });
-      for (const item of openItems) {
+    const listEl = col.createDiv({
+      cls: `pt-shop-items ${openItems.length === 0 ? "is-empty" : ""}`,
+    });
+    for (const item of openItems) {
       renderShoppingItemRow(
         listEl,
         app,
@@ -1478,7 +1561,8 @@ function renderActiveShoppingMode(
 
     if (boughtItems.length > 0) {
       const isExpanded = state.showBought || state.expandedBoughtStores.has(store.name);
-      const boughtToggle = col.createEl("button", {
+      const boughtBar = col.createDiv({ cls: "pt-shop-bought-bar" });
+      const boughtToggle = boughtBar.createEl("button", {
         cls: "pt-shop-bought-toggle",
         attr: { type: "button" },
       });
@@ -1493,6 +1577,18 @@ function renderActiveShoppingMode(
           state.expandedBoughtStores.add(store.name);
         }
         onRerender();
+      });
+
+      const clrBtn = boughtBar.createEl("button", {
+        cls: "pt-shop-col-action",
+        text: "Clear",
+        attr: { type: "button", title: `Clear bought items in ${store.name}` },
+      });
+      clrBtn.addEventListener("click", () => {
+        void (async () => {
+          await clearCompletedInStore(app, store.filePath);
+          await onRefresh();
+        })();
       });
 
       if (isExpanded) {
@@ -1520,11 +1616,6 @@ function renderActiveShoppingMode(
   if (isBoard) {
     renderBoardAddColumn(grid, "store", app, shoppingFolder, allStoreNames, onRefresh);
   }
-
-  if (state.selectMode || state.selectedIds.size > 0) {
-    const visibleOpen = visibleStores.flatMap((s) => s.items.filter((i) => !i.completed));
-    renderShoppingBulkBar(wrap, app, data, visibleOpen, allStoreNames, shoppingFolder, tasksFolder, state, onRerender, onRefresh);
-  }
 }
 
 function renderShoppingBulkBar(
@@ -1541,11 +1632,15 @@ function renderShoppingBulkBar(
 ): void {
   const allItems = data.stores.flatMap((s) => s.items);
   const selected = allItems.filter((it) => state.selectedIds.has(it.id));
+  const selectedTitles = selected.map((it) => it.title);
+  const count = selected.length;
+  const hasSelection = count > 0;
   const bar = parent.createDiv({ cls: "pt-bulk-bar" });
+  const left = bar.createDiv({ cls: "pt-bulk-left" });
 
   const allChecked = visibleOpen.length > 0 && visibleOpen.every((it) => state.selectedIds.has(it.id));
-  const selAllBtn = bar.createEl("button", {
-    cls: "pt-bulk-btn",
+  const selAllBtn = left.createEl("button", {
+    cls: "pt-bulk-btn pt-bulk-link",
     text: allChecked ? "Deselect All" : "Select All",
     attr: { type: "button" },
   });
@@ -1558,15 +1653,24 @@ function renderShoppingBulkBar(
     onRerender();
   });
 
-  bar.createSpan({ cls: "pt-bulk-count", text: `${selected.length} selected` });
+  left.createSpan({
+    cls: `pt-bulk-count ${hasSelection ? "" : "is-empty"}`,
+    text: hasSelection ? `${count} selected` : "Tap items to select",
+  });
 
-  if (selected.length > 0) {
-    const moveBtn = bar.createEl("button", {
+  const actions = bar.createDiv({ cls: "pt-bulk-actions" });
+
+  if (hasSelection) {
+    const moveBtn = actions.createEl("button", {
       cls: "pt-bulk-btn",
-      text: "Move to Store",
-      attr: { type: "button" },
+      attr: { type: "button", title: "Move selected items to another store list" },
     });
-    moveBtn.addEventListener("click", (e) => {
+    const moveIco = moveBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(moveIco, "arrow-right-left");
+    moveBtn.createSpan({ cls: "pt-bulk-lbl", text: "Move to Store" });
+    const moveCaret = moveBtn.createSpan({ cls: "pt-bulk-caret" });
+    setIcon(moveCaret, "chevron-down");
+    moveBtn.addEventListener("click", () => {
       const menu = new Menu();
       for (const st of [...allStoreNames, UNASSIGNED_STORE]) {
         menu.addItem((mi) =>
@@ -1582,19 +1686,140 @@ function renderShoppingBulkBar(
                 }
                 state.selectedIds.clear();
                 state.selectMode = false;
+                new Notice(`Moved ${count} item${count === 1 ? "" : "s"} to ${st}`);
                 await onRefresh();
               })();
             })
         );
       }
-      menu.showAtMouseEvent(e);
+      const rect = moveBtn.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
     });
 
-    const boughtBtn = bar.createEl("button", {
+    const defStoreBtn = actions.createEl("button", {
       cls: "pt-bulk-btn",
-      text: "Mark Bought",
-      attr: { type: "button" },
+      attr: { type: "button", title: "Set or clear default store in Pantry catalog" },
     });
+    const defIco = defStoreBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(defIco, "store");
+    defStoreBtn.createSpan({ cls: "pt-bulk-lbl", text: "Default Store" });
+    const defCaret = defStoreBtn.createSpan({ cls: "pt-bulk-caret" });
+    setIcon(defCaret, "chevron-down");
+    defStoreBtn.addEventListener("click", () => {
+      const menu = new Menu();
+      for (const st of allStoreNames) {
+        menu.addItem((mi) =>
+          mi
+            .setTitle(st)
+            .setIcon("store")
+            .onClick(() => {
+              void (async () => {
+                const updated = await bulkSetCatalogDefaultStore(app, shoppingFolder, selectedTitles, st, true);
+                state.selectedIds.clear();
+                new Notice(`Set default store to ${st} for ${updated} item${updated === 1 ? "" : "s"}`);
+                await onRefresh();
+              })();
+            })
+        );
+      }
+      menu.addSeparator();
+      menu.addItem((mi) =>
+        mi
+          .setTitle("Clear Default Store")
+          .setIcon("x-circle")
+          .onClick(() => {
+            void (async () => {
+              const updated = await bulkSetCatalogDefaultStore(app, shoppingFolder, selectedTitles, null, false);
+              state.selectedIds.clear();
+              new Notice(`Cleared default store for ${updated} item${updated === 1 ? "" : "s"}`);
+              await onRefresh();
+            })();
+          })
+      );
+      const rect = defStoreBtn.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+    });
+
+    if (data.departments.length > 0) {
+      const aisleBtn = actions.createEl("button", {
+        cls: "pt-bulk-btn",
+        attr: { type: "button", title: "Assign aisle in Pantry catalog" },
+      });
+      const aisleIco = aisleBtn.createSpan({ cls: "pt-bulk-ico" });
+      setIcon(aisleIco, "folder");
+      aisleBtn.createSpan({ cls: "pt-bulk-lbl", text: "Aisle" });
+      const aisleCaret = aisleBtn.createSpan({ cls: "pt-bulk-caret" });
+      setIcon(aisleCaret, "chevron-down");
+      aisleBtn.addEventListener("click", () => {
+        const menu = new Menu();
+        for (const dept of data.departments) {
+          menu.addItem((mi) =>
+            mi
+              .setTitle(dept)
+              .setIcon("folder")
+              .onClick(() => {
+                void (async () => {
+                  const updated = await bulkMoveCatalogAisle(app, shoppingFolder, selectedTitles, dept, true);
+                  state.selectedIds.clear();
+                  new Notice(`Moved ${updated} item${updated === 1 ? "" : "s"} to ${dept}`);
+                  await onRefresh();
+                })();
+              })
+          );
+        }
+        const rect = aisleBtn.getBoundingClientRect();
+        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+      });
+    }
+
+    const recurBtn = actions.createEl("button", {
+      cls: "pt-bulk-btn",
+      attr: { type: "button", title: "Toggle Recurring status in Pantry catalog" },
+    });
+    const recurIco = recurBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(recurIco, "repeat");
+    recurBtn.createSpan({ cls: "pt-bulk-lbl", text: "Recurring" });
+    const recurCaret = recurBtn.createSpan({ cls: "pt-bulk-caret" });
+    setIcon(recurCaret, "chevron-down");
+    recurBtn.addEventListener("click", () => {
+      const menu = new Menu();
+      menu.addItem((mi) =>
+        mi
+          .setTitle("Mark as Recurring")
+          .setIcon("repeat")
+          .onClick(() => {
+            void (async () => {
+              const updated = await bulkSetCatalogRecurring(app, shoppingFolder, selectedTitles, true, true);
+              state.selectedIds.clear();
+              new Notice(`Marked ${updated} item${updated === 1 ? "" : "s"} as Recurring`);
+              await onRefresh();
+            })();
+          })
+      );
+      menu.addItem((mi) =>
+        mi
+          .setTitle("Remove from Recurring")
+          .setIcon("x-circle")
+          .onClick(() => {
+            void (async () => {
+              const updated = await bulkSetCatalogRecurring(app, shoppingFolder, selectedTitles, false, false);
+              state.selectedIds.clear();
+              new Notice(`Removed Recurring from ${updated} item${updated === 1 ? "" : "s"}`);
+              await onRefresh();
+            })();
+          })
+      );
+      const rect = recurBtn.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+    });
+
+    const boughtBtn = actions.createEl("button", {
+      cls: "pt-bulk-btn",
+      attr: { type: "button", title: "Mark selected items as bought" },
+    });
+    const bIco = boughtBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(bIco, "check-circle");
+    boughtBtn.createSpan({ cls: "pt-bulk-lbl", text: "Mark Bought" });
     boughtBtn.addEventListener("click", () => {
       void (async () => {
         const openSelected = selected.filter((i) => !i.completed);
@@ -1607,11 +1832,13 @@ function renderShoppingBulkBar(
       })();
     });
 
-    const delBtn = bar.createEl("button", {
+    const delBtn = actions.createEl("button", {
       cls: "pt-bulk-btn is-danger",
-      text: "Remove",
-      attr: { type: "button" },
+      attr: { type: "button", title: "Remove selected items from active list" },
     });
+    const dIco = delBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(dIco, "trash-2");
+    delBtn.createSpan({ cls: "pt-bulk-lbl", text: "Remove" });
     delBtn.addEventListener("click", () => {
       void (async () => {
         const sorted = [...selected].sort((a, b) => b.lineNumber - a.lineNumber);
@@ -1625,11 +1852,13 @@ function renderShoppingBulkBar(
     });
   }
 
-  const closeBtn = bar.createEl("button", {
-    cls: "pt-bulk-close",
+  const closeBtn = actions.createEl("button", {
+    cls: "pt-bulk-btn pt-bulk-exit",
     attr: { type: "button", title: "Exit multi-select", "aria-label": "Exit multi-select" },
   });
-  setIcon(closeBtn, "x");
+  const cIco = closeBtn.createSpan({ cls: "pt-bulk-ico" });
+  setIcon(cIco, "x");
+  closeBtn.createSpan({ cls: "pt-bulk-lbl", text: "Done" });
   closeBtn.addEventListener("click", () => {
     state.selectedIds.clear();
     state.selectMode = false;
@@ -1653,8 +1882,11 @@ function renderShoppingItemRow(
 ): void {
   const isSelected = state.selectedIds.has(item.id);
   const showSel = state.selectMode || state.selectedIds.size > 0;
+  const isPending = state.pendingCompletions.has(item.id);
+  const isVisDone = item.completed || isPending;
+  const isFading = isPending && state.pendingFadeActive && !state.showBought;
   const row = parent.createDiv({
-    cls: `pt-shop-item ${item.completed ? "is-completed" : ""} ${isSelected ? "is-selected" : ""}`,
+    cls: `pt-shop-item ${isVisDone ? "is-completed" : ""} ${isPending ? "is-completing" : ""} ${isFading ? "is-completing-out" : ""} ${isSelected ? "is-selected" : ""}`,
     attr: { draggable: item.completed || showSel ? "false" : "true", "data-shop-id": item.id },
   });
 
@@ -1695,15 +1927,20 @@ function renderShoppingItemRow(
   }
 
   const check = row.createEl("button", {
-    cls: `pt-check ${item.completed ? "is-checked" : ""}`,
+    cls: `pt-check ${isVisDone ? "is-checked" : ""}`,
     attr: { type: "button", "aria-label": item.completed ? "Uncheck item" : "Mark as bought" },
   });
+  if (isVisDone) setIcon(check, "check");
+  if (isPending) {
+    const entry = state.pendingCompletions.get(item.id);
+    if (entry) {
+      entry.rowEl = row;
+      entry.checkEl = check;
+    }
+  }
   check.addEventListener("click", (e) => {
     e.stopPropagation();
-    void (async () => {
-      await toggleShoppingItem(app, tasksFolder, item);
-      await onRefresh();
-    })();
+    handleShoppingCheckClick(app, tasksFolder, item, row, check, state, onRefresh);
   });
 
   const titleEl = row.createSpan({ cls: "pt-shop-item-title is-editable", text: item.title });
@@ -1888,31 +2125,94 @@ function renderPantryMode(
     return true;
   });
 
-  // Inline "+ Add new staple" when search has text and no exact match
+  // Sticky Bulk Action Bar inside stickyWrap so it stays pinned at top on iPad & Mac
+  if (state.selectMode || state.selectedPantryTitles.size > 0) {
+    renderPantryBulkBar(
+      stickyWrap,
+      app,
+      data,
+      filtered,
+      allStoreNames,
+      shoppingFolder,
+      state,
+      onRerender,
+      onRefresh
+    );
+  }
+
+  // Inline "+ Add new staple" bar with Aisle & Store selectors when search has text and no exact match
   if (q && !data.catalog.some((c) => normKey(c.title) === normKey(q))) {
-    const addNewBtn = wrap.createEl("button", {
-      cls: "pt-shop-add-new-staple",
+    const newTitle = state.pantryQuery.trim();
+    const addBar = wrap.createDiv({ cls: "pt-shop-add-new-bar" });
+    const addInfo = addBar.createDiv({ cls: "pt-shop-add-new-info" });
+    const pIco = addInfo.createSpan({ cls: "pt-shop-mini-ico" });
+    setIcon(pIco, "plus");
+    addInfo.createSpan({ cls: "pt-shop-add-new-title", text: `New staple: "${newTitle}"` });
+
+    const controls = addBar.createDiv({ cls: "pt-shop-add-new-controls" });
+    const aisleSel = controls.createEl("select", {
+      cls: "pt-shop-add-new-select",
+      attr: { "aria-label": "Select aisle for new pantry staple" },
+    });
+    const defaultAisle =
+      state.pantryActiveGroup && !state.pantryActiveGroup.startsWith("__") && data.departments.includes(state.pantryActiveGroup)
+        ? state.pantryActiveGroup
+        : state.pantryDeptFilters.size === 1
+        ? Array.from(state.pantryDeptFilters)[0]
+        : data.departments[0] ?? "General";
+    const aisleChoices = data.departments.length > 0 ? data.departments : ["General"];
+    for (const d of aisleChoices) {
+      const opt = aisleSel.createEl("option", { value: d, text: d });
+      if (d === defaultAisle) opt.selected = true;
+    }
+
+    const storeSel = controls.createEl("select", {
+      cls: "pt-shop-add-new-select",
+      attr: { "aria-label": "Select default store for new pantry staple" },
+    });
+    const noneOpt = storeSel.createEl("option", { value: "", text: "No Default Store" });
+    if (state.pantryTargetStore === "AUTO" || state.pantryTargetStore === UNASSIGNED_STORE) {
+      noneOpt.selected = true;
+    }
+    for (const st of allStoreNames) {
+      const opt = storeSel.createEl("option", { value: st, text: st });
+      if (state.pantryTargetStore === st) opt.selected = true;
+    }
+
+    const addBothBtn = controls.createEl("button", {
+      cls: "pt-bulk-btn is-primary",
+      text: "Add to Pantry & List",
       attr: { type: "button" },
     });
-    const pIco = addNewBtn.createSpan({ cls: "pt-shop-mini-ico" });
-    setIcon(pIco, "plus");
-    const targetName =
-      state.pantryTargetStore !== "AUTO" ? state.pantryTargetStore : UNASSIGNED_STORE;
-    addNewBtn.createSpan({
-      text: `Add "${state.pantryQuery.trim()}" to Pantry & ${targetName}`,
-    });
-    addNewBtn.addEventListener("click", () => {
+    addBothBtn.addEventListener("click", () => {
       void (async () => {
-        const title = state.pantryQuery.trim();
-        const dept =
-          state.pantryDeptFilters.size === 1
-            ? Array.from(state.pantryDeptFilters)[0]
-            : "General";
-        const defStore = state.pantryTargetStore !== "AUTO" ? state.pantryTargetStore : null;
-        await addCatalogItem(app, shoppingFolder, title, dept, defStore);
-        await addShoppingItem(app, shoppingFolder, title, targetName);
+        const dept = aisleSel.value || "General";
+        const defStore = storeSel.value || null;
+        const targetListStore = defStore || UNASSIGNED_STORE;
+        await addCatalogItem(app, shoppingFolder, newTitle, dept, defStore);
+        await addShoppingItem(app, shoppingFolder, newTitle, targetListStore);
         state.pantryQuery = "";
+        state.pantryActiveGroup = dept;
         state.focusPantrySearch = true;
+        new Notice(`Added "${newTitle}" to ${dept} & ${targetListStore}`);
+        await onRefresh();
+      })();
+    });
+
+    const addPantryBtn = controls.createEl("button", {
+      cls: "pt-bulk-btn",
+      text: "Pantry Only",
+      attr: { type: "button" },
+    });
+    addPantryBtn.addEventListener("click", () => {
+      void (async () => {
+        const dept = aisleSel.value || "General";
+        const defStore = storeSel.value || null;
+        await addCatalogItem(app, shoppingFolder, newTitle, dept, defStore);
+        state.pantryQuery = "";
+        state.pantryActiveGroup = dept;
+        state.focusPantrySearch = true;
+        new Notice(`Added "${newTitle}" to ${dept}`);
         await onRefresh();
       })();
     });
@@ -2028,7 +2328,7 @@ function renderPantryMode(
     });
   };
 
-  const renderPantryItem = (containerEl: HTMLElement, c: CatalogItem, variant: "chip" | "list" | "board") => {
+  const renderPantryItem = (containerEl: HTMLElement, c: CatalogItem, variant: "chip" | "check" | "list" | "board") => {
     const existingOnList = openItemByKey.get(normKey(c.title)) ?? null;
     const isAdded = Boolean(existingOnList);
     const isPantrySel = state.selectedPantryTitles.has(c.title);
@@ -2037,7 +2337,9 @@ function renderPantryMode(
     const storeColor = resolveStoreColor(effStore, storeColors);
 
     const variantCls =
-      variant === "list"
+      variant === "check"
+        ? "pt-shop-check-row"
+        : variant === "list"
         ? "pt-shop-pantry-row"
         : variant === "board"
         ? "pt-shop-pantry-bcard"
@@ -2079,13 +2381,14 @@ function renderPantryMode(
       selBox.addEventListener("change", () => {
         if (selBox.checked) state.selectedPantryTitles.add(c.title);
         else state.selectedPantryTitles.delete(c.title);
+        state.confirmingPantryBulkDelete = false;
         onRerender();
       });
-    }
-
-    if (storeColor) {
-      const dot = tile.createSpan({ cls: "pt-shop-store-dot" });
-      dot.setCssProps({ "--pt-store-color": storeColor });
+    } else {
+      const circle = tile.createSpan({ cls: `pt-shop-check-circle ${isAdded ? "is-checked" : ""}` });
+      if (isAdded) {
+        setIcon(circle, "check");
+      }
     }
 
     tile.createSpan({ cls: "pt-shop-chip-name", text: c.title });
@@ -2108,6 +2411,22 @@ function renderPantryMode(
         const rTag = propsEl.createSpan({ cls: "pt-shop-prop-tag pt-shop-prop-recur", attr: { title: "Recurring" } });
         setIcon(rTag, "repeat");
       }
+    }
+
+    if (showPantrySel && isAdded) {
+      const onMark = tile.createSpan({
+        cls: "pt-shop-onlist-mark",
+        attr: { title: "On shopping list" },
+      });
+      setIcon(onMark, "check");
+    }
+
+    if (storeColor && !showStoreProp) {
+      const dot = tile.createSpan({
+        cls: "pt-shop-store-dot pt-shop-check-dot",
+        attr: { title: effStore ?? "" },
+      });
+      dot.setCssProps({ "--pt-store-color": storeColor });
     }
 
     const openEditor = () =>
@@ -2198,6 +2517,7 @@ function renderPantryMode(
         e.stopPropagation();
         if (state.selectedPantryTitles.has(c.title)) state.selectedPantryTitles.delete(c.title);
         else state.selectedPantryTitles.add(c.title);
+        state.confirmingPantryBulkDelete = false;
         onRerender();
         return;
       }
@@ -2222,33 +2542,41 @@ function renderPantryMode(
     });
   };
 
-  // Collapsible Recurring section pinned at top (when grouped by aisle & not searching & not board)
-  const RECURRING_KEY = "__RECURRING__";
-  if (!q && effGroup === "aisle" && layout !== "board" && recurringItems.length > 0) {
-    const sortedRecur = sortCatalog(recurringItems);
-    const onListCount = sortedRecur.filter((c) => openItemByKey.has(normKey(c.title))).length;
-    const collapsed = state.collapsedAisles.has(RECURRING_KEY);
-    const sec = wrap.createDiv({ cls: `pt-shop-pantry-sec pt-shop-recurring-sec ${collapsed ? "is-collapsed" : ""}` });
-    const head = sec.createEl("button", { cls: "pt-shop-pantry-head", attr: { type: "button" } });
-    const chev = head.createSpan({ cls: "pt-shop-mini-ico pt-shop-head-chev" });
-    setIcon(chev, collapsed ? "chevron-right" : "chevron-down");
-    const rIco = head.createSpan({ cls: "pt-shop-mini-ico pt-shop-head-recur-ico" });
-    setIcon(rIco, "repeat");
-    head.createSpan({ cls: "pt-shop-dept-title", text: "Recurring" });
-    head.createSpan({ cls: "pt-shop-col-count", text: String(sortedRecur.length) });
-    if (onListCount > 0) head.createSpan({ cls: "pt-shop-head-onlist", text: `${onListCount} on list` });
-    head.addEventListener("click", () => {
-      if (state.collapsedAisles.has(RECURRING_KEY)) state.collapsedAisles.delete(RECURRING_KEY);
-      else state.collapsedAisles.add(RECURRING_KEY);
-      onRerender();
-    });
-    if (!collapsed) {
-      const container = sec.createDiv({
-        cls: layout === "list" ? "pt-shop-pantry-list" : "pt-shop-chip-cloud",
-      });
-      for (const c of sortedRecur) renderPantryItem(container, c, layout === "list" ? "list" : "chip");
-    }
+  // Build Usuals list (recurring + purchase history + default-store favorites when history is small)
+  const historyCounts = new Map<string, number>();
+  for (const h of data.history) {
+    const k = normKey(h.item);
+    historyCounts.set(k, (historyCounts.get(k) ?? 0) + 1);
   }
+  const dueKeys = new Set(data.dueSuggestions.map((s) => normKey(s.title)));
+  const useStoreFallback = historyCounts.size < 5 && recurringItems.length < 5;
+  const usualsItems = data.catalog
+    .filter((c) => {
+      const k = normKey(c.title);
+      if (c.recurring || dueKeys.has(k) || (historyCounts.get(k) ?? 0) > 0) return true;
+      return useStoreFallback && Boolean(c.defaultStore && normKey(c.defaultStore) !== normKey(UNASSIGNED_STORE));
+    })
+    .sort((a, b) => {
+      const ra = a.recurring ? 1 : 0;
+      const rb = b.recurring ? 1 : 0;
+      if (ra !== rb) return rb - ra;
+      const ha = historyCounts.get(normKey(a.title)) ?? 0;
+      const hb = historyCounts.get(normKey(b.title)) ?? 0;
+      if (ha !== hb) return hb - ha;
+      return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+    });
+  const onListCatalogItems = sortCatalog(
+    data.catalog.filter((c) => openItemByKey.has(normKey(c.title)))
+  );
+
+  const propExtraWidth =
+    (state.visibleProps.has("store") ? 76 : 0) +
+    (state.visibleProps.has("aisle") ? 96 : 0) +
+    (state.visibleProps.has("recurring") ? 28 : 0);
+  const computeCheckColMin = (items: CatalogItem[]): number => {
+    const maxLen = items.reduce((m, c) => Math.max(m, c.title.length), 0);
+    return Math.min(390, Math.max(215, Math.ceil(maxLen * 8.8) + 68 + propExtraWidth));
+  };
 
   // Board layout: horizontal columns per group (resizable, reorderable, independent scroll)
   if (layout === "board") {
@@ -2295,8 +2623,8 @@ function renderPantryMode(
     } else if (effGroup === "store") {
       renderBoardAddColumn(boardEl, "store", app, shoppingFolder, allStoreNames, onRefresh);
     }
-  } else {
-    // Card (chip cloud) or List (single-column rows) grouped sections
+  } else if (layout === "list") {
+    // Classic List layout (single-column rows grouped by section)
     for (const [groupName, items] of groups.entries()) {
       const onListCount = items.filter((c) => openItemByKey.has(normKey(c.title))).length;
       const collapsed = effGroup !== "none" && state.collapsedAisles.has(groupName) && !q;
@@ -2325,82 +2653,540 @@ function renderPantryMode(
         if (collapsed) continue;
       }
 
-      const container = sec.createDiv({
-        cls: layout === "list" ? "pt-shop-pantry-list" : "pt-shop-chip-cloud",
-      });
+      const container = sec.createDiv({ cls: "pt-shop-pantry-list" });
       if (items.length === 0) {
         container.createDiv({ cls: "pt-shop-col-empty", text: "Drop items here" });
       } else {
-        for (const c of items) renderPantryItem(container, c, layout === "list" ? "list" : "chip");
+        for (const c of items) renderPantryItem(container, c, "list");
       }
     }
-  }
+  } else if (q || effGroup === "none") {
+    // Global Search Results or Flat View: Clean Check Grid
+    const pane = wrap.createDiv({ cls: "pt-pantry-flat-pane" });
+    if (q) {
+      const head = pane.createDiv({ cls: "pt-pantry-pane-head" });
+      const left = head.createDiv({ cls: "pt-pantry-pane-title-wrap" });
+      left.createSpan({ cls: "pt-pantry-pane-title", text: "Search Results" });
+      left.createSpan({ cls: "pt-pantry-pane-count", text: `${filtered.length} found` });
+    }
+    const grid = pane.createDiv({ cls: "pt-pantry-check-grid" });
+    const sortedMatches = sortCatalog(filtered);
+    grid.setCssProps({ "--pt-check-col-min": `${computeCheckColMin(sortedMatches)}px` });
+    for (const c of sortedMatches) renderPantryItem(grid, c, "check");
+  } else {
+    // Default Plan Trip View: 2-Pane Aisle Split + Smart Usuals & On List + Clean Check Grid
+    const groupKeys = Array.from(groups.keys());
+    const USUALS_KEY = "__USUALS__";
+    const ONLIST_KEY = "__ONLIST__";
+    const hasUsuals = usualsItems.length > 0;
 
-  if (state.selectMode || state.selectedPantryTitles.size > 0) {
-    const selectedTitles = Array.from(state.selectedPantryTitles);
-    const bar = wrap.createDiv({ cls: "pt-bulk-bar" });
-    bar.createSpan({ cls: "pt-bulk-count", text: `${selectedTitles.length} selected` });
-    if (selectedTitles.length > 0) {
-      const addBtn = bar.createEl("button", {
-        cls: "pt-bulk-btn",
-        text: "Add to List",
+    // Resolve active group cleanly
+    let activeKey = state.pantryActiveGroup;
+    const isValidKey =
+      (activeKey === USUALS_KEY && hasUsuals) ||
+      activeKey === ONLIST_KEY ||
+      groups.has(activeKey);
+    if (!isValidKey) {
+      activeKey = hasUsuals ? USUALS_KEY : (groupKeys[0] ?? ONLIST_KEY);
+      state.pantryActiveGroup = activeKey;
+    }
+
+    const isRailCollapsed = Boolean(plugin.settings.pantryRailCollapsed);
+    const railColorRaw = (plugin.settings.pantryRailColor ?? "").trim();
+    let railToneCls = "";
+    if (railColorRaw) {
+      const hex = railColorRaw.replace(/^#/, "");
+      const fullHex = hex.length === 3 ? hex.split("").map((ch) => ch + ch).join("") : hex;
+      if (/^[0-9a-f]{6}$/i.test(fullHex)) {
+        const r = parseInt(fullHex.slice(0, 2), 16) / 255;
+        const g = parseInt(fullHex.slice(2, 4), 16) / 255;
+        const b = parseInt(fullHex.slice(4, 6), 16) / 255;
+        const toLin = (v: number) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+        const lum = 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+        railToneCls = lum < 0.36 ? "is-rail-dark" : "is-rail-light";
+      }
+    }
+
+    const split = wrap.createDiv({
+      cls: `pt-pantry-split ${isRailCollapsed ? "is-rail-collapsed" : ""} ${railToneCls}`,
+    });
+    if (plugin.settings.pantryRailWidth) {
+      split.setCssProps({ "--pt-pantry-rail-w": `${plugin.settings.pantryRailWidth}px` });
+    }
+    if (railColorRaw) {
+      split.setCssProps({ "--pt-pantry-rail-bg": railColorRaw });
+    }
+
+    const rail = split.createDiv({ cls: "pt-pantry-rail" });
+
+    // Drag handle along the aisle column seam (double-click to reset)
+    const railResizer = split.createDiv({
+      cls: "pt-pantry-resizer",
+      attr: { title: "Drag to resize aisle column (double-click to reset)" },
+    });
+    railResizer.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || plugin.settings.pantryRailCollapsed) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startW = rail.getBoundingClientRect().width || 224;
+      let latestW = Math.round(startW);
+      split.addClass("is-resizing-rail");
+      railResizer.addClass("is-resizing");
+
+      const onMove = (ev: PointerEvent) => {
+        const nextW = Math.max(160, Math.min(380, Math.round(startW + (ev.clientX - startX))));
+        latestW = nextW;
+        split.setCssProps({ "--pt-pantry-rail-w": `${nextW}px` });
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        split.removeClass("is-resizing-rail");
+        railResizer.removeClass("is-resizing");
+        plugin.settings.pantryRailWidth = latestW;
+        void plugin.saveSettings();
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+    railResizer.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      plugin.settings.pantryRailWidth = undefined;
+      split.setCssProps({ "--pt-pantry-rail-w": "224px" });
+      void plugin.saveSettings();
+    });
+
+    // Circular edge toggle straddling the aisle column seam (mirrors main sidebar toggle)
+    const railToggle = split.createEl("button", {
+      cls: "pt-pantry-edge-toggle",
+      attr: {
+        type: "button",
+        "aria-label": isRailCollapsed ? "Show aisle column" : "Hide aisle column",
+        title: isRailCollapsed ? "Show aisle column" : "Hide aisle column",
+      },
+    });
+    setIcon(railToggle, isRailCollapsed ? "chevron-right" : "chevron-left");
+    railToggle.addEventListener("click", (e) => {
+      e.stopPropagation();
+      plugin.settings.pantryRailCollapsed = !plugin.settings.pantryRailCollapsed;
+      void plugin.saveSettings();
+      onRerender();
+    });
+
+    // Smart Views pinned at top of rail
+    const smartSec = rail.createDiv({ cls: "pt-pantry-rail-smart" });
+    const makeRailBtn = (
+      parentEl: HTMLElement,
+      key: string,
+      label: string,
+      totalCnt: number,
+      pickedCnt: number,
+      opts?: { highlightZero?: boolean; storeColor?: string | null; dropGroup?: string }
+    ) => {
+      const isAct = activeKey === key;
+      const btn = parentEl.createEl("button", {
+        cls: `pt-pantry-rail-btn ${isAct ? "is-active" : ""}`,
         attr: { type: "button" },
       });
-      addBtn.addEventListener("click", () => {
-        void (async () => {
-          const catMap = new Map(data.catalog.map((c) => [c.title, c]));
-          for (const title of selectedTitles) {
-            const cat = catMap.get(title);
-            const target =
-              state.pantryTargetStore !== "AUTO"
-                ? state.pantryTargetStore
-                : cat?.defaultStore || UNASSIGNED_STORE;
-            await addShoppingItem(app, shoppingFolder, title, target);
-          }
-          state.selectedPantryTitles.clear();
-          state.selectMode = false;
-          await onRefresh();
-        })();
-      });
+      if (opts?.dropGroup) wireDropTarget(btn, opts.dropGroup);
+      const lblWrap = btn.createSpan({ cls: "pt-pantry-rail-lbl" });
+      if (opts?.storeColor) {
+        const dot = lblWrap.createSpan({ cls: "pt-shop-store-dot" });
+        dot.setCssProps({ "--pt-store-color": opts.storeColor });
+      }
+      lblWrap.createSpan({ text: label });
 
-      const storeBtn = bar.createEl("button", {
-        cls: "pt-bulk-btn",
-        text: "Set Default Store",
-        attr: { type: "button" },
+      const showPicked = pickedCnt > 0 || opts?.highlightZero;
+      btn.createSpan({
+        cls: `pt-pantry-rail-cnt ${showPicked && pickedCnt > 0 ? "is-picked" : ""}`,
+        text: String(showPicked ? pickedCnt : totalCnt),
       });
-      storeBtn.addEventListener("click", (e) => {
-        const menu = new Menu();
-        for (const st of allStoreNames) {
-          menu.addItem((mi) =>
-            mi
-              .setTitle(st)
-              .setIcon("store")
-              .onClick(() => {
-                void (async () => {
-                  for (const title of selectedTitles) {
-                    await setCatalogDefaultStore(app, shoppingFolder, title, st, false);
-                  }
-                  state.selectedPantryTitles.clear();
-                  state.selectMode = false;
-                  await onRefresh();
-                })();
-              })
-          );
-        }
-        menu.showAtMouseEvent(e);
+      btn.addEventListener("click", () => {
+        state.pantryActiveGroup = key;
+        onRerender();
+      });
+    };
+
+    if (hasUsuals) {
+      const usualsPicked = usualsItems.filter((c) => openItemByKey.has(normKey(c.title))).length;
+      makeRailBtn(smartSec, USUALS_KEY, "Usuals", usualsItems.length, usualsPicked);
+    }
+    makeRailBtn(smartSec, ONLIST_KEY, "On List", onListCatalogItems.length, onListCatalogItems.length, {
+      highlightZero: true,
+    });
+
+    // Aisle / Group list
+    const railList = rail.createDiv({ cls: "pt-pantry-rail-list" });
+    for (const [groupName, items] of groups.entries()) {
+      const pickedCnt = items.filter((c) => openItemByKey.has(normKey(c.title))).length;
+      const stCol = effGroup === "store" ? resolveStoreColor(groupName, storeColors) : null;
+      makeRailBtn(railList, groupName, groupName, items.length, pickedCnt, {
+        storeColor: stCol,
+        dropGroup: groupName,
       });
     }
-    const closeBtn = bar.createEl("button", {
-      cls: "pt-bulk-close",
-      attr: { type: "button", title: "Exit multi-select", "aria-label": "Exit multi-select" },
+
+    // Right Pane: Active Aisle Check Grid
+    const pane = split.createDiv({ cls: "pt-pantry-pane" });
+    let rightTitle = activeKey;
+    let rightItems: CatalogItem[] = [];
+    if (activeKey === USUALS_KEY) {
+      rightTitle = "Usuals";
+      rightItems = usualsItems;
+    } else if (activeKey === ONLIST_KEY) {
+      rightTitle = "On List";
+      rightItems = onListCatalogItems;
+    } else {
+      rightTitle = activeKey;
+      rightItems = groups.get(activeKey) ?? [];
+    }
+
+    const rightPickedCount = rightItems.filter((c) => openItemByKey.has(normKey(c.title))).length;
+    const paneHead = pane.createDiv({ cls: "pt-pantry-pane-head" });
+    const paneTitleWrap = paneHead.createDiv({ cls: "pt-pantry-pane-title-wrap" });
+    paneTitleWrap.createEl("h3", { cls: "pt-pantry-pane-title", text: rightTitle });
+    paneTitleWrap.createSpan({ cls: "pt-pantry-pane-count", text: String(rightItems.length) });
+    if (rightPickedCount > 0) {
+      paneHead.createSpan({
+        cls: "pt-pantry-pane-onlist",
+        text: `${rightPickedCount} on list`,
+      });
+    }
+
+    if (rightItems.length === 0) {
+      pane.createDiv({
+        cls: "pt-shop-col-empty",
+        text: activeKey === ONLIST_KEY ? "No pantry items on your list yet." : "No items in this aisle.",
+      });
+    } else {
+      const grid = pane.createDiv({ cls: "pt-pantry-check-grid" });
+      grid.setCssProps({ "--pt-check-col-min": `${computeCheckColMin(rightItems)}px` });
+      for (const c of rightItems) renderPantryItem(grid, c, "check");
+    }
+
+    // Quiet store-color legend (no label text — just colored dot + store name)
+    const coloredStores = allStoreNames
+      .map((name) => ({ name, color: resolveStoreColor(name, storeColors) }))
+      .filter((s): s is { name: string; color: string } => Boolean(s.color));
+    let legendEl: HTMLElement | null = null;
+    if (coloredStores.length > 0) {
+      legendEl = wrap.createDiv({ cls: "pt-pantry-legend" });
+      for (const st of coloredStores) {
+        const item = legendEl.createSpan({ cls: "pt-pantry-legend-item" });
+        const dot = item.createSpan({ cls: "pt-shop-store-dot" });
+        dot.setCssProps({ "--pt-store-color": st.color });
+        item.createSpan({ text: st.name });
+      }
+    }
+
+    // Preserve left rail scroll position across re-renders
+    if (state.pantryRailScrollTop > 0) {
+      window.requestAnimationFrame(() => {
+        rail.scrollTop = state.pantryRailScrollTop;
+      });
+    }
+    rail.addEventListener("scroll", () => {
+      state.pantryRailScrollTop = rail.scrollTop;
+    }, { passive: true });
+
+    // Dynamically fit 2-pane split height to remaining viewport so rail & pane scroll independently and legend stays visible
+    const fitSplitHeight = () => {
+      if (!split.isConnected) return;
+      if (window.innerWidth <= 640) {
+        split.setCssProps({ "--pt-pantry-split-h": "auto" });
+        return;
+      }
+      const top = split.getBoundingClientRect().top;
+      if (top <= 0) return;
+      const legendH = legendEl ? legendEl.getBoundingClientRect().height + 8 : 16;
+      const avail = Math.max(280, Math.floor(window.innerHeight - top - legendH - 18));
+      split.setCssProps({ "--pt-pantry-split-h": `${avail}px` });
+    };
+    window.requestAnimationFrame(fitSplitHeight);
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => {
+        if (!split.isConnected) {
+          ro.disconnect();
+          return;
+        }
+        fitSplitHeight();
+      });
+      ro.observe(wrap);
+    }
+  }
+}
+
+function renderPantryBulkBar(
+  parent: HTMLElement,
+  app: App,
+  data: ShoppingData,
+  visibleCatalog: CatalogItem[],
+  allStoreNames: string[],
+  shoppingFolder: string,
+  state: ShoppingViewState,
+  onRerender: () => void,
+  onRefresh: () => Promise<void>
+): void {
+  const selectedTitles = Array.from(state.selectedPantryTitles);
+  const count = selectedTitles.length;
+  const hasSelection = count > 0;
+  if (!hasSelection) state.confirmingPantryBulkDelete = false;
+
+  const bar = parent.createDiv({ cls: "pt-bulk-bar pt-pantry-bulk-bar" });
+  const left = bar.createDiv({ cls: "pt-bulk-left" });
+
+  left.createSpan({
+    cls: `pt-bulk-count ${hasSelection ? "" : "is-empty"}`,
+    text: hasSelection ? `${count} selected` : "Tap items to select",
+  });
+
+  if (state.pantryQuery.trim() && visibleCatalog.length > 0) {
+    const allVisibleSelected = visibleCatalog.every((c) => state.selectedPantryTitles.has(c.title));
+    const selVisBtn = left.createEl("button", {
+      cls: "pt-bulk-btn pt-bulk-link",
+      text: allVisibleSelected ? "Deselect Visible" : `Select Visible (${visibleCatalog.length})`,
+      attr: { type: "button" },
     });
-    setIcon(closeBtn, "x");
-    closeBtn.addEventListener("click", () => {
-      state.selectedPantryTitles.clear();
-      state.selectMode = false;
+    selVisBtn.addEventListener("click", () => {
+      if (allVisibleSelected) {
+        for (const c of visibleCatalog) state.selectedPantryTitles.delete(c.title);
+      } else {
+        for (const c of visibleCatalog) state.selectedPantryTitles.add(c.title);
+      }
+      state.confirmingPantryBulkDelete = false;
       onRerender();
     });
   }
+
+  if (hasSelection) {
+    const clearBtn = left.createEl("button", {
+      cls: "pt-bulk-btn pt-bulk-link",
+      text: "Clear",
+      attr: { type: "button" },
+    });
+    clearBtn.addEventListener("click", () => {
+      state.selectedPantryTitles.clear();
+      state.confirmingPantryBulkDelete = false;
+      onRerender();
+    });
+  }
+
+  const actions = bar.createDiv({ cls: "pt-bulk-actions" });
+
+  // 1. Bulk Add to Shopping
+  const addBtn = actions.createEl("button", {
+    cls: `pt-bulk-btn ${hasSelection ? "is-primary" : ""}`,
+    attr: { type: "button", title: "Add selected items to your active shopping list" },
+  });
+  addBtn.disabled = !hasSelection;
+  const addIco = addBtn.createSpan({ cls: "pt-bulk-ico" });
+  setIcon(addIco, "shopping-cart");
+  addBtn.createSpan({ cls: "pt-bulk-lbl", text: "Add to Shopping" });
+  addBtn.addEventListener("click", () => {
+    if (!hasSelection) return;
+    void (async () => {
+      const catMap = new Map(data.catalog.map((c) => [c.title, c]));
+      for (const title of selectedTitles) {
+        const cat = catMap.get(title);
+        const target =
+          state.pantryTargetStore !== "AUTO"
+            ? state.pantryTargetStore
+            : cat?.defaultStore || UNASSIGNED_STORE;
+        await addShoppingItem(app, shoppingFolder, title, target);
+      }
+      state.selectedPantryTitles.clear();
+      state.confirmingPantryBulkDelete = false;
+      new Notice(`Added ${count} item${count === 1 ? "" : "s"} to Shopping`);
+      await onRefresh();
+    })();
+  });
+
+  // 2. Bulk Set Default Store
+  const storeBtn = actions.createEl("button", {
+    cls: "pt-bulk-btn",
+    attr: { type: "button", title: "Assign a default store to selected pantry items" },
+  });
+  storeBtn.disabled = !hasSelection;
+  const storeIco = storeBtn.createSpan({ cls: "pt-bulk-ico" });
+  setIcon(storeIco, "store");
+  storeBtn.createSpan({ cls: "pt-bulk-lbl", text: "Default Store" });
+  const storeCaret = storeBtn.createSpan({ cls: "pt-bulk-caret" });
+  setIcon(storeCaret, "chevron-down");
+  storeBtn.addEventListener("click", () => {
+    if (!hasSelection) return;
+    state.confirmingPantryBulkDelete = false;
+    const menu = new Menu();
+    for (const st of allStoreNames) {
+      menu.addItem((mi) =>
+        mi
+          .setTitle(st)
+          .setIcon("store")
+          .onClick(() => {
+            void (async () => {
+              const updated = await bulkSetCatalogDefaultStore(app, shoppingFolder, selectedTitles, st);
+              state.selectedPantryTitles.clear();
+              state.confirmingPantryBulkDelete = false;
+              new Notice(`Set default store to ${st} for ${updated} item${updated === 1 ? "" : "s"}`);
+              await onRefresh();
+            })();
+          })
+      );
+    }
+    menu.addSeparator();
+    menu.addItem((mi) =>
+      mi
+        .setTitle("Clear Default Store")
+        .setIcon("x-circle")
+        .onClick(() => {
+          void (async () => {
+            const updated = await bulkSetCatalogDefaultStore(app, shoppingFolder, selectedTitles, null);
+            state.selectedPantryTitles.clear();
+            state.confirmingPantryBulkDelete = false;
+            new Notice(`Cleared default store for ${updated} item${updated === 1 ? "" : "s"}`);
+            await onRefresh();
+          })();
+        })
+    );
+    const rect = storeBtn.getBoundingClientRect();
+    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+  });
+
+  // 2b. Bulk Move Aisle
+  if (data.departments.length > 0) {
+    const aisleBtn = actions.createEl("button", {
+      cls: "pt-bulk-btn",
+      attr: { type: "button", title: "Move selected pantry items to another aisle" },
+    });
+    aisleBtn.disabled = !hasSelection;
+    const aisleIco = aisleBtn.createSpan({ cls: "pt-bulk-ico" });
+    setIcon(aisleIco, "folder");
+    aisleBtn.createSpan({ cls: "pt-bulk-lbl", text: "Aisle" });
+    const aisleCaret = aisleBtn.createSpan({ cls: "pt-bulk-caret" });
+    setIcon(aisleCaret, "chevron-down");
+    aisleBtn.addEventListener("click", () => {
+      if (!hasSelection) return;
+      state.confirmingPantryBulkDelete = false;
+      const menu = new Menu();
+      for (const dept of data.departments) {
+        menu.addItem((mi) =>
+          mi
+            .setTitle(dept)
+            .setIcon("folder")
+            .onClick(() => {
+              void (async () => {
+                const updated = await bulkMoveCatalogAisle(app, shoppingFolder, selectedTitles, dept, false);
+                state.selectedPantryTitles.clear();
+                state.confirmingPantryBulkDelete = false;
+                new Notice(`Moved ${updated} item${updated === 1 ? "" : "s"} to ${dept}`);
+                await onRefresh();
+              })();
+            })
+        );
+      }
+      const rect = aisleBtn.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+    });
+  }
+
+  // 2c. Bulk Recurring
+  const recurBtn = actions.createEl("button", {
+    cls: "pt-bulk-btn",
+    attr: { type: "button", title: "Mark or unmark selected pantry items as Recurring" },
+  });
+  recurBtn.disabled = !hasSelection;
+  const recurIco = recurBtn.createSpan({ cls: "pt-bulk-ico" });
+  setIcon(recurIco, "repeat");
+  recurBtn.createSpan({ cls: "pt-bulk-lbl", text: "Recurring" });
+  const recurCaret = recurBtn.createSpan({ cls: "pt-bulk-caret" });
+  setIcon(recurCaret, "chevron-down");
+  recurBtn.addEventListener("click", () => {
+    if (!hasSelection) return;
+    state.confirmingPantryBulkDelete = false;
+    const menu = new Menu();
+    menu.addItem((mi) =>
+      mi
+        .setTitle("Mark as Recurring")
+        .setIcon("repeat")
+        .onClick(() => {
+          void (async () => {
+            const updated = await bulkSetCatalogRecurring(app, shoppingFolder, selectedTitles, true, false);
+            state.selectedPantryTitles.clear();
+            state.confirmingPantryBulkDelete = false;
+            new Notice(`Marked ${updated} item${updated === 1 ? "" : "s"} as Recurring`);
+            await onRefresh();
+          })();
+        })
+    );
+    menu.addItem((mi) =>
+      mi
+        .setTitle("Remove from Recurring")
+        .setIcon("x-circle")
+        .onClick(() => {
+          void (async () => {
+            const updated = await bulkSetCatalogRecurring(app, shoppingFolder, selectedTitles, false, false);
+            state.selectedPantryTitles.clear();
+            state.confirmingPantryBulkDelete = false;
+            new Notice(`Removed Recurring from ${updated} item${updated === 1 ? "" : "s"}`);
+            await onRefresh();
+          })();
+        })
+    );
+    const rect = recurBtn.getBoundingClientRect();
+    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+  });
+
+  // 3. Bulk Delete from Pantry (two-tap inline confirmation for speed on iPad & Mac)
+  const isConfirming = state.confirmingPantryBulkDelete && hasSelection;
+  const delBtn = actions.createEl("button", {
+    cls: `pt-bulk-btn ${isConfirming ? "is-danger-confirm" : "is-danger"}`,
+    attr: {
+      type: "button",
+      title: isConfirming
+        ? "Tap again to permanently remove selected items from Pantry"
+        : "Remove selected items from Pantry catalog",
+    },
+  });
+  delBtn.disabled = !hasSelection;
+  const delIco = delBtn.createSpan({ cls: "pt-bulk-ico" });
+  setIcon(delIco, "trash-2");
+  delBtn.createSpan({
+    cls: "pt-bulk-lbl",
+    text: isConfirming ? `Confirm Delete (${count})` : "Delete",
+  });
+  delBtn.addEventListener("click", () => {
+    if (!hasSelection) return;
+    if (!state.confirmingPantryBulkDelete) {
+      state.confirmingPantryBulkDelete = true;
+      onRerender();
+      return;
+    }
+    void (async () => {
+      const removed = await bulkRemoveCatalogItems(app, shoppingFolder, selectedTitles);
+      state.selectedPantryTitles.clear();
+      state.confirmingPantryBulkDelete = false;
+      new Notice(`Removed ${removed} item${removed === 1 ? "" : "s"} from Pantry`);
+      await onRefresh();
+    })();
+  });
+
+  // 4. Exit Multi-Select
+  const doneBtn = actions.createEl("button", {
+    cls: "pt-bulk-btn pt-bulk-exit",
+    attr: { type: "button", title: "Exit multi-select", "aria-label": "Exit multi-select" },
+  });
+  const doneIco = doneBtn.createSpan({ cls: "pt-bulk-ico" });
+  setIcon(doneIco, "x");
+  doneBtn.createSpan({ cls: "pt-bulk-lbl", text: "Done" });
+  doneBtn.addEventListener("click", () => {
+    state.selectedPantryTitles.clear();
+    state.confirmingPantryBulkDelete = false;
+    state.selectMode = false;
+    onRerender();
+  });
 }
 
 export type ShoppingManagerTab = "stores" | "aisles" | "recurring";

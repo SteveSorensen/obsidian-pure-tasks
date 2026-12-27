@@ -477,14 +477,15 @@ export async function toggleShoppingItem(
   if (!(file instanceof TFile)) return;
   const content = await app.vault.read(file);
   const lines = content.split(/\r?\n/);
-  if (item.lineNumber < 0 || item.lineNumber >= lines.length) return;
+  const idx = findShoppingItemLineIndex(lines, item);
+  if (idx < 0) return;
 
-  const line = lines[item.lineNumber];
+  const line = lines[idx];
   const m = line.match(CHECKBOX_RE);
   if (!m) return;
 
   const nextCompleted = !item.completed;
-  lines[item.lineNumber] = `- [${nextCompleted ? "x" : " "}] ${m[2].trim()}`;
+  lines[idx] = `- [${nextCompleted ? "x" : " "}] ${m[2].trim()}`;
   await app.vault.modify(file, lines.join("\n"));
 
   if (nextCompleted) {
@@ -496,13 +497,34 @@ export async function toggleShoppingItem(
   }
 }
 
+function findShoppingItemLineIndex(lines: string[], item: ShoppingItem): number {
+  const targetKey = normalizeKey(item.title);
+  if (item.lineNumber >= 0 && item.lineNumber < lines.length) {
+    const m = lines[item.lineNumber].match(CHECKBOX_RE);
+    if (m && normalizeKey(m[2]) === targetKey) {
+      return item.lineNumber;
+    }
+  }
+  // Fallback scan by title (handles line shifts during bulk move/delete/auto-sort)
+  let fallbackIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(CHECKBOX_RE);
+    if (!m || normalizeKey(m[2]) !== targetKey) continue;
+    const isChecked = m[1].toLowerCase() === "x";
+    if (isChecked === item.completed) return i;
+    if (fallbackIdx === -1) fallbackIdx = i;
+  }
+  return fallbackIdx;
+}
+
 export async function removeShoppingItem(app: App, item: ShoppingItem): Promise<void> {
   const file = app.vault.getAbstractFileByPath(item.filePath);
   if (!(file instanceof TFile)) return;
   const content = await app.vault.read(file);
   const lines = content.split(/\r?\n/);
-  if (item.lineNumber < 0 || item.lineNumber >= lines.length) return;
-  lines.splice(item.lineNumber, 1);
+  const idx = findShoppingItemLineIndex(lines, item);
+  if (idx < 0) return;
+  lines.splice(idx, 1);
   const next = lines.join("\n").replace(/\n{3,}/g, "\n\n");
   await app.vault.modify(file, next);
 }
@@ -518,10 +540,11 @@ export async function renameShoppingItem(
   if (!(file instanceof TFile)) return;
   const content = await app.vault.read(file);
   const lines = content.split(/\r?\n/);
-  if (item.lineNumber < 0 || item.lineNumber >= lines.length) return;
-  const m = lines[item.lineNumber].match(CHECKBOX_RE);
+  const idx = findShoppingItemLineIndex(lines, item);
+  if (idx < 0) return;
+  const m = lines[idx].match(CHECKBOX_RE);
   if (!m) return;
-  lines[item.lineNumber] = `- [${m[1]}] ${title}`;
+  lines[idx] = `- [${m[1]}] ${title}`;
   await app.vault.modify(file, lines.join("\n"));
 }
 
@@ -680,6 +703,249 @@ export async function removeCatalogItem(
   if (lineNumber < 0 || lineNumber >= lines.length) return;
   lines.splice(lineNumber, 1);
   await app.vault.modify(file, lines.join("\n"));
+}
+
+/** Atomically sets (or clears) the default store for multiple catalog items in one write. */
+export async function bulkSetCatalogDefaultStore(
+  app: App,
+  shoppingFolder: string,
+  itemTitles: string[],
+  storeName: string | null,
+  createIfMissing = false
+): Promise<number> {
+  if (itemTitles.length === 0) return 0;
+  const cleanFolder = await ensureShoppingFolder(app, shoppingFolder);
+  const catPath = `${cleanFolder}/${CATALOG_FILENAME}`;
+  const file = app.vault.getAbstractFileByPath(catPath);
+  const targetKeys = new Map<string, string>();
+  for (const t of itemTitles) {
+    const clean = t.trim();
+    if (clean) targetKeys.set(normalizeKey(clean), clean);
+  }
+
+  if (!(file instanceof TFile)) {
+    if (!createIfMissing) return 0;
+    const newLines = Array.from(targetKeys.values()).map((t) => catalogLineText(t, storeName, false));
+    await app.vault.create(catPath, `## General\n${newLines.join("\n")}\n`);
+    return newLines.length;
+  }
+
+  const content = await app.vault.read(file);
+  const lines = content.split(/\r?\n/);
+  const matched = new Set<string>();
+  let updated = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed.startsWith("- ")) continue;
+    const parts = splitCatalogLine(trimmed);
+    if (!parts) continue;
+    const k = normalizeKey(parts.title);
+    if (targetKeys.has(k)) {
+      lines[i] = catalogLineText(parts.title, storeName, parts.recurring);
+      matched.add(k);
+      updated++;
+    }
+  }
+
+  if (createIfMissing) {
+    const missing = Array.from(targetKeys.entries()).filter(([k]) => !matched.has(k));
+    if (missing.length > 0) {
+      while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+      for (const [, title] of missing) {
+        lines.push(catalogLineText(title, storeName, false));
+        updated++;
+      }
+    }
+  }
+
+  if (updated > 0) {
+    await app.vault.modify(file, lines.join("\n") + "\n");
+  }
+  return updated;
+}
+
+/** Atomically marks or unmarks multiple catalog items as Recurring in one write. */
+export async function bulkSetCatalogRecurring(
+  app: App,
+  shoppingFolder: string,
+  itemTitles: string[],
+  recurring: boolean,
+  createIfMissing = false
+): Promise<number> {
+  if (itemTitles.length === 0) return 0;
+  const cleanFolder = await ensureShoppingFolder(app, shoppingFolder);
+  const catPath = `${cleanFolder}/${CATALOG_FILENAME}`;
+  const file = app.vault.getAbstractFileByPath(catPath);
+  const targetKeys = new Map<string, string>();
+  for (const t of itemTitles) {
+    const clean = t.trim();
+    if (clean) targetKeys.set(normalizeKey(clean), clean);
+  }
+
+  if (!(file instanceof TFile)) {
+    if (!createIfMissing) return 0;
+    const newLines = Array.from(targetKeys.values()).map((t) => catalogLineText(t, null, recurring));
+    await app.vault.create(catPath, `## General\n${newLines.join("\n")}\n`);
+    return newLines.length;
+  }
+
+  const content = await app.vault.read(file);
+  const lines = content.split(/\r?\n/);
+  const matched = new Set<string>();
+  let updated = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed.startsWith("- ")) continue;
+    const parts = splitCatalogLine(trimmed);
+    if (!parts) continue;
+    const k = normalizeKey(parts.title);
+    if (targetKeys.has(k)) {
+      lines[i] = catalogLineText(parts.title, parts.store, recurring);
+      matched.add(k);
+      updated++;
+    }
+  }
+
+  if (createIfMissing) {
+    const missing = Array.from(targetKeys.entries()).filter(([k]) => !matched.has(k));
+    if (missing.length > 0) {
+      while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+      for (const [, title] of missing) {
+        lines.push(catalogLineText(title, null, recurring));
+        updated++;
+      }
+    }
+  }
+
+  if (updated > 0) {
+    await app.vault.modify(file, lines.join("\n") + "\n");
+  }
+  return updated;
+}
+
+/** Atomically moves multiple catalog items to a target aisle/department in one write. */
+export async function bulkMoveCatalogAisle(
+  app: App,
+  shoppingFolder: string,
+  itemTitles: string[],
+  targetDept: string,
+  createIfMissing = false
+): Promise<number> {
+  const cleanDept = targetDept.trim() || "General";
+  if (itemTitles.length === 0) return 0;
+  const cleanFolder = await ensureShoppingFolder(app, shoppingFolder);
+  const catPath = `${cleanFolder}/${CATALOG_FILENAME}`;
+  const file = app.vault.getAbstractFileByPath(catPath);
+  const targetKeys = new Map<string, string>();
+  for (const t of itemTitles) {
+    const clean = t.trim();
+    if (clean) targetKeys.set(normalizeKey(clean), clean);
+  }
+
+  if (!(file instanceof TFile)) {
+    if (!createIfMissing) return 0;
+    const newLines = Array.from(targetKeys.values()).map((t) => catalogLineText(t, null, false));
+    await app.vault.create(catPath, `## ${cleanDept}\n${newLines.join("\n")}\n`);
+    return newLines.length;
+  }
+
+  const content = await app.vault.read(file);
+  const lines = content.split(/\r?\n/);
+  const extracted: string[] = [];
+  const matched = new Set<string>();
+  const kept: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("- ")) {
+      const parts = splitCatalogLine(trimmed);
+      if (parts) {
+        const k = normalizeKey(parts.title);
+        if (targetKeys.has(k)) {
+          extracted.push(catalogLineText(parts.title, parts.store, parts.recurring));
+          matched.add(k);
+          continue;
+        }
+      }
+    }
+    kept.push(line);
+  }
+
+  if (createIfMissing) {
+    for (const [k, title] of targetKeys.entries()) {
+      if (!matched.has(k)) {
+        extracted.push(catalogLineText(title, null, false));
+      }
+    }
+  }
+
+  if (extracted.length === 0) return 0;
+
+  // Insert extracted lines under matching ## targetDept heading
+  const deptKey = normalizeKey(cleanDept);
+  let insertIdx = -1;
+  for (let i = 0; i < kept.length; i++) {
+    const hm = kept[i].trim().match(/^#{1,3}\s+(.+)$/);
+    if (hm && normalizeKey(hm[1]) === deptKey) {
+      insertIdx = i + 1;
+      while (insertIdx < kept.length && !/^#{1,3}\s+/.test(kept[insertIdx].trim())) {
+        insertIdx++;
+      }
+      while (insertIdx > i + 1 && kept[insertIdx - 1].trim() === "") {
+        insertIdx--;
+      }
+      break;
+    }
+  }
+
+  if (insertIdx >= 0) {
+    kept.splice(insertIdx, 0, ...extracted);
+  } else {
+    while (kept.length > 0 && kept[kept.length - 1].trim() === "") kept.pop();
+    if (kept.length > 0) kept.push("");
+    kept.push(`## ${cleanDept}`, ...extracted);
+  }
+
+  await app.vault.modify(file, kept.join("\n") + "\n");
+  return extracted.length;
+}
+
+/** Atomically removes multiple catalog items by title in one write (no line-number drift). */
+export async function bulkRemoveCatalogItems(
+  app: App,
+  shoppingFolder: string,
+  itemTitles: string[]
+): Promise<number> {
+  if (itemTitles.length === 0) return 0;
+  const cleanFolder = shoppingFolder.replace(/\/+$/, "");
+  const catPath = `${cleanFolder}/${CATALOG_FILENAME}`;
+  const file = app.vault.getAbstractFileByPath(catPath);
+  if (!(file instanceof TFile)) return 0;
+
+  const targetKeys = new Set(itemTitles.map((t) => normalizeKey(t)));
+  const content = await app.vault.read(file);
+  const lines = content.split(/\r?\n/);
+  const kept: string[] = [];
+  let removed = 0;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("- ")) {
+      const parts = splitCatalogLine(trimmed);
+      if (parts && targetKeys.has(normalizeKey(parts.title))) {
+        removed++;
+        continue;
+      }
+    }
+    kept.push(line);
+  }
+
+  if (removed > 0) {
+    await app.vault.modify(file, kept.join("\n"));
+  }
+  return removed;
 }
 
 export async function updateCatalogItem(

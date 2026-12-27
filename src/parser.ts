@@ -121,6 +121,77 @@ export async function recordCompletionHistory(
   }
 }
 
+export async function recordSubtaskCompletionChanges(
+  app: App,
+  tasksFolder: string,
+  file: TFile,
+  changes: Array<{ title: string; completed: boolean }>
+): Promise<boolean> {
+  if (changes.length === 0) return false;
+  const cleanRoot = tasksFolder.replace(/\/+$/, "");
+  const inTasksFolder = file.path.startsWith(`${cleanRoot}/`);
+  const cache = app.metadataCache.getFileCache(file);
+  const fm: Record<string, unknown> | undefined = cache?.frontmatter;
+  const isExternalTracked = Boolean(fm && (fm["pure-task"] === true || fm["pure_task"] === true));
+  if (!inTasksFolder && !isExternalTracked) return false;
+
+  let projectName = "Inbox";
+  if (inTasksFolder) {
+    const rel = file.path.slice(cleanRoot.length + 1);
+    const segments = rel.split("/");
+    if (segments.length > 1 && segments[0]) {
+      projectName = segments[0];
+    }
+  } else if (typeof fm?.project === "string" && fm.project.trim()) {
+    projectName = fm.project.trim();
+  }
+
+  const section =
+    typeof fm?.section === "string" && fm.section.trim()
+      ? fm.section.trim()
+      : typeof fm?.type === "string" && fm.type.trim()
+        ? fm.type.trim()
+        : undefined;
+  const priority = fm?.priority !== undefined ? parsePriorityValue(fm.priority) : undefined;
+  const today = todayISO();
+
+  const histPath = `${cleanRoot}/${HISTORY_FILENAME}`;
+  try {
+    const entries = await readCompletionHistory(app, cleanRoot);
+    let mutated = false;
+    for (const ch of changes) {
+      const cleanTitle = ch.title.replace(/\*\*/g, "").trim();
+      if (!cleanTitle) continue;
+      const subtaskPath = `${file.path}#subtask:${cleanTitle}`;
+      if (ch.completed) {
+        entries.push({
+          date: today,
+          title: cleanTitle,
+          project: projectName,
+          section,
+          priority,
+          filePath: subtaskPath,
+        });
+        mutated = true;
+      } else {
+        for (let i = entries.length - 1; i >= 0; i--) {
+          if (entries[i].filePath === subtaskPath) {
+            entries.splice(i, 1);
+            mutated = true;
+            break;
+          }
+        }
+      }
+    }
+    if (mutated) {
+      await app.vault.adapter.write(histPath, JSON.stringify(entries, null, 2) + "\n");
+    }
+    return mutated;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Extracts clean Markdown checkboxes (`- [ ]` / `- [x]`) from a note's body as subtasks.
  */

@@ -432,6 +432,38 @@ export function computeNextOccurrence(currentDueISO: string | null, ruleRaw: str
   return finalize(addDays(base, 1));
 }
 
+/**
+ * Project future recurring due dates strictly after `startDueISO` within `[rangeStartISO, rangeEndISO]`.
+ * Completion-based (`every!`) rules are projected forward from `startDueISO` as an estimated schedule.
+ */
+export function projectFutureOccurrences(
+  startDueISO: string,
+  ruleRaw: string,
+  rangeStartISO: string,
+  rangeEndISO: string,
+  maxSteps = 450
+): string[] {
+  const trimmed = ruleRaw.trim();
+  if (!trimmed || !startDueISO || startDueISO > rangeEndISO) return [];
+
+  // Normalize "every!" -> "every" so each iteration advances from the previous
+  // projected date instead of snapping back to todayISO().
+  const projectedRule = trimmed.replace(/^every!/i, "every");
+
+  const results: string[] = [];
+  let cur = startDueISO;
+  for (let step = 0; step < maxSteps; step++) {
+    const next = computeNextOccurrence(cur, projectedRule);
+    if (!next || next <= cur) break;
+    if (next > rangeEndISO) break;
+    if (next >= rangeStartISO) {
+      results.push(next);
+    }
+    cur = next;
+  }
+  return results;
+}
+
 export interface QuickAddParsed {
   title: string;
   dueDate: string | null;

@@ -59,7 +59,7 @@ import {
   updateTaskType,
 } from "./parser";
 import { attachTaskSuggest } from "./taskSuggest";
-import { addDays, formatDateISO, normalizeRecurrenceLabel, parseDateISO, parseQuickAdd, QuickAddTokenKind, todayISO } from "./recurrence";
+import { addDays, formatDateISO, normalizeRecurrenceLabel, parseDateISO, parseQuickAdd, projectFutureOccurrences, QuickAddTokenKind, todayISO } from "./recurrence";
 import { isAiEnabled } from "./ai";
 import { AiFilterPromptModal, BrainDumpModal } from "./aiModals";
 import { describeFilter, evaluateFilter } from "./filters";
@@ -148,8 +148,11 @@ export class PureTasksView extends ItemView {
   private visibleProperties: string[] = ["date", "subtasks"];
   private showCompleted = false;
   private showUnassignedColumn = true;
+  private showFutureRecurrences = false;
+  private projectedParentMap = new WeakMap<PureTask, PureTask>();
   private viewMenuOpen = false;
   private viewAdvancedOpen = false;
+  private propsDropdownOpen = false;
   private viewAdvancedTab: "appearance" | "colors" = "appearance";
   private searchQuery = "";
   private searchShowCompleted = false;
@@ -397,6 +400,7 @@ export class PureTasksView extends ItemView {
       visibleProperties: [...(this.plugin.settings.visibleProperties || ["date", "subtasks"])],
       showCompleted: Boolean(this.plugin.settings.showCompleted),
       showUnassignedColumn: this.plugin.settings.showUnassignedColumn !== false,
+      showFutureRecurrences: false,
     };
     if (this.isUpcomingFilter(filter)) {
       base.groupMode = "dueDate";
@@ -432,21 +436,13 @@ export class PureTasksView extends ItemView {
       : [...defaults.visibleProperties];
     this.showCompleted = saved?.showCompleted ?? defaults.showCompleted;
     this.showUnassignedColumn = saved?.showUnassignedColumn ?? defaults.showUnassignedColumn;
+    this.showFutureRecurrences = saved?.showFutureRecurrences ?? defaults.showFutureRecurrences;
 
-    if (this.isUpcomingFilter(this.filter)) {
-      // Upcoming always defaults to group by Due Date and sort by Due Date on every open
-      this.groupMode = "dueDate";
-      this.sortMode = "dueDate";
-      this.sortAsc = true;
-      this.secondarySortMode = "default";
-      this.secondarySortAsc = true;
-    } else {
-      this.groupMode = saved?.groupMode ?? defaults.groupMode;
-      this.sortMode = saved?.sortMode ?? defaults.sortMode;
-      this.sortAsc = saved?.sortAsc ?? defaults.sortAsc;
-      this.secondarySortMode = saved?.secondarySortMode ?? defaults.secondarySortMode;
-      this.secondarySortAsc = saved?.secondarySortAsc ?? defaults.secondarySortAsc;
-    }
+    this.groupMode = saved?.groupMode ?? defaults.groupMode;
+    this.sortMode = saved?.sortMode ?? defaults.sortMode;
+    this.sortAsc = saved?.sortAsc ?? defaults.sortAsc;
+    this.secondarySortMode = saved?.secondarySortMode ?? defaults.secondarySortMode;
+    this.secondarySortAsc = saved?.secondarySortAsc ?? defaults.secondarySortAsc;
   }
 
   private persistCurrentViewSettings(): void {
@@ -455,34 +451,22 @@ export class PureTasksView extends ItemView {
     if (!this.plugin.settings.viewSettings) {
       this.plugin.settings.viewSettings = {};
     }
-    if (this.isUpcomingFilter(this.filter)) {
-      this.plugin.settings.viewSettings[key] = {
-        layout: this.layout,
-        swimlaneMode: this.swimlaneMode,
-        dateFilter: this.dateFilter,
-        priorityFilter: this.priorityFilter,
-        calSubView: this.calSubView,
-        visibleProperties: [...this.visibleProperties],
-        showCompleted: this.showCompleted,
-        showUnassignedColumn: this.showUnassignedColumn,
-      };
-    } else {
-      this.plugin.settings.viewSettings[key] = {
-        layout: this.layout,
-        groupMode: this.groupMode,
-        swimlaneMode: this.swimlaneMode,
-        sortMode: this.sortMode,
-        sortAsc: this.sortAsc,
-        secondarySortMode: this.secondarySortMode,
-        secondarySortAsc: this.secondarySortAsc,
-        dateFilter: this.dateFilter,
-        priorityFilter: this.priorityFilter,
-        calSubView: this.calSubView,
-        visibleProperties: [...this.visibleProperties],
-        showCompleted: this.showCompleted,
-        showUnassignedColumn: this.showUnassignedColumn,
-      };
-    }
+    this.plugin.settings.viewSettings[key] = {
+      layout: this.layout,
+      groupMode: this.groupMode,
+      swimlaneMode: this.swimlaneMode,
+      sortMode: this.sortMode,
+      sortAsc: this.sortAsc,
+      secondarySortMode: this.secondarySortMode,
+      secondarySortAsc: this.secondarySortAsc,
+      dateFilter: this.dateFilter,
+      priorityFilter: this.priorityFilter,
+      calSubView: this.calSubView,
+      visibleProperties: [...this.visibleProperties],
+      showCompleted: this.showCompleted,
+      showUnassignedColumn: this.showUnassignedColumn,
+      showFutureRecurrences: this.showFutureRecurrences,
+    };
     void this.plugin.saveSettingsQuiet();
   }
 
@@ -2634,32 +2618,37 @@ export class PureTasksView extends ItemView {
       editFltBtn.addEventListener("click", () => this.openFilterEditor(activeSavedFilter));
     }
 
-    // Pomodoro quick-launch mini timer button in top-right toolbar
+    const hasViewPopover = isTaskView || this.filter.kind === "shopping";
+
+    // Pomodoro quick-launch mini timer button: keep in header when running/paused
+    // or on views without the ≡ View popover; otherwise lives in the ≡ popover tool strip.
     let pomoHdrBtn: HTMLButtonElement | null = null;
-    if (this.plugin.settings.enablePomodoroModule !== false) {
+    if (this.plugin.settings.enablePomodoroModule !== false && this.filter.kind !== "shopping") {
       const snap = this.plugin.pomodoro.getSnapshot();
-      pomoHdrBtn = actions.createEl("button", {
-        cls: `pt-icon-btn pt-header-icon-btn pt-pomo-hdr-btn ${snap.status === "running" ? "is-running" : ""} ${snap.phase === "shortBreak" ? "is-break" : ""} ${snap.phase === "longBreak" ? "is-long-break" : ""}`,
-        attr: {
-          title:
-            snap.status !== "idle"
-              ? `Pomodoro (${formatPomodoroTime(snap.remainingSec)})`
-              : "Pomodoro Timer",
-          "aria-label": "Pomodoro Timer",
-        },
-      });
-      pomoHdrBtn.setCssProps({
-        "--pt-pomo-focus": snap.settings.focusColor,
-        "--pt-pomo-break": snap.settings.breakColor,
-        "--pt-pomo-long-break": snap.settings.longBreakColor,
-      });
-      setIcon(pomoHdrBtn, "timer");
-      pomoHdrBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        this.plugin.togglePomodoroPopover(pomoHdrBtn, e.clientX, e.clientY, {
-          initialMode: "timer",
+      if (!hasViewPopover || snap.status !== "idle") {
+        pomoHdrBtn = actions.createEl("button", {
+          cls: `pt-icon-btn pt-header-icon-btn pt-pomo-hdr-btn ${snap.status === "running" ? "is-running" : ""} ${snap.phase === "shortBreak" ? "is-break" : ""} ${snap.phase === "longBreak" ? "is-long-break" : ""}`,
+          attr: {
+            title:
+              snap.status !== "idle"
+                ? `Pomodoro (${formatPomodoroTime(snap.remainingSec)})`
+                : "Pomodoro Timer",
+            "aria-label": "Pomodoro Timer",
+          },
         });
-      });
+        pomoHdrBtn.setCssProps({
+          "--pt-pomo-focus": snap.settings.focusColor,
+          "--pt-pomo-break": snap.settings.breakColor,
+          "--pt-pomo-long-break": snap.settings.longBreakColor,
+        });
+        setIcon(pomoHdrBtn, "timer");
+        pomoHdrBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.plugin.togglePomodoroPopover(pomoHdrBtn, e.clientX, e.clientY, {
+            initialMode: "timer",
+          });
+        });
+      }
     }
 
     this.pomodoroChromeUnsub?.();
@@ -2684,27 +2673,7 @@ export class PureTasksView extends ItemView {
       });
     }
 
-    if (isTaskView || this.filter.kind === "shopping") {
-      // Todoist-style "View" button with Layout / Sort / Filter / Properties popover
-      const viewWrap = actions.createDiv({ cls: "pt-view-wrap" });
-      const viewBtn = viewWrap.createEl("button", {
-        cls: `pt-icon-btn pt-header-icon-btn pt-view-btn ${this.viewMenuOpen ? "is-open" : ""}`,
-        attr: { title: "View & Layout", "aria-label": "View and layout options" },
-      });
-      setIcon(viewBtn, "sliders-horizontal");
-
-      viewBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        this.viewMenuOpen = !this.viewMenuOpen;
-        this.render();
-      });
-
-      if (this.viewMenuOpen) {
-        this.renderViewPopover(viewWrap);
-      }
-    }
-
-    // Multi-select toggle button (for bulk editing rows on desktop & iPad, including Shopping)
+    // Compact Done pill in header only while Multi-Select is actively on
     if ((isTaskView && this.filter.kind !== "active") || this.filter.kind === "shopping") {
       const isShop = this.filter.kind === "shopping";
       const selActive = isShop
@@ -2712,35 +2681,28 @@ export class PureTasksView extends ItemView {
           this.shoppingState.selectedIds.size > 0 ||
           this.shoppingState.selectedPantryTitles.size > 0
         : this.selectMode || this.selectedTaskIds.size > 0;
-      const selectBtn = actions.createEl("button", {
-        cls: `pt-icon-btn pt-header-icon-btn pt-select-toggle-btn ${selActive ? "is-active" : ""}`,
-        attr: {
-          "aria-label": selActive ? "Exit multi-select" : "Select multiple items",
-          title: selActive
-            ? "Exit multi-select"
-            : "Select multiple items (or Shift+Drag / Cmd+Click)",
-        },
-      });
-      setIcon(selectBtn, "check-square");
-      selectBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (isShop) {
-          if (selActive) {
+      if (selActive) {
+        const exitSelBtn = actions.createEl("button", {
+          cls: "pt-header-mode-pill",
+          attr: { type: "button", title: "Exit multi-select", "aria-label": "Exit multi-select" },
+        });
+        const ico = exitSelBtn.createSpan({ cls: "pt-shop-mini-ico" });
+        setIcon(ico, "check-square");
+        exitSelBtn.createSpan({ text: "Done" });
+        exitSelBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (isShop) {
             this.shoppingState.selectMode = false;
             this.shoppingState.selectedIds.clear();
             this.shoppingState.selectedPantryTitles.clear();
           } else {
-            this.shoppingState.selectMode = true;
+            this.selectMode = false;
+            this.selectedTaskIds.clear();
+            this.lastSelectedTaskId = null;
           }
-        } else if (this.selectMode || this.selectedTaskIds.size > 0) {
-          this.selectMode = false;
-          this.selectedTaskIds.clear();
-          this.lastSelectedTaskId = null;
-        } else {
-          this.selectMode = true;
-        }
-        this.render();
-      });
+          this.render();
+        });
+      }
     }
 
     // Project actions menu (customize, move project into another project as a column)
@@ -2769,31 +2731,39 @@ export class PureTasksView extends ItemView {
       })(); });
     }
 
-    // AI icon button at far right (Shopping AI Planner in Shopping, Brain Dump elsewhere)
-    if (isAiEnabled(this.plugin.settings)) {
-      if (this.filter.kind === "shopping") {
-        const aiShopBtn = actions.createEl("button", {
-          cls: "pt-icon-btn pt-header-icon-btn",
-          attr: { type: "button", title: "AI Shopping Planner", "aria-label": "AI Shopping Planner" },
-        });
-        setIcon(aiShopBtn, "sparkles");
-        aiShopBtn.addEventListener("click", () => {
-          new ShoppingAiModal(this.app, this.plugin, this.shoppingData, async () => {
-            await this.refresh();
-          }).open();
-        });
-      } else {
-        const aiDumpBtn = actions.createEl("button", {
-          cls: "pt-icon-btn pt-header-icon-btn",
-          attr: { title: "AI Quick Tasks — split notes into tasks", "aria-label": "AI Quick Tasks" },
-        });
-        setIcon(aiDumpBtn, "sparkles");
-        aiDumpBtn.addEventListener("click", () => {
-          new BrainDumpModal(this.app, this.plugin, this.projects, this.tasks, async () => {
-            await this.refresh();
-          }).open();
-        });
+    if (hasViewPopover) {
+      // Streamlined 3-line menu button housing View, Layout, Properties & Quick Tools
+      const viewWrap = actions.createDiv({ cls: "pt-view-wrap" });
+      const viewBtn = viewWrap.createEl("button", {
+        cls: `pt-icon-btn pt-header-icon-btn pt-view-btn ${this.viewMenuOpen ? "is-open" : ""}`,
+        attr: { title: "View & tools", "aria-label": "View and tools menu" },
+      });
+      setIcon(viewBtn, "menu");
+
+      viewBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.viewMenuOpen = !this.viewMenuOpen;
+        if (!this.viewMenuOpen) this.propsDropdownOpen = false;
+        this.render();
+      });
+
+      if (this.viewMenuOpen) {
+        this.renderViewPopover(viewWrap);
       }
+    }
+
+    // AI icon button stays in header only on views without the ≡ popover (Dashboard, Templates, etc.)
+    if (isAiEnabled(this.plugin.settings) && !hasViewPopover) {
+      const aiDumpBtn = actions.createEl("button", {
+        cls: "pt-icon-btn pt-header-icon-btn",
+        attr: { title: "AI Quick Tasks — split notes into tasks", "aria-label": "AI Quick Tasks" },
+      });
+      setIcon(aiDumpBtn, "sparkles");
+      aiDumpBtn.addEventListener("click", () => {
+        new BrainDumpModal(this.app, this.plugin, this.projects, this.tasks, async () => {
+          await this.refresh();
+        }).open();
+      });
     }
 
     // Close popovers when clicking main area
@@ -3072,6 +3042,42 @@ export class PureTasksView extends ItemView {
             await this.plugin.saveSettings();
           })(); });
         });
+
+        // Aisle Column surface color (mirrors Navigation Bar color picker)
+        const railHead = drawer.createDiv({ cls: "pt-pop-row pt-pop-divider" });
+        railHead.createSpan({ cls: "pt-pop-heading", text: "Aisle Column" });
+        const resetRailBtn = railHead.createEl("button", { cls: "pt-link-btn", text: "Reset" });
+        resetRailBtn.addEventListener("click", () => { void (async () => {
+          this.plugin.settings.pantryRailColor = "";
+          await this.plugin.saveSettings();
+        })(); });
+
+        const railRow = drawer.createDiv({ cls: "pt-pop-row" });
+        railRow.createSpan({ cls: "pt-pop-label", text: "Column Color" });
+        const railCol = this.plugin.settings.pantryRailColor || "";
+        const railFallback = "#f4f4f5";
+        const railSwatch = railRow.createEl("label", {
+          cls: `pt-prio-color-btn pt-surface-swatch ${railCol ? "" : "is-dimmed"}`,
+          attr: { title: "Change color for Aisle Column" },
+        });
+        railSwatch.setCssStyles({ backgroundColor: railCol || "var(--background-secondary)" });
+        const railPicker = railSwatch.createEl("input", {
+          cls: "pt-color-overlay-input",
+          attr: {
+            type: "color",
+            value: /^#[0-9a-f]{6}$/i.test(railCol) ? railCol : railFallback,
+            "aria-label": "Change color for Aisle Column",
+          },
+        });
+        railPicker.addEventListener("input", () => {
+          railSwatch.setCssStyles({ backgroundColor: railPicker.value });
+          railSwatch.removeClass("is-dimmed");
+          this.contentEl.setCssProps({ "--pt-pantry-rail-bg": railPicker.value });
+        });
+        railPicker.addEventListener("change", () => { void (async () => {
+          this.plugin.settings.pantryRailColor = railPicker.value;
+          await this.plugin.saveSettings();
+        })(); });
         return;
       }
 
@@ -3292,7 +3298,149 @@ export class PureTasksView extends ItemView {
       }
     };
 
+    const appendPropertiesDropdown = <K extends string>(
+      items: Array<{ key: K; label: string }>,
+      activeKeys: Set<K>,
+      onToggle: (key: K) => void
+    ) => {
+      const activeLabels = items.filter((p) => activeKeys.has(p.key)).map((p) => p.label);
+      const summary =
+        activeLabels.length === 0
+          ? "None"
+          : activeLabels.length === items.length
+            ? "All"
+            : activeLabels.length <= 2
+              ? activeLabels.join(", ")
+              : `${activeLabels.length} selected`;
+
+      const row = pop.createDiv({ cls: "pt-pop-row pt-pop-divider" });
+      row.createSpan({ cls: "pt-pop-label", text: "Properties" });
+      const trigger = row.createEl("button", {
+        cls: `pt-pop-prop-trigger ${this.propsDropdownOpen ? "is-open" : ""}`,
+        attr: {
+          type: "button",
+          "aria-expanded": String(this.propsDropdownOpen),
+        },
+      });
+      trigger.createSpan({ cls: "pt-pop-prop-summary", text: summary });
+      const chev = trigger.createSpan({ cls: "pt-pop-prop-chev" });
+      setIcon(chev, "chevron-down");
+      trigger.addEventListener("click", () => {
+        this.propsDropdownOpen = !this.propsDropdownOpen;
+        this.render();
+      });
+
+      if (this.propsDropdownOpen) {
+        const list = pop.createDiv({ cls: "pt-pop-prop-list" });
+        for (const prop of items) {
+          const isOn = activeKeys.has(prop.key);
+          const itemBtn = list.createEl("button", {
+            cls: `pt-pop-prop-item ${isOn ? "is-active" : ""}`,
+            attr: { type: "button", "aria-pressed": String(isOn) },
+          });
+          itemBtn.createSpan({ text: prop.label });
+          const chk = itemBtn.createSpan({ cls: "pt-pop-prop-item-check" });
+          setIcon(chk, "check");
+          itemBtn.addEventListener("click", () => onToggle(prop.key));
+        }
+      }
+    };
+
     const appendFooterBar = (renderLeft: (leftEl: HTMLElement) => void, gearTitle: string) => {
+      // Quick tools icon strip (Pomodoro, Multi-Select, AI) moved cleanly out of header
+      const showPomo = this.plugin.settings.enablePomodoroModule !== false && !isShoppingView;
+      const showSelect = this.filter.kind !== "active";
+      const showAi = isAiEnabled(this.plugin.settings);
+      if (showPomo || showSelect || showAi) {
+        const strip = pop.createDiv({ cls: "pt-pop-tool-strip pt-pop-divider" });
+        if (showPomo) {
+          const snap = this.plugin.pomodoro.getSnapshot();
+          const pomoBtn = strip.createEl("button", {
+            cls: `pt-pop-tool-btn ${snap.status === "running" ? "is-active" : ""}`,
+            attr: {
+              type: "button",
+              title:
+                snap.status !== "idle"
+                  ? `Pomodoro (${formatPomodoroTime(snap.remainingSec)})`
+                  : "Pomodoro Timer",
+              "aria-label": "Pomodoro Timer",
+            },
+          });
+          setIcon(pomoBtn, "timer");
+          pomoBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const anchorBtn =
+              this.containerEl.querySelector<HTMLElement>(".pt-view-btn") ?? pomoBtn;
+            this.viewMenuOpen = false;
+            this.render();
+            this.plugin.togglePomodoroPopover(anchorBtn, e.clientX, e.clientY, {
+              initialMode: "timer",
+            });
+          });
+        }
+        if (showSelect) {
+          const selActive = isShoppingView
+            ? this.shoppingState.selectMode ||
+              this.shoppingState.selectedIds.size > 0 ||
+              this.shoppingState.selectedPantryTitles.size > 0
+            : this.selectMode || this.selectedTaskIds.size > 0;
+          const selBtn = strip.createEl("button", {
+            cls: `pt-pop-tool-btn ${selActive ? "is-active" : ""}`,
+            attr: {
+              type: "button",
+              title: selActive
+                ? "Exit multi-select"
+                : "Select multiple items (or Shift+Drag / Cmd+Click)",
+              "aria-label": selActive ? "Exit multi-select" : "Select multiple items",
+            },
+          });
+          setIcon(selBtn, "check-square");
+          selBtn.addEventListener("click", () => {
+            if (isShoppingView) {
+              if (selActive) {
+                this.shoppingState.selectMode = false;
+                this.shoppingState.selectedIds.clear();
+                this.shoppingState.selectedPantryTitles.clear();
+              } else {
+                this.shoppingState.selectMode = true;
+              }
+            } else if (selActive) {
+              this.selectMode = false;
+              this.selectedTaskIds.clear();
+              this.lastSelectedTaskId = null;
+            } else {
+              this.selectMode = true;
+            }
+            this.viewMenuOpen = false;
+            this.render();
+          });
+        }
+        if (showAi) {
+          const aiBtn = strip.createEl("button", {
+            cls: "pt-pop-tool-btn",
+            attr: {
+              type: "button",
+              title: isShoppingView ? "AI Shopping Planner" : "AI Quick Tasks",
+              "aria-label": isShoppingView ? "AI Shopping Planner" : "AI Quick Tasks",
+            },
+          });
+          setIcon(aiBtn, "sparkles");
+          aiBtn.addEventListener("click", () => {
+            this.viewMenuOpen = false;
+            this.render();
+            if (isShoppingView) {
+              new ShoppingAiModal(this.app, this.plugin, this.shoppingData, async () => {
+                await this.refresh();
+              }).open();
+            } else {
+              new BrainDumpModal(this.app, this.plugin, this.projects, this.tasks, async () => {
+                await this.refresh();
+              }).open();
+            }
+          });
+        }
+      }
+
       const footer = pop.createDiv({ cls: "pt-pop-footer-bar pt-pop-divider" });
       const leftEl = footer.createDiv({ cls: "pt-pop-footer-left" });
       renderLeft(leftEl);
@@ -3408,26 +3556,38 @@ export class PureTasksView extends ItemView {
         });
       }
 
-      pop.createDiv({ cls: "pt-pop-heading pt-pop-divider", text: "Properties" });
-      const propsWrap = pop.createDiv({ cls: "pt-pop-props" });
       const shopProps: Array<{ key: ShoppingPropKey; label: string }> = [
         { key: "store", label: "Store" },
         { key: "aisle", label: "Aisle" },
         { key: "recurring", label: "Recurring" },
       ];
-      for (const prop of shopProps) {
-        const isOn = this.shoppingState.visibleProps.has(prop.key);
-        const chip = propsWrap.createEl("button", {
-          cls: `pt-prop-chip ${isOn ? "is-active" : ""}`,
-          attr: { type: "button", "aria-pressed": isOn ? "true" : "false" },
-        });
-        chip.createSpan({ cls: "pt-prop-chip-lbl", text: prop.label });
-        chip.addEventListener("click", () => {
-          if (this.shoppingState.visibleProps.has(prop.key)) {
-            this.shoppingState.visibleProps.delete(prop.key);
-          } else {
-            this.shoppingState.visibleProps.add(prop.key);
-          }
+      appendPropertiesDropdown(shopProps, this.shoppingState.visibleProps, (key) => {
+        if (this.shoppingState.visibleProps.has(key)) {
+          this.shoppingState.visibleProps.delete(key);
+        } else {
+          this.shoppingState.visibleProps.add(key);
+        }
+        this.render();
+      });
+
+      if (!isPantry) {
+        const storeRow = pop.createDiv({ cls: "pt-pop-row" });
+        storeRow.createSpan({ cls: "pt-pop-label", text: "Store" });
+        const storeSel = storeRow.createEl("select", { cls: "pt-pop-select" });
+        const allOpt = storeSel.createEl("option", { value: "ALL", text: "All Stores" });
+        if (this.shoppingState.selectedStore === "ALL") allOpt.selected = true;
+        for (const s of this.shoppingData.stores) {
+          if (s.isUnassigned && s.openCount === 0 && s.completedCount === 0) continue;
+          const opt = storeSel.createEl("option", {
+            value: s.name,
+            text: s.openCount > 0 ? `${s.name} (${s.openCount})` : s.name,
+          });
+          if (this.shoppingState.selectedStore === s.name) opt.selected = true;
+        }
+        storeSel.addEventListener("change", () => {
+          const val = storeSel.value;
+          this.shoppingState.selectedStore = val;
+          this.shoppingState.quickAddStore = val !== "ALL" ? val : "AUTO";
           this.render();
         });
       }
@@ -3492,6 +3652,18 @@ export class PureTasksView extends ItemView {
       this.persistCurrentViewSettings();
       this.render();
     });
+
+    if (this.layout === "calendar" || this.isUpcomingFilter(this.filter)) {
+      const futureRow = pop.createDiv({ cls: "pt-pop-row" });
+      futureRow.createSpan({ cls: "pt-pop-label", text: "Future Recurrences" });
+      const futureToggle = futureRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
+      futureToggle.checked = this.showFutureRecurrences;
+      futureToggle.addEventListener("change", () => {
+        this.showFutureRecurrences = futureToggle.checked;
+        this.persistCurrentViewSettings();
+        this.render();
+      });
+    }
 
     // Sort section
     pop.createDiv({ cls: "pt-pop-heading pt-pop-divider", text: "Sort" });
@@ -3630,28 +3802,16 @@ export class PureTasksView extends ItemView {
       }
     );
 
-    // Visible Properties section (clean 2-column toggle grid)
-    pop.createDiv({ cls: "pt-pop-heading pt-pop-divider", text: "Properties" });
-    const propsWrap = pop.createDiv({ cls: "pt-pop-props" });
+    // Visible Properties dropdown with checkmarks
     const activeProps = new Set(this.visibleProperties);
-    for (const prop of BUILTIN_VISIBLE_PROPERTIES) {
-      const isOn = activeProps.has(prop.key);
-      const chip = propsWrap.createEl("button", {
-        cls: `pt-prop-chip ${isOn ? "is-active" : ""}`,
-        attr: { type: "button", "aria-pressed": isOn ? "true" : "false" },
-      });
-      chip.createSpan({ cls: "pt-prop-chip-lbl", text: prop.label });
-      const checkEl = chip.createSpan({ cls: "pt-prop-chip-check" });
-      setIcon(checkEl, "check");
-      chip.addEventListener("click", () => {
-        const next = new Set(this.visibleProperties);
-        if (next.has(prop.key)) next.delete(prop.key);
-        else next.add(prop.key);
-        this.visibleProperties = Array.from(next);
-        this.persistCurrentViewSettings();
-        this.render();
-      });
-    }
+    appendPropertiesDropdown(BUILTIN_VISIBLE_PROPERTIES, activeProps, (key) => {
+      const next = new Set(this.visibleProperties);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      this.visibleProperties = Array.from(next);
+      this.persistCurrentViewSettings();
+      this.render();
+    });
 
     // Filter section
     pop.createDiv({ cls: "pt-pop-heading pt-pop-divider", text: "Filter" });
@@ -3698,6 +3858,7 @@ export class PureTasksView extends ItemView {
       this.priorityFilter !== viewDefaults.priorityFilter ||
       this.showCompleted !== viewDefaults.showCompleted ||
       this.showUnassignedColumn !== viewDefaults.showUnassignedColumn ||
+      this.showFutureRecurrences !== viewDefaults.showFutureRecurrences ||
       propsChanged;
 
     appendFooterBar((leftEl) => {
@@ -3720,6 +3881,7 @@ export class PureTasksView extends ItemView {
           this.priorityFilter = viewDefaults.priorityFilter;
           this.showCompleted = viewDefaults.showCompleted;
           this.showUnassignedColumn = viewDefaults.showUnassignedColumn;
+          this.showFutureRecurrences = viewDefaults.showFutureRecurrences;
           this.visibleProperties = [...viewDefaults.visibleProperties];
           this.persistCurrentViewSettings();
           this.render();
@@ -5572,7 +5734,45 @@ export class PureTasksView extends ItemView {
       }
     }
 
-    for (const t of list) {
+    let displayList: PureTask[] = list;
+    if (this.isUpcomingFilter(this.filter) && this.showFutureRecurrences && this.groupMode === "dueDate") {
+      const today = todayISO();
+      const horizonISO = formatDateISO(addDays(parseDateISO(today), 30));
+      const projectedItems: PureTask[] = [];
+      for (const t of list) {
+        if (t.completed || !t.dueDate || !t.recurrence) continue;
+        const dates = projectFutureOccurrences(t.dueDate, t.recurrence, today, horizonISO);
+        for (const projISO of dates) {
+          const clone: PureTask = {
+            ...t,
+            id: `${t.id}::proj::${projISO}`,
+            dueDate: projISO,
+          };
+          this.projectedParentMap.set(clone, t);
+          projectedItems.push(clone);
+        }
+      }
+      if (projectedItems.length > 0) {
+        const dateDir = this.sortMode === "dueDate" && !this.sortAsc ? -1 : 1;
+        displayList = [...list, ...projectedItems].sort((a, b) => {
+          const da = a.dueDate || "9999-99-99";
+          const db = b.dueDate || "9999-99-99";
+          if (da !== db) return da.localeCompare(db) * dateDir;
+          const aProj = this.projectedParentMap.has(a) ? 1 : 0;
+          const bProj = this.projectedParentMap.has(b) ? 1 : 0;
+          if (aProj !== bProj) return aProj - bProj;
+          const primary = this.compareTasksBySort(a, b, this.sortMode, this.sortAsc);
+          if (primary !== 0) return primary;
+          if (this.secondarySortMode !== "default") {
+            const sec = this.compareTasksBySort(a, b, this.secondarySortMode, this.secondarySortAsc);
+            if (sec !== 0) return sec;
+          }
+          return this.compareTasksBySort(a, b, "default", true);
+        });
+      }
+    }
+
+    for (const t of displayList) {
       if (this.groupMode === "status") {
         const stKey = groups.has(t.status) ? t.status : "Todo";
         groups.get(stKey)!.items.push(t);
@@ -5689,7 +5889,15 @@ export class PureTasksView extends ItemView {
     savedSecOrder.forEach((s, idx) => savedSecOrderMap.set(s.trim().toLowerCase(), idx));
 
     const orderedBuckets =
-      this.groupMode === "tag"
+      this.groupMode === "dueDate"
+        ? Array.from(groups.values()).sort((a, b) => {
+            if (!a.targetDueDate && !b.targetDueDate) return 0;
+            if (!a.targetDueDate) return 1;
+            if (!b.targetDueDate) return -1;
+            const dateDir = this.sortMode === "dueDate" && !this.sortAsc ? -1 : 1;
+            return a.targetDueDate.localeCompare(b.targetDueDate) * dateDir;
+          })
+        : this.groupMode === "tag"
         ? Array.from(groups.values()).sort((a, b) => {
             if (a.targetTag === null) return 1;
             if (b.targetTag === null) return -1;
@@ -6483,20 +6691,64 @@ export class PureTasksView extends ItemView {
     const shortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-    const byDate = new Map<string, PureTask[]>();
-    const unscheduled: PureTask[] = [];
-    for (const t of list) {
-      if (t.dueDate) {
-        if (!byDate.has(t.dueDate)) byDate.set(t.dueDate, []);
-        byDate.get(t.dueDate)!.push(t);
-      } else {
-        unscheduled.push(t);
-      }
+    interface CalendarEntry {
+      task: PureTask;
+      projected: boolean;
+      projectedDate: string;
     }
 
     const anchorDate = parseDateISO(this.calAnchorDate);
     const weekStart = addDays(anchorDate, -anchorDate.getDay());
     const weekEnd = addDays(weekStart, 6);
+    const firstOfMonth = new Date(this.calYear, this.calMonth, 1);
+    const monthStartOffset = firstOfMonth.getDay();
+    const monthGridStart = new Date(this.calYear, this.calMonth, 1 - monthStartOffset);
+    const daysInMonth = new Date(this.calYear, this.calMonth + 1, 0).getDate();
+    const totalMonthCells = Math.ceil((monthStartOffset + daysInMonth) / 7) * 7;
+    const monthGridEnd = new Date(
+      monthGridStart.getFullYear(),
+      monthGridStart.getMonth(),
+      monthGridStart.getDate() + totalMonthCells - 1
+    );
+
+    const rangeStartISO =
+      this.calSubView === "year"
+        ? `${this.calYear}-01-01`
+        : this.calSubView === "week"
+        ? formatDateISO(weekStart)
+        : this.calSubView === "agenda"
+        ? this.calAnchorDate
+        : formatDateISO(monthGridStart);
+    const rangeEndISO =
+      this.calSubView === "year"
+        ? `${this.calYear}-12-31`
+        : this.calSubView === "week"
+        ? formatDateISO(weekEnd)
+        : this.calSubView === "agenda"
+        ? formatDateISO(addDays(anchorDate, 29))
+        : formatDateISO(monthGridEnd);
+
+    const byDate = new Map<string, CalendarEntry[]>();
+    const unscheduled: PureTask[] = [];
+    for (const t of list) {
+      if (t.dueDate) {
+        if (!byDate.has(t.dueDate)) byDate.set(t.dueDate, []);
+        byDate.get(t.dueDate)!.push({ task: t, projected: false, projectedDate: t.dueDate });
+      } else {
+        unscheduled.push(t);
+      }
+    }
+
+    if (this.showFutureRecurrences) {
+      for (const t of list) {
+        if (t.completed || !t.dueDate || !t.recurrence) continue;
+        const projectedDates = projectFutureOccurrences(t.dueDate, t.recurrence, rangeStartISO, rangeEndISO);
+        for (const projISO of projectedDates) {
+          if (!byDate.has(projISO)) byDate.set(projISO, []);
+          byDate.get(projISO)!.push({ task: t, projected: true, projectedDate: projISO });
+        }
+      }
+    }
 
     const headerTitle =
       this.calSubView === "year"
@@ -6529,6 +6781,25 @@ export class PureTasksView extends ItemView {
         this.renderTaskArea(bodyEl);
       });
     }
+
+    const futureBtn = controls.createEl("button", {
+      cls: `pt-cal-future-toggle ${this.showFutureRecurrences ? "is-active" : ""}`,
+      attr: {
+        type: "button",
+        title: this.showFutureRecurrences
+          ? "Hide Projected Future Recurrences"
+          : "Show Projected Future Recurrences",
+        "aria-pressed": this.showFutureRecurrences ? "true" : "false",
+      },
+    });
+    const futureIco = futureBtn.createSpan({ cls: "pt-cal-future-ico" });
+    setIcon(futureIco, "repeat");
+    futureBtn.createSpan({ cls: "pt-cal-future-label", text: "Future" });
+    futureBtn.addEventListener("click", () => {
+      this.showFutureRecurrences = !this.showFutureRecurrences;
+      this.persistCurrentViewSettings();
+      this.renderTaskArea(bodyEl);
+    });
 
     const nav = controls.createDiv({ cls: "pt-cal-nav" });
     const prevBtn = nav.createEl("button", { cls: "pt-btn", text: "‹ Prev" });
@@ -6617,14 +6888,32 @@ export class PureTasksView extends ItemView {
         this.openAddDrawer("task", cellISO);
       });
 
-      const dayTasks = byDate.get(cellISO) || [];
+      const dayEntries = byDate.get(cellISO) || [];
       const chipWrap = cell.createDiv({ cls: "pt-cal-chips" });
-      for (const t of dayTasks) {
+      for (const entry of dayEntries) {
+        const t = entry.task;
+        const prioCls = `pt-cal-prio-${t.priority}`;
+        if (entry.projected) {
+          const recLabel = normalizeRecurrenceLabel(t.recurrence);
+          const chip = chipWrap.createDiv({
+            cls: `pt-cal-chip is-projected ${prioCls}`,
+            attr: {
+              title: `${t.title} · Projected (${recLabel || "Recurring"})`,
+            },
+          });
+          const repIco = chip.createSpan({ cls: "pt-cal-repeat-ico" });
+          setIcon(repIco, "repeat");
+          chip.createSpan({ cls: "pt-cal-chip-text", text: t.title });
+          chip.addEventListener("click", () => {
+            this.openTaskEditor(t);
+          });
+          continue;
+        }
+
         const pendingEntry = this.pendingCompletions.get(t.id);
         const isVisuallyDone = t.completed || Boolean(pendingEntry);
         const isFadingOut = Boolean(pendingEntry) && this.pendingFadeActive && (!this.showCompleted || Boolean(t.recurrence));
         const isOverdue = !t.completed && t.dueDate !== null && t.dueDate < today;
-        const prioCls = `pt-cal-prio-${t.priority}`;
         const chip = chipWrap.createDiv({
           cls: `pt-cal-chip ${isVisuallyDone ? "is-done" : ""} ${pendingEntry ? "is-completing" : ""} ${isFadingOut ? "is-completing-out" : ""} ${isOverdue ? "is-overdue" : ""} ${prioCls}`,
           attr: { title: `${t.title} (${t.projectName}${t.section ? " · " + t.section : ""})` },
@@ -6686,12 +6975,23 @@ export class PureTasksView extends ItemView {
         }
         for (let day = 1; day <= numDays; day++) {
           const iso = formatDateISO(new Date(this.calYear, m, day));
-          const count = (byDate.get(iso) || []).length;
+          const dayEntries = byDate.get(iso) || [];
+          const count = dayEntries.length;
+          const projectedCount = dayEntries.filter((e) => e.projected).length;
           const level = count === 0 ? 0 : count === 1 ? 1 : count <= 3 ? 2 : 3;
+          const allProjected = count > 0 && projectedCount === count;
+          const countLabel =
+            count === 0
+              ? iso
+              : allProjected
+              ? `${iso}: ${count} projected`
+              : projectedCount > 0
+              ? `${iso}: ${count} ${count === 1 ? "task" : "tasks"} (${projectedCount} projected)`
+              : `${iso}: ${count} ${count === 1 ? "task" : "tasks"}`;
           const dEl = mDays.createSpan({
-            cls: `pt-cal-mini-day ${iso === today ? "is-today" : ""} ${level > 0 ? `has-tasks lvl-${level}` : ""}`,
+            cls: `pt-cal-mini-day ${iso === today ? "is-today" : ""} ${level > 0 ? `has-tasks lvl-${level}` : ""} ${allProjected ? "is-projected-only" : ""}`,
             text: String(day),
-            attr: { title: count > 0 ? `${iso}: ${count} ${count === 1 ? "task" : "tasks"}` : iso },
+            attr: { title: countLabel },
           });
           dEl.addEventListener("click", () => {
             this.calMonth = m;
@@ -6719,8 +7019,8 @@ export class PureTasksView extends ItemView {
       for (let i = 0; i < 30; i++) {
         const d = addDays(anchorDate, i);
         const iso = formatDateISO(d);
-        const dayTasks = byDate.get(iso) || [];
-        if (dayTasks.length === 0) continue;
+        const dayEntries = byDate.get(iso) || [];
+        if (dayEntries.length === 0) continue;
         renderedDays++;
         const sec = agendaWrap.createDiv({ cls: `pt-cal-agenda-day ${iso === today ? "is-today" : ""}` });
         const dayLabel = `${weekdays[d.getDay()]}, ${shortMonths[d.getMonth()]} ${d.getDate()}`;
@@ -6729,8 +7029,12 @@ export class PureTasksView extends ItemView {
           text: iso === today ? `Today · ${dayLabel}` : dayLabel,
         });
         const ul = sec.createDiv({ cls: "pt-list" });
-        for (const t of dayTasks) {
-          this.renderTaskRow(ul, t, false, bodyEl);
+        for (const entry of dayEntries) {
+          if (entry.projected) {
+            this.renderProjectedTaskRow(ul, entry.task, entry.projectedDate, false);
+          } else {
+            this.renderTaskRow(ul, entry.task, false, bodyEl);
+          }
         }
       }
       if (renderedDays === 0 && (this.calAnchorDate !== today || overdueTasks.length === 0)) {
@@ -6754,15 +7058,13 @@ export class PureTasksView extends ItemView {
       for (const d of weekdays) {
         dowRow.createDiv({ cls: "pt-cal-dow-cell", text: d });
       }
-      const firstOfMonth = new Date(this.calYear, this.calMonth, 1);
-      const startOffset = firstOfMonth.getDay();
-      const gridStart = new Date(this.calYear, this.calMonth, 1 - startOffset);
-      const daysInMonth = new Date(this.calYear, this.calMonth + 1, 0).getDate();
-      const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
-
       const grid = bodyEl.createDiv({ cls: "pt-cal-grid" });
-      for (let i = 0; i < totalCells; i++) {
-        const cellDate = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+      for (let i = 0; i < totalMonthCells; i++) {
+        const cellDate = new Date(
+          monthGridStart.getFullYear(),
+          monthGridStart.getMonth(),
+          monthGridStart.getDate() + i
+        );
         renderDayCell(grid, cellDate, cellDate.getMonth() !== this.calMonth);
       }
     }
@@ -6969,12 +7271,55 @@ export class PureTasksView extends ItemView {
     }
   }
 
+  private renderProjectedTaskRow(
+    parent: HTMLElement,
+    task: PureTask,
+    projectedDate: string,
+    compact: boolean
+  ): void {
+    const recLabel = normalizeRecurrenceLabel(task.recurrence);
+    const row = parent.createDiv({
+      cls: `pt-row is-projected ${compact ? "is-card" : ""}`,
+      attr: {
+        title: `${task.title} · Projected on ${projectedDate} (${recLabel || "Recurring"})`,
+      },
+    });
+    row.addEventListener("click", () => {
+      this.openTaskEditor(task);
+    });
+
+    const iconEl = row.createSpan({
+      cls: `pt-check-projected pt-check-p${task.priority}`,
+      attr: { "aria-hidden": "true" },
+    });
+    setIcon(iconEl, "repeat");
+
+    const content = row.createDiv({ cls: "pt-row-content" });
+    const rowMain = content.createDiv({ cls: "pt-row-main" });
+    rowMain.createDiv({ cls: "pt-row-title is-clickable", text: task.title });
+
+    const meta = rowMain.createDiv({ cls: "pt-row-projected-meta" });
+    if (task.projectName) {
+      const loc = task.section ? `${task.projectName} · ${task.section}` : task.projectName;
+      meta.createSpan({ cls: "pt-row-projected-loc", text: loc });
+    }
+    if (recLabel) {
+      meta.createSpan({ cls: "pt-row-projected-rec", text: recLabel });
+    }
+  }
+
   private renderTaskRow(
     parent: HTMLElement,
     task: PureTask,
     compact: boolean,
     bodyEl: HTMLElement
   ): void {
+    const projectedParent = this.projectedParentMap.get(task);
+    if (projectedParent) {
+      this.renderProjectedTaskRow(parent, projectedParent, task.dueDate || "", compact);
+      return;
+    }
+
     const today = todayISO();
     const isOverdue = !task.completed && task.dueDate !== null && task.dueDate < today;
     const isToday = !task.completed && task.dueDate === today;
