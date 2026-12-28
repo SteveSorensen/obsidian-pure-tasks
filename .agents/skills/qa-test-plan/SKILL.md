@@ -29,8 +29,10 @@ cd /Users/Steve/GitHub/PureTasks \
   && ! rg -n "innerHTML|outerHTML|document\.createElement\(|activeLeaf" src/ \
   && ! rg -n "\.style\.[a-zA-Z]+\s*=\s*(\"|'|true|false)" src/ \
   && ! rg -n '(\\x[01][0-9a-fA-F]|\\u00[01][0-9a-fA-F]|\\u\{0?[01][0-9a-fA-F]\})' src/ \
+  && ! rg -n '^\s*display\(\)\s*:\s*void|\bthis\.display\(\)' src/ \
+  && ! rg -P -n '^\s*(?!await\s+|void\s+|return\s+)[a-zA-Z0-9_.]*workspace\.revealLeaf\(' src/ \
   && ! rg -n "\.\./" package-lock.json \
-  && node -e 'const m=require("./manifest.json"); if(m.description.length>250 || /obsidian/i.test(m.description)) process.exit(1);'
+  && node -e 'const m=require("./manifest.json"); const [maj,min]=m.minAppVersion.split(".").map(Number); if(m.description.length>250 || /obsidian/i.test(m.description) || maj<1 || (maj===1 && min<13)) process.exit(1);'
 ```
 
 *(Whenever Obsidian's community scanner or review bot flags a new warning/error, add a matching automated check here and in `AGENTS.md` across `PureTasks`, `PureNode`, and `PureEPUB`.)*

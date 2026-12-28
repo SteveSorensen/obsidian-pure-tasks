@@ -10,7 +10,7 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
 - **Obsidian DOM, Settings & Command Compliance**:
   - Never use direct `.style.*` assignments (`obsidianmd/no-static-styles-assignment` even flags literal assignments on data objects named `.style`); use `setCssProps`, `setCssStyles`, CSS classes, or alias non-DOM style objects.
   - Use Obsidian's `createEl(...)` instead of `document.createElement(...)` (`obsidianmd/prefer-create-el`).
-  - Inside `PluginSettingTab`, adopt Obsidian 1.13+'s declarative `getSettingDefinitions()` + `setControlValue()` API (never include the plugin name in settings headings, never use `createEl("h2" | "h3")` for settings headings, and avoid deprecated `display()`).
+  - Inside `PluginSettingTab`, adopt Obsidian 1.13+'s declarative `getSettingDefinitions()` + `setControlValue()` API (never include the plugin name in settings headings, never use `createEl("h2" | "h3")` for settings headings, remove any deprecated `display()` method, and set `minAppVersion` to at least `"1.13.0"` in `manifest.json` so `obsidianmd/no-unsupported-api` passes for 1.7+/1.13+ APIs like `revealLeaf()` and `getSettingDefinitions()`).
   - Never include the plugin ID in command `id`s or the plugin name in command `name`s.
   - Never use deprecated `workspace.activeLeaf` — use `workspace.getActiveViewOfType(...)` or `workspace.getLeaf(...)`.
 - **Async Event Handlers & Floating Promises**: Wrap async DOM event listeners in `() => { void (async () => { ... })(); }` and always `await` or explicitly `void` every Promise-returning Obsidian API call (e.g., `await this.app.workspace.revealLeaf(leaf)`) to prevent `@typescript-eslint/no-floating-promises` warnings.
@@ -73,6 +73,7 @@ Every `Pure*` plugin repo must include these required artifacts before its first
 4. Re-run `npm run build` and deploy locally to `/Users/Steve/GitHub/Sandbox` and `/Users/Steve/GitHub/Phoenix`.
 5. Commit, create an exact SemVer tag `X.Y.Z` (no `v` prefix), and push `origin main` and `origin X.Y.Z` to GitHub.
 6. Commit and push the deployed plugin files (`.obsidian/plugins/pure-tasks/{main.js,manifest.json,styles.css}` only — never unrelated vault changes) in both `/Users/Steve/GitHub/Phoenix` and `/Users/Steve/GitHub/Sandbox`.
+7. Finish with the standardized **Release Report** defined in `.agents/skills/release-plugin/SKILL.md` (version/commit/tag table with clickable `manifest.json` links, **Vaults Updated & Pushed** section with Phoenix & Sandbox commit hashes, and a concise static/scanner verification summary).
 
 ## Fix Scanner Issues & Re-Publish Workflow
 
