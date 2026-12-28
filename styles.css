@@ -13826,3 +13826,32 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal, .pt-date-picker-po
     transition: none;
   }
 }
+
+/* ==================== IMMERSIVE FOCUS MODE ==================== */
+body.pt-immersive-mode .workspace-tab-header-container,
+body.pt-immersive-mode .view-header,
+body.pt-immersive-mode .status-bar,
+body.pt-immersive-mode .workspace-ribbon,
+body.pt-immersive-mode .mobile-navbar {
+  display: none;
+}
+
+body.pt-immersive-mode .app-container,
+body.pt-immersive-mode .workspace,
+body.pt-immersive-mode .workspace-split,
+body.pt-immersive-mode .workspace-tabs,
+body.pt-immersive-mode .workspace-tab-container,
+body.pt-immersive-mode .workspace-leaf,
+body.pt-immersive-mode .workspace-leaf-content {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: none;
+}
+
+.pure-tasks-root.is-immersive .pt-header {
+  padding-top: calc(14px + env(safe-area-inset-top, 0px));
+}
+
+.pure-tasks-root.is-immersive .pt-sidebar {
+  padding-top: calc(12px + env(safe-area-inset-top, 0px));
+}

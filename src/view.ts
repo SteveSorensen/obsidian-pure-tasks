@@ -153,6 +153,7 @@ export class PureTasksView extends ItemView {
   private viewMenuOpen = false;
   private viewAdvancedOpen = false;
   private propsDropdownOpen = false;
+  private immersiveMode = false;
   private viewAdvancedTab: "appearance" | "colors" = "appearance";
   private searchQuery = "";
   private searchShowCompleted = false;
@@ -339,7 +340,19 @@ export class PureTasksView extends ItemView {
     return w > 0 ? w <= 720 : window.innerWidth <= 720;
   }
 
+  public setImmersiveMode(enabled: boolean): void {
+    this.immersiveMode = enabled;
+    document.body.toggleClass("pt-immersive-mode", enabled);
+    this.contentEl.toggleClass("is-immersive", enabled);
+  }
+
+  public toggleImmersiveMode(): void {
+    this.setImmersiveMode(!this.immersiveMode);
+    this.render();
+  }
+
   onClose(): Promise<void> {
+    this.setImmersiveMode(false);
     void this.flushPendingCompletions(false);
     this.closeColumnMenu();
     this.pomodoroChromeUnsub?.();
@@ -1800,6 +1813,7 @@ export class PureTasksView extends ItemView {
     const prevDrawerNotesSelEnd = prevDrawerNotes?.selectionEnd ?? null;
     root.empty();
     root.addClass("pure-tasks-root");
+    root.toggleClass("is-immersive", this.immersiveMode);
     let effectiveAccent = "var(--interactive-accent)";
     let effectiveAccentSoft = "color-mix(in srgb, var(--interactive-accent) 12%, transparent)";
     let effectiveAccentOn = "#ffffff";
@@ -3347,11 +3361,11 @@ export class PureTasksView extends ItemView {
     };
 
     const appendFooterBar = (renderLeft: (leftEl: HTMLElement) => void, gearTitle: string) => {
-      // Quick tools icon strip (Pomodoro, Multi-Select, AI) moved cleanly out of header
+      // Quick tools icon strip (Pomodoro, Multi-Select, Focus Mode, AI) moved cleanly out of header
       const showPomo = this.plugin.settings.enablePomodoroModule !== false && !isShoppingView;
       const showSelect = this.filter.kind !== "active";
       const showAi = isAiEnabled(this.plugin.settings);
-      if (showPomo || showSelect || showAi) {
+      {
         const strip = pop.createDiv({ cls: "pt-pop-tool-strip pt-pop-divider" });
         if (showPomo) {
           const snap = this.plugin.pomodoro.getSnapshot();
@@ -3415,6 +3429,19 @@ export class PureTasksView extends ItemView {
             this.render();
           });
         }
+        const focusBtn = strip.createEl("button", {
+          cls: `pt-pop-tool-btn ${this.immersiveMode ? "is-active" : ""}`,
+          attr: {
+            type: "button",
+            title: this.immersiveMode ? "Exit focus mode" : "Focus mode (hide tab bar)",
+            "aria-label": this.immersiveMode ? "Exit focus mode" : "Focus mode",
+          },
+        });
+        setIcon(focusBtn, this.immersiveMode ? "minimize" : "maximize");
+        focusBtn.addEventListener("click", () => {
+          this.viewMenuOpen = false;
+          this.toggleImmersiveMode();
+        });
         if (showAi) {
           const aiBtn = strip.createEl("button", {
             cls: "pt-pop-tool-btn",

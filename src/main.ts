@@ -78,6 +78,15 @@ export default class PureTasksPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "toggle-focus-mode",
+      name: "Toggle immersive focus mode",
+      callback: () => {
+        const view = this.app.workspace.getActiveViewOfType(PureTasksView);
+        if (view) view.toggleImmersiveMode();
+      },
+    });
+
+    this.addCommand({
       id: "toggle-pomodoro",
       name: "Toggle Pomodoro timer",
       callback: () => {
@@ -112,7 +121,14 @@ export default class PureTasksPlugin extends Plugin {
 
     // Add one-click "Open in Pure Tasks" header action on Markdown views
     const attachMdBtns = () => this.attachMarkdownHeaderButtons();
-    this.registerEvent(this.app.workspace.on("active-leaf-change", attachMdBtns));
+    this.registerEvent(
+      this.app.workspace.on("active-leaf-change", (leaf) => {
+        if (!leaf || !(leaf.view instanceof PureTasksView)) {
+          document.body.removeClass("pt-immersive-mode");
+        }
+        attachMdBtns();
+      })
+    );
     this.registerEvent(this.app.workspace.on("file-open", attachMdBtns));
     this.registerEvent(this.app.workspace.on("layout-change", attachMdBtns));
     this.app.workspace.onLayoutReady(() => {
@@ -390,6 +406,7 @@ export default class PureTasksPlugin extends Plugin {
   }
 
   onunload(): void {
+    document.body.removeClass("pt-immersive-mode");
     if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
     this.activePomodoroPopoverCleanup?.();
     this.activePomodoroPopoverCleanup = null;
