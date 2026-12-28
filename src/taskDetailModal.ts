@@ -1283,6 +1283,93 @@ export function attachModalCornerResizer(
   };
 }
 
+class RecurrencePickerModal extends Modal {
+  private refDateISO: string;
+  private currentRule: string | null;
+  private accentColor: string;
+  private drawerState: RepeatDrawerState;
+  private onApply: (rule: string | null) => Promise<void>;
+
+  constructor(
+    app: App,
+    opts: {
+      refDateISO: string;
+      currentRule: string | null;
+      accentColor: string;
+      onApply: (rule: string | null) => Promise<void>;
+    }
+  ) {
+    super(app);
+    this.refDateISO = opts.refDateISO;
+    this.currentRule = opts.currentRule;
+    this.accentColor = opts.accentColor || "#3f4a5a";
+    this.onApply = opts.onApply;
+    this.drawerState = createRepeatDrawerState(this.refDateISO, this.currentRule);
+    this.drawerState.open = true;
+    const preset = detectQuickRepeatPreset(this.currentRule, parseDateISO(this.refDateISO));
+    this.drawerState.customOpen = preset === "custom";
+  }
+
+  onOpen(): void {
+    this.modalEl.addClass("pt-custom-repeat-shell", "pt-rec-mini-modal-shell");
+    this.contentEl.setCssProps({
+      "--pt-accent": this.accentColor,
+      "--pt-accent-soft": `color-mix(in srgb, ${this.accentColor} 12%, transparent)`,
+    });
+    this.render();
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+
+  private render(): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass("pt-rec-mini-modal");
+
+    const header = contentEl.createDiv({ cls: "pt-rec-mini-head" });
+    const iconWrap = header.createSpan({ cls: "pt-rec-mini-head-ico", attr: { "aria-hidden": "true" } });
+    setIcon(iconWrap, "repeat-2");
+    const titleGroup = header.createDiv({ cls: "pt-rec-mini-head-copy" });
+    titleGroup.createDiv({ cls: "pt-rec-mini-title", text: "Repeat" });
+    const refHuman = formatHumanDate(this.refDateISO);
+    const refShort = formatShortPresetDate(this.refDateISO);
+    const subText = refHuman === refShort ? `Based on ${refShort}` : `Based on ${refHuman} · ${refShort}`;
+    titleGroup.createDiv({ cls: "pt-rec-mini-sub", text: subText });
+
+    const body = contentEl.createDiv({ cls: "pt-rec-mini-body" });
+    renderRepeatDrawer({
+      parent: body,
+      refDateISO: this.refDateISO,
+      currentRule: this.currentRule,
+      drawerState: this.drawerState,
+      onApplyRule: (rule) => {
+        void (async () => {
+          await this.onApply(rule);
+          this.close();
+        })();
+      },
+      onRerender: () => this.render(),
+    });
+
+    if (this.currentRule && !this.drawerState.customOpen) {
+      const footer = contentEl.createDiv({ cls: "pt-rec-mini-footer" });
+      const clearBtn = footer.createEl("button", {
+        cls: "pt-rep-clear-btn pt-rec-mini-clear-btn",
+        text: "Remove Repeat",
+        attr: { type: "button" },
+      });
+      clearBtn.addEventListener("click", () => {
+        void (async () => {
+          await this.onApply(null);
+          this.close();
+        })();
+      });
+    }
+  }
+}
+
 export class TaskDetailModal extends Modal {
   private plugin: PureTasksPlugin;
   private taskPath: string;
@@ -1340,12 +1427,15 @@ export class TaskDetailModal extends Modal {
     this.modalEl.addClass("pt-detail-modal-shell");
     this.resizeCleanup = attachModalCornerResizer(this.modalEl, { minWidth: 540, minHeight: 360 });
     const accent = this.plugin.settings.accentColor || "#3f4a5a";
-    this.contentEl.style.setProperty("--pt-accent", accent);
-    this.contentEl.style.setProperty("--pt-accent-soft", `color-mix(in srgb, ${accent} 12%, transparent)`);
+    const cssProps: Record<string, string> = {
+      "--pt-accent": accent,
+      "--pt-accent-soft": `color-mix(in srgb, ${accent} 12%, transparent)`,
+    };
     const pColors = this.plugin.settings.priorityColors || DEFAULT_PRIORITY_COLORS;
     for (const lvl of [0, 1, 2, 3, 4] as PriorityLevel[]) {
-      this.contentEl.style.setProperty(`--pt-prio-${lvl}`, pColors[lvl] || DEFAULT_PRIORITY_COLORS[lvl]);
+      cssProps[`--pt-prio-${lvl}`] = pColors[lvl] || DEFAULT_PRIORITY_COLORS[lvl];
     }
+    this.contentEl.setCssProps(cssProps);
     this.render();
     void this.loadNoteBody();
   }
@@ -1429,6 +1519,7 @@ export class TaskDetailModal extends Modal {
     this.mdComponent.load();
 
     const { contentEl } = this;
+    const prevGridScroll = contentEl.querySelector(".pt-detail-grid")?.scrollTop ?? 0;
     const prevLeftScroll = contentEl.querySelector(".pt-detail-left")?.scrollTop ?? 0;
     const prevRightScroll = contentEl.querySelector(".pt-detail-right")?.scrollTop ?? 0;
     contentEl.empty();
@@ -1443,7 +1534,7 @@ export class TaskDetailModal extends Modal {
     const crumbIco = crumb.createSpan({ cls: "pt-detail-crumb-ico" });
     setIcon(crumbIco, currentProj?.icon || (currentProj?.isInbox ? "inbox" : "hash"));
     if (currentProj && !this.plugin.settings.monochromeSidebar) {
-      crumbIco.style.color = currentProj.color;
+      crumbIco.setCssProps({ color: currentProj.color });
     }
     crumb.createSpan({ text: task.projectName });
     if (task.section) {
@@ -1590,9 +1681,11 @@ export class TaskDetailModal extends Modal {
     const subWrap = leftPane.createDiv({ cls: "pt-detail-subtasks" });
     if (task.subtasks.length > 0) {
       const doneCount = task.subtasks.filter((s) => s.completed).length;
-      subWrap.createDiv({
-        cls: "pt-detail-sub-head",
-        text: `Sub-tasks (${doneCount}/${task.subtasks.length})`,
+      const subHeadRow = subWrap.createDiv({ cls: "pt-detail-section-head" });
+      subHeadRow.createSpan({ cls: "pt-detail-sub-head", text: "Sub-tasks" });
+      subHeadRow.createSpan({
+        cls: "pt-detail-sub-count",
+        text: `${doneCount}/${task.subtasks.length}`,
       });
       let lastHeading: string | undefined = undefined;
       for (const sub of task.subtasks) {
@@ -1829,13 +1922,18 @@ export class TaskDetailModal extends Modal {
       const noteArea = noteWrap.createEl("textarea", {
         cls: "pt-detail-note-box",
         attr: {
-          rows: "8",
+          rows: "5",
           placeholder: "Add notes, links, or a description...",
         },
       });
       noteArea.value = this.noteBody;
+      const autoSizeNote = () => {
+        noteArea.setCssProps({ height: "auto" });
+        noteArea.setCssProps({ height: `${Math.max(120, noteArea.scrollHeight)}px` });
+      };
       noteArea.addEventListener("input", () => {
         this.noteBody = noteArea.value;
+        autoSizeNote();
       });
       doneBtn.addEventListener("mousedown", (e) => {
         e.preventDefault();
@@ -1851,7 +1949,10 @@ export class TaskDetailModal extends Modal {
           void saveNotesAndExit(noteArea.value);
         }
       });
-      window.setTimeout(() => noteArea.focus(), 10);
+      window.setTimeout(() => {
+        autoSizeNote();
+        noteArea.focus();
+      }, 10);
     } else {
       const editBtn = noteHeadActs.createEl("button", {
         cls: "pt-mini-btn",
@@ -1892,17 +1993,19 @@ export class TaskDetailModal extends Modal {
       }
     }
 
-    // --- RIGHT SIDEBAR: Project, Type, Date, Priority, Tags ---
+    // --- RIGHT SIDEBAR: Project, Section, Date & Repeat, Status, Priority, Tags ---
     // 1. Project
     const projField = rightPane.createDiv({ cls: "pt-detail-field" });
     projField.createDiv({ cls: "pt-detail-label", text: "Project" });
-    const projBtn = projField.createEl("button", { cls: "pt-detail-row-btn" });
+    const projBtn = projField.createEl("button", { cls: "pt-detail-row-btn", attr: { type: "button" } });
     const pIco = projBtn.createSpan({ cls: "pt-detail-row-ico" });
     setIcon(pIco, currentProj?.icon || (currentProj?.isInbox ? "inbox" : "hash"));
     if (currentProj && !this.plugin.settings.monochromeSidebar) {
-      pIco.style.color = currentProj.color;
+      pIco.setCssProps({ color: currentProj.color });
     }
-    projBtn.createSpan({ text: task.projectName });
+    projBtn.createSpan({ cls: "pt-detail-row-val", text: task.projectName });
+    const pChev = projBtn.createSpan({ cls: "pt-detail-row-chev", attr: { "aria-hidden": "true" } });
+    setIcon(pChev, "chevron-right");
     projBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       this.activeTagsPopoverCleanup?.();
@@ -1977,13 +2080,15 @@ export class TaskDetailModal extends Modal {
       tInput.addEventListener("blur", () => { void saveT(); });
       window.setTimeout(() => tInput.focus(), 10);
     } else {
-      const typeBtn = typeField.createEl("button", { cls: "pt-detail-row-btn" });
+      const typeBtn = typeField.createEl("button", { cls: "pt-detail-row-btn", attr: { type: "button" } });
       const tIco = typeBtn.createSpan({ cls: "pt-detail-row-ico" });
       setIcon(tIco, "layers");
       typeBtn.createSpan({
-        cls: task.section ? "" : "pt-detail-muted",
+        cls: `pt-detail-row-val ${task.section ? "" : "pt-detail-muted"}`,
         text: task.section || "None",
       });
+      const tChev = typeBtn.createSpan({ cls: "pt-detail-row-chev", attr: { "aria-hidden": "true" } });
+      setIcon(tChev, "chevron-right");
       typeBtn.addEventListener("click", (e) => {
         const menu = new Menu();
         const typeSet = new Set<string>();
@@ -2012,14 +2117,14 @@ export class TaskDetailModal extends Modal {
         }
         if (sortedTypes.length > 0) menu.addSeparator();
         menu.addItem((item) =>
-          item.setTitle("Add new section...").setIcon("plus").onClick(() => {
+          item.setTitle("Add New Section...").setIcon("plus").onClick(() => {
             this.addingType = true;
             this.render();
           })
         );
         if (task.section) {
           menu.addItem((item) =>
-            item.setTitle("Clear section").setIcon("x-circle").onClick(() => { void (async () => {
+            item.setTitle("Clear Section").setIcon("x-circle").onClick(() => { void (async () => {
               await updateTaskType(this.app, task, null);
               await this.reloadTask();
             })(); })
@@ -2029,14 +2134,15 @@ export class TaskDetailModal extends Modal {
       });
     }
 
-    // 3. Date (expands into Todoist-style picker)
-    const dateField = rightPane.createDiv({ cls: "pt-detail-field" });
+    // 3. Date & Recurrence (expands into Todoist-style picker; clickable Recurrence pill opens mini-modal)
+    const dateField = rightPane.createDiv({ cls: "pt-detail-field pt-detail-field-wide" });
     dateField.createDiv({ cls: "pt-detail-label", text: "Date" });
     const today = todayISO();
     const isOverdue = !task.completed && task.dueDate !== null && task.dueDate < today;
     const isToday = !task.completed && task.dueDate === today;
     const dateBtn = dateField.createEl("button", {
-      cls: `pt-detail-row-btn ${this.datePickerOpen ? "is-open" : ""}`,
+      cls: `pt-detail-row-btn pt-detail-date-btn ${this.datePickerOpen ? "is-open" : ""}`,
+      attr: { type: "button", "aria-expanded": this.datePickerOpen ? "true" : "false" },
     });
     const dIco = dateBtn.createSpan({
       cls: `pt-detail-row-ico ${isOverdue ? "pt-meta-overdue" : isToday ? "pt-meta-today" : ""}`,
@@ -2048,13 +2154,14 @@ export class TaskDetailModal extends Modal {
         : formatHumanDate(task.dueDate)
       : "No Date";
     dateBtn.createSpan({
-      cls: task.dueDate ? (isOverdue ? "pt-meta-overdue" : isToday ? "pt-meta-today" : "") : "pt-detail-muted",
+      cls: `pt-detail-row-val ${task.dueDate ? (isOverdue ? "pt-meta-overdue" : isToday ? "pt-meta-today" : "") : "pt-detail-muted"}`,
       text: dateText,
     });
-    if (task.recurrence) {
-      const rIco = dateBtn.createSpan({ cls: "pt-detail-rec-ico" });
-      setIcon(rIco, "repeat-2");
-    }
+    const dChev = dateBtn.createSpan({
+      cls: `pt-detail-row-chev pt-detail-date-chev ${this.datePickerOpen ? "is-open" : ""}`,
+      attr: { "aria-hidden": "true" },
+    });
+    setIcon(dChev, "chevron-down");
     dateBtn.addEventListener("click", () => {
       this.datePickerOpen = !this.datePickerOpen;
       if (this.datePickerOpen && task.dueDate) {
@@ -2065,6 +2172,38 @@ export class TaskDetailModal extends Modal {
       this.render();
     });
 
+    if (task.recurrence) {
+      const recPattern = normalizeRecurrenceLabel(task.recurrence);
+      const recBtn = dateField.createEl("button", {
+        cls: "pt-detail-rec-btn",
+        attr: {
+          type: "button",
+          title: `Repeats ${recPattern} (click to change)`,
+          "aria-label": `Repeats ${recPattern}. Change recurrence`,
+        },
+      });
+      const rIco = recBtn.createSpan({ cls: "pt-detail-rec-ico", attr: { "aria-hidden": "true" } });
+      setIcon(rIco, "repeat-2");
+      recBtn.createSpan({ cls: "pt-detail-rec-pattern", text: recPattern });
+      const rChev = recBtn.createSpan({ cls: "pt-detail-row-chev", attr: { "aria-hidden": "true" } });
+      setIcon(rChev, "chevron-right");
+      recBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        new RecurrencePickerModal(this.app, {
+          refDateISO: task.dueDate || today,
+          currentRule: task.recurrence,
+          accentColor: this.plugin.settings.accentColor || "#3f4a5a",
+          onApply: async (nextRule) => {
+            await updateTaskSchedule(this.app, task, {
+              dueDate: nextRule ? (task.dueDate || today) : task.dueDate,
+              recurrence: nextRule,
+            });
+            await this.reloadTask();
+          },
+        }).open();
+      });
+    }
+
     if (this.datePickerOpen) {
       this.renderDatePicker(dateField);
     }
@@ -2072,10 +2211,12 @@ export class TaskDetailModal extends Modal {
     // 3b. Status (Todo / In Progress / Done / Canceled)
     const statusField = rightPane.createDiv({ cls: "pt-detail-field" });
     statusField.createDiv({ cls: "pt-detail-label", text: "Status" });
-    const statusBtn = statusField.createEl("button", { cls: "pt-detail-row-btn" });
+    const statusBtn = statusField.createEl("button", { cls: "pt-detail-row-btn", attr: { type: "button" } });
     const statusDot = statusBtn.createSpan({ cls: "pt-status-dot" });
-    statusDot.style.backgroundColor = STATUS_COLORS[task.status] || STATUS_COLORS.Todo;
-    statusBtn.createSpan({ text: task.status || "Todo" });
+    statusDot.setCssProps({ "background-color": STATUS_COLORS[task.status] || STATUS_COLORS.Todo });
+    statusBtn.createSpan({ cls: "pt-detail-row-val", text: task.status || "Todo" });
+    const stChev = statusBtn.createSpan({ cls: "pt-detail-row-chev", attr: { "aria-hidden": "true" } });
+    setIcon(stChev, "chevron-right");
     statusBtn.addEventListener("click", (e) => {
       const menu = new Menu();
       for (const st of TASK_STATUSES) {
@@ -2096,15 +2237,17 @@ export class TaskDetailModal extends Modal {
     // 4. Priority (0 - 4 with colored circle, or empty if unset)
     const prioField = rightPane.createDiv({ cls: "pt-detail-field" });
     prioField.createDiv({ cls: "pt-detail-label", text: "Priority" });
-    const prioBtn = prioField.createEl("button", { cls: "pt-detail-row-btn" });
+    const prioBtn = prioField.createEl("button", { cls: "pt-detail-row-btn", attr: { type: "button" } });
     const prioDot = prioBtn.createSpan({
       cls: `pt-detail-prio-dot ${task.hasPriority ? `pt-check-p${task.priority}` : "pt-check-p0"}`,
     });
     prioDot.setText("");
     prioBtn.createSpan({
-      cls: task.hasPriority ? "" : "pt-detail-placeholder",
+      cls: `pt-detail-row-val ${task.hasPriority ? "" : "pt-detail-muted"}`,
       text: task.hasPriority ? PRIORITY_LABELS[task.priority] : "None",
     });
+    const prChev = prioBtn.createSpan({ cls: "pt-detail-row-chev", attr: { "aria-hidden": "true" } });
+    setIcon(prChev, "chevron-right");
     prioBtn.addEventListener("click", (e) => {
       const menu = new Menu();
       for (const lvl of [4, 3, 2, 1, 0] as PriorityLevel[]) {
@@ -2123,7 +2266,7 @@ export class TaskDetailModal extends Modal {
         menu.addSeparator();
         menu.addItem((item) =>
           item
-            .setTitle("Clear priority")
+            .setTitle("Clear Priority")
             .setIcon("x")
             .onClick(() => { void (async () => {
               await updateTaskPriority(this.app, task, null);
@@ -2135,7 +2278,7 @@ export class TaskDetailModal extends Modal {
     });
 
     // 5. Tags (YAML tags property)
-    const tagField = rightPane.createDiv({ cls: "pt-detail-field" });
+    const tagField = rightPane.createDiv({ cls: "pt-detail-field pt-detail-field-wide" });
     const tagHead = tagField.createDiv({ cls: "pt-detail-label-row" });
     tagHead.createSpan({ cls: "pt-detail-label", text: "Tags" });
     const tagHeadActs = tagHead.createDiv({ cls: "pt-detail-tag-head-acts" });
@@ -2171,19 +2314,15 @@ export class TaskDetailModal extends Modal {
         }
       })(); });
     }
-    const addTagIconBtn = tagHeadActs.createEl("button", {
-      cls: "pt-mini-btn",
-      attr: { title: "Add or toggle tags", "aria-label": "Add or toggle tags" },
-    });
-    setIcon(addTagIconBtn, "plus");
-    addTagIconBtn.addEventListener("click", (e) => {
+
+    const openTagsPicker = (e: MouseEvent, triggerEl: HTMLElement) => {
       e.stopPropagation();
       this.activeTagsPopoverCleanup?.();
       const pureTasksTags = Array.from(new Set(this.allTasks.flatMap((t) => t.tags))).sort((a, b) => a.localeCompare(b));
       let currentTags = [...task.tags];
 
       this.activeTagsPopoverCleanup = openTagsPopover({
-        triggerEl: addTagIconBtn,
+        triggerEl,
         clientX: e.clientX,
         clientY: e.clientY,
         accentColor: this.plugin.settings.accentColor || "#3f4a5a",
@@ -2215,22 +2354,40 @@ export class TaskDetailModal extends Modal {
           this.activeTagsPopoverCleanup = null;
         },
       });
-    });
+    };
 
-    const tagList = tagField.createDiv({ cls: "pt-detail-tags" });
-    for (const tag of task.tags) {
-      const chip = tagList.createSpan({ cls: "pt-tag-chip" });
-      chip.createSpan({ text: tag });
-      const rm = chip.createEl("button", {
-        cls: "pt-tag-rm",
-        text: "×",
-        attr: { title: `Remove ${tag}`, "aria-label": `Remove ${tag}` },
+    const addTagIconBtn = tagHeadActs.createEl("button", {
+      cls: "pt-mini-btn",
+      attr: { title: "Add or toggle tags", "aria-label": "Add or toggle tags" },
+    });
+    setIcon(addTagIconBtn, "plus");
+    addTagIconBtn.addEventListener("click", (e) => openTagsPicker(e, addTagIconBtn));
+
+    if (task.tags.length > 0) {
+      const tagList = tagField.createDiv({ cls: "pt-detail-tags" });
+      for (const tag of task.tags) {
+        const chip = tagList.createSpan({ cls: "pt-tag-chip" });
+        chip.createSpan({ text: tag });
+        const rm = chip.createEl("button", {
+          cls: "pt-tag-rm",
+          text: "×",
+          attr: { title: `Remove ${tag}`, "aria-label": `Remove ${tag}` },
+        });
+        rm.addEventListener("click", () => { void (async () => {
+          const nextTags = task.tags.filter((x) => x !== tag);
+          await updateTaskTags(this.app, task, nextTags);
+          await this.reloadTask();
+        })(); });
+      }
+    } else {
+      const emptyTagBtn = tagField.createEl("button", {
+        cls: "pt-detail-row-btn pt-detail-empty-tags-btn",
+        attr: { type: "button" },
       });
-      rm.addEventListener("click", () => { void (async () => {
-        const nextTags = task.tags.filter((x) => x !== tag);
-        await updateTaskTags(this.app, task, nextTags);
-        await this.reloadTask();
-      })(); });
+      const tagIco = emptyTagBtn.createSpan({ cls: "pt-detail-row-ico" });
+      setIcon(tagIco, "tag");
+      emptyTagBtn.createSpan({ cls: "pt-detail-row-val pt-detail-muted", text: "Add tags" });
+      emptyTagBtn.addEventListener("click", (e) => openTagsPicker(e, emptyTagBtn));
     }
 
     if (this.aiTagLoading) {
@@ -2263,6 +2420,7 @@ export class TaskDetailModal extends Modal {
       }
     }
 
+    grid.scrollTop = prevGridScroll;
     leftPane.scrollTop = prevLeftScroll;
     rightPane.scrollTop = prevRightScroll;
     if (this.datePickerOpen && this.repeatDrawer.open) {
@@ -2327,7 +2485,7 @@ export class TaskDetailModal extends Modal {
       const btn = presetsWrap.createEl("button", { cls: "pt-dp-preset" });
       const ico = btn.createSpan({ cls: "pt-dp-preset-ico" });
       setIcon(ico, p.icon);
-      ico.style.color = p.color;
+      ico.setCssProps({ color: p.color });
       btn.createSpan({ cls: "pt-dp-preset-label", text: p.label });
       if (p.sub) btn.createSpan({ cls: "pt-dp-preset-sub", text: p.sub });
       btn.addEventListener("click", () => { void (async () => {

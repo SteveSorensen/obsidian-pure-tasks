@@ -7393,13 +7393,56 @@ export class PureTasksView extends ItemView {
     const rowMain = content.createDiv({ cls: "pt-row-main" });
     rowMain.createDiv({ cls: "pt-row-title is-clickable", text: task.title });
 
-    const meta = rowMain.createDiv({ cls: "pt-row-projected-meta" });
-    if (task.projectName) {
-      const loc = task.section ? `${task.projectName} · ${task.section}` : task.projectName;
-      meta.createSpan({ cls: "pt-row-projected-loc", text: loc });
-    }
-    if (recLabel) {
-      meta.createSpan({ cls: "pt-row-projected-rec", text: recLabel });
+    const visibleProps = this.visibleProperties;
+    const wantSubtasks = visibleProps.includes("subtasks");
+    const wantTags = visibleProps.includes("tags");
+    const wantProject = visibleProps.includes("project");
+    const wantType = visibleProps.includes("section");
+    const wantStatus = visibleProps.includes("status");
+    const wantPriority = visibleProps.includes("priority");
+    const wantDate = visibleProps.includes("date");
+
+    const showSubtasks = wantSubtasks && task.subtasks.length > 0;
+    const showTags = wantTags && task.tags.length > 0;
+    const locParts: string[] = [];
+    if (wantProject && task.projectName) locParts.push(task.projectName);
+    if (wantType && task.section) locParts.push(task.section);
+    const showLoc = locParts.length > 0;
+    const showStatus = wantStatus && Boolean(task.status);
+    const showPriority = wantPriority && Boolean(task.hasPriority);
+    const dateLabel = recLabel || (projectedDate ? formatHumanDate(projectedDate) : "");
+    const showDate = wantDate && Boolean(dateLabel);
+
+    if (showSubtasks || showTags || showLoc || showStatus || showPriority || showDate) {
+      const meta = rowMain.createDiv({ cls: "pt-row-projected-meta" });
+      if (showSubtasks) {
+        const subEl = meta.createSpan({ cls: "pt-row-projected-subtasks" });
+        const subIco = subEl.createSpan({ cls: "pt-pill-ico" });
+        setIcon(subIco, "list-checks");
+        subEl.createSpan({ text: `0/${task.subtasks.length}` });
+      }
+      if (showTags) {
+        const tagsWrap = meta.createSpan({ cls: "pt-row-projected-tags" });
+        for (const tg of task.tags) {
+          tagsWrap.createSpan({ cls: "pt-board-tag-pill", text: tg });
+        }
+      }
+      if (showLoc) {
+        meta.createSpan({ cls: "pt-row-projected-loc", text: locParts.join(" · ") });
+      }
+      if (showStatus) {
+        const stEl = meta.createSpan({ cls: "pt-row-projected-status", text: task.status });
+        stEl.setCssProps({ "--pt-prop-color": STATUS_COLORS[task.status] });
+      }
+      if (showPriority) {
+        meta.createSpan({
+          cls: `pt-row-projected-prio is-prio-${task.priority}`,
+          text: PRIORITY_LABELS[task.priority],
+        });
+      }
+      if (showDate) {
+        meta.createSpan({ cls: "pt-row-projected-rec", text: dateLabel });
+      }
     }
   }
 
