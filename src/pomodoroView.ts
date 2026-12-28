@@ -505,7 +505,8 @@ export function openPomodoroPopover(opts: {
   pop.addEventListener("mousedown", (ev) => ev.stopPropagation());
   pop.addEventListener("click", (ev) => ev.stopPropagation());
 
-  const rect = opts.triggerEl?.getBoundingClientRect();
+  const rawRect = opts.triggerEl?.getBoundingClientRect();
+  const rect = rawRect && (rawRect.width > 0 || rawRect.height > 0) ? rawRect : null;
   pop.setCssProps({
     "--pt-col-pop-left": `${Math.round(rect ? rect.left : opts.clientX)}px`,
     "--pt-col-pop-top": `${Math.round(rect ? rect.bottom + 8 : opts.clientY + 8)}px`,

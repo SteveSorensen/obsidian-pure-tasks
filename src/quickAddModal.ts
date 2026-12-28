@@ -92,7 +92,7 @@ export function openProjectTypePopover(opts: {
     if (closed) return;
     closed = true;
     document.removeEventListener("mousedown", onOutside);
-    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("keydown", onKey, true);
     pop.remove();
   };
 
@@ -395,8 +395,10 @@ export function openProjectTypePopover(opts: {
   };
   const onKey = (ev: KeyboardEvent) => {
     if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
       if (addingSubForFolder || addingProject) {
-        ev.stopPropagation();
         addingSubForFolder = null;
         addingProject = false;
         renderList();
@@ -404,13 +406,15 @@ export function openProjectTypePopover(opts: {
         filterInput.focus();
         return;
       }
-      ev.stopPropagation();
       cleanup();
     }
   };
+  // Attach Escape capture immediately on window so batched click+Escape peels off
+  // only this popover and never leaks through to an enclosing Obsidian Modal.
+  window.addEventListener("keydown", onKey, true);
   window.setTimeout(() => {
+    if (closed) return;
     document.addEventListener("mousedown", onOutside);
-    document.addEventListener("keydown", onKey);
     filterInput.focus();
   }, 0);
 
@@ -491,7 +495,7 @@ export function openTagsPopover(opts: {
     if (closed) return;
     closed = true;
     document.removeEventListener("mousedown", onOutside);
-    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("keydown", onKey, true);
     pop.remove();
     opts.onClose?.();
   };
@@ -668,13 +672,16 @@ export function openTagsPopover(opts: {
   };
   const onKey = (ev: KeyboardEvent) => {
     if (ev.key === "Escape") {
+      ev.preventDefault();
       ev.stopPropagation();
+      ev.stopImmediatePropagation();
       cleanup();
     }
   };
+  window.addEventListener("keydown", onKey, true);
   window.setTimeout(() => {
+    if (closed) return;
     document.addEventListener("mousedown", onOutside);
-    document.addEventListener("keydown", onKey);
     filterInput.focus();
   }, 0);
 

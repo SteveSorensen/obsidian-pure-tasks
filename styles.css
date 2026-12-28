@@ -758,8 +758,10 @@ body.is-mobile .modal-container .modal button.pt-header-icon-btn svg {
   top: 40px;
   right: 0;
   width: 296px;
-  max-height: 80vh;
+  max-height: 82vh;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb-bg, rgba(128, 128, 128, 0.35)) transparent;
   background: var(--pt-surface-elevated);
   border: 1px solid var(--pt-border-hairline);
   border-radius: var(--pt-radius-lg);
@@ -856,7 +858,7 @@ body.is-mobile .modal-container .modal button.pt-header-icon-btn svg {
 .pt-pop-prio-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn{
@@ -895,7 +897,7 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
   overflow: hidden;
 }
 
-:is(.pure-tasks-root, .modal-container .modal) input[type="color"].pt-color-overlay-input {
+:is(.pure-tasks-root, .modal-container .modal, .pt-pomo-popover) input[type="color"].pt-color-overlay-input {
   position: absolute;
   inset: 0;
   width: 100%;

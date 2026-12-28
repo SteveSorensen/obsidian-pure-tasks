@@ -3369,10 +3369,10 @@ export class PureTasksView extends ItemView {
           setIcon(pomoBtn, "timer");
           pomoBtn.addEventListener("click", (e) => {
             e.stopPropagation();
-            const anchorBtn =
-              this.containerEl.querySelector<HTMLElement>(".pt-view-btn") ?? pomoBtn;
             this.viewMenuOpen = false;
             this.render();
+            const anchorBtn =
+              this.containerEl.querySelector<HTMLElement>(".pt-view-btn") ?? null;
             this.plugin.togglePomodoroPopover(anchorBtn, e.clientX, e.clientY, {
               initialMode: "timer",
             });
