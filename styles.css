@@ -244,9 +244,9 @@
   width: var(--pt-sidebar-w, 248px);
   min-width: var(--pt-sidebar-w, 248px);
   background: var(--pt-surface-sidebar);
-  border-top: 1px solid color-mix(in srgb, var(--background-modifier-border) 58%, transparent);
+  border-top: none;
   border-right: 1px solid color-mix(in srgb, var(--background-modifier-border) 58%, transparent);
-  border-top-right-radius: var(--pt-radius-lg);
+  border-radius: 0;
   padding: 16px 18px 18px 12px;
   overflow-y: auto;
   display: flex;
@@ -255,9 +255,13 @@
   transition: width 180ms var(--pt-ease), min-width 180ms var(--pt-ease), padding 180ms var(--pt-ease), opacity 140ms var(--pt-ease);
 }
 
+.pt-sidebar.is-collapsing {
+  opacity: 0.45;
+}
+
 .pt-sidebar-resizer {
   position: absolute;
-  top: 52px;
+  top: 0;
   bottom: 0;
   left: calc(var(--pt-sidebar-w, 248px) - 5px);
   width: 10px;
@@ -266,21 +270,47 @@
   touch-action: none;
 }
 
+body.is-mobile .pt-sidebar-resizer {
+  left: calc(var(--pt-sidebar-w, 248px) - 8px);
+  width: 16px;
+}
+
+.pt-sidebar-resizer::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: var(--text-faint);
+  opacity: 0;
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
+
 .pt-sidebar-resizer::after {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 4px;
+  left: 50%;
   width: 2px;
+  transform: translateX(-50%);
   border-radius: 2px;
   background: transparent;
   transition: background-color 140ms ease;
 }
 
+.pt-sidebar-resizer:hover::before,
+.pt-sidebar-resizer.is-resizing::before {
+  opacity: 0.72;
+  background: var(--pt-accent, #3f4a5a);
+}
+
 .pt-sidebar-resizer:hover::after,
 .pt-sidebar-resizer.is-resizing::after {
-  background: var(--pt-accent, #3f4a5a);
+  background: color-mix(in srgb, var(--pt-accent, #3f4a5a) 45%, transparent);
 }
 
 .pt-shell.is-sidebar-collapsed .pt-sidebar-resizer {
@@ -10432,7 +10462,7 @@ body.is-mobile .pt-modal button.pt-task-suggest-clone {
 /* Seam drag resizer (mirrors .pt-sidebar-resizer) */
 .pure-tasks-root .pt-pantry-resizer {
   position: absolute;
-  top: 44px;
+  top: 0;
   bottom: 0;
   left: calc(var(--pt-pantry-rail-w, clamp(216px, 24vw, 256px)) - 5px);
   width: 10px;
@@ -10441,21 +10471,51 @@ body.is-mobile .pt-modal button.pt-task-suggest-clone {
   touch-action: none;
 }
 
+body.is-mobile .pure-tasks-root .pt-pantry-resizer {
+  left: calc(var(--pt-pantry-rail-w, clamp(216px, 24vw, 256px)) - 8px);
+  width: 16px;
+}
+
+.pure-tasks-root .pt-pantry-resizer::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: var(--text-faint);
+  opacity: 0;
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
+
 .pure-tasks-root .pt-pantry-resizer::after {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 4px;
+  left: 50%;
   width: 2px;
+  transform: translateX(-50%);
   border-radius: 2px;
   background: transparent;
   transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.pure-tasks-root .pt-pantry-resizer:hover::before,
+.pure-tasks-root .pt-pantry-resizer.is-resizing::before {
+  opacity: 0.72;
+  background: var(--pt-accent, #3f4a5a);
+}
+
 .pure-tasks-root .pt-pantry-resizer:hover::after,
 .pure-tasks-root .pt-pantry-resizer.is-resizing::after {
-  background: var(--pt-accent, #3f4a5a);
+  background: color-mix(in srgb, var(--pt-accent, #3f4a5a) 45%, transparent);
+}
+
+.pure-tasks-root .pt-pantry-rail.is-collapsing {
+  opacity: 0.45;
 }
 
 /* Circular seam collapse toggle (mirrors .pt-sidebar-edge-toggle) */
@@ -13854,4 +13914,12 @@ body.pt-immersive-mode .workspace-leaf-content {
 
 .pure-tasks-root.is-immersive .pt-sidebar {
   padding-top: calc(12px + env(safe-area-inset-top, 0px));
+}
+
+body.mod-macos.pt-immersive-mode:not(.is-fullscreen) .pure-tasks-root.is-immersive .pt-sidebar {
+  padding-top: 44px;
+}
+
+body.mod-macos.pt-immersive-mode:not(.is-fullscreen) .pure-tasks-root.is-immersive .pt-shell.is-sidebar-collapsed .pt-header {
+  padding-top: 40px;
 }

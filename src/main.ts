@@ -1,6 +1,6 @@
 import { MarkdownView, Menu, Plugin, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
 import { DEFAULT_POMODORO_SETTINGS, DEFAULT_SETTINGS, PickerPreferences, PomodoroFaceId, PomodoroSettings, PureTasksSettings, WheelPaletteId } from "./types";
-import { PureTasksView, VIEW_TYPE_PURE_TASKS } from "./view";
+import { PureTasksView, VIEW_TYPE_PURE_TASKS, setNativeStatusBarHidden } from "./view";
 import { PureTasksSettingTab } from "./settings";
 import { QuickAddModal } from "./quickAddModal";
 import { loadVaultData, migrateTypeToSectionFrontmatter, recordSubtaskCompletionChanges, toggleTaskComplete } from "./parser";
@@ -124,7 +124,10 @@ export default class PureTasksPlugin extends Plugin {
     this.registerEvent(
       this.app.workspace.on("active-leaf-change", (leaf) => {
         if (!leaf || !(leaf.view instanceof PureTasksView)) {
-          document.body.removeClass("pt-immersive-mode");
+          if (document.body.hasClass("pt-immersive-mode")) {
+            document.body.removeClass("pt-immersive-mode");
+            setNativeStatusBarHidden(false);
+          }
         }
         attachMdBtns();
       })
@@ -406,7 +409,10 @@ export default class PureTasksPlugin extends Plugin {
   }
 
   onunload(): void {
-    document.body.removeClass("pt-immersive-mode");
+    if (document.body.hasClass("pt-immersive-mode")) {
+      document.body.removeClass("pt-immersive-mode");
+      setNativeStatusBarHidden(false);
+    }
     if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
     this.activePomodoroPopoverCleanup?.();
     this.activePomodoroPopoverCleanup = null;

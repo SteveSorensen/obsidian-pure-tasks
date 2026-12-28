@@ -2719,25 +2719,36 @@ function renderPantryMode(
 
     const rail = split.createDiv({ cls: "pt-pantry-rail" });
 
-    // Drag handle along the aisle column seam (double-click to reset)
+    // Drag handle along the aisle column seam (drag left to hide, double-click to reset)
     const railResizer = split.createDiv({
       cls: "pt-pantry-resizer",
-      attr: { title: "Drag to resize aisle column (double-click to reset)" },
+      attr: { title: "Drag to resize aisle column (drag left to hide, double-click to reset)" },
     });
     railResizer.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || plugin.settings.pantryRailCollapsed) return;
+      if ((e.pointerType !== "touch" && e.button !== 0) || plugin.settings.pantryRailCollapsed) return;
       e.preventDefault();
       e.stopPropagation();
+      try {
+        railResizer.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
       const startX = e.clientX;
-      const startW = rail.getBoundingClientRect().width || 224;
+      const startW = rail.getBoundingClientRect().width || plugin.settings.pantryRailWidth || 224;
       let latestW = Math.round(startW);
+      let willCollapse = false;
       split.addClass("is-resizing-rail");
       railResizer.addClass("is-resizing");
 
       const onMove = (ev: PointerEvent) => {
-        const nextW = Math.max(160, Math.min(380, Math.round(startW + (ev.clientX - startX))));
-        latestW = nextW;
-        split.setCssProps({ "--pt-pantry-rail-w": `${nextW}px` });
+        const rawW = Math.round(startW + (ev.clientX - startX));
+        willCollapse = rawW < 105;
+        rail.toggleClass("is-collapsing", willCollapse);
+        const clampedW = Math.max(150, Math.min(380, rawW));
+        if (!willCollapse) {
+          latestW = clampedW;
+        }
+        split.setCssProps({ "--pt-pantry-rail-w": `${willCollapse ? Math.max(68, rawW) : clampedW}px` });
       };
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
@@ -2745,6 +2756,14 @@ function renderPantryMode(
         window.removeEventListener("pointercancel", onUp);
         split.removeClass("is-resizing-rail");
         railResizer.removeClass("is-resizing");
+        rail.removeClass("is-collapsing");
+        if (willCollapse) {
+          split.setCssProps({ "--pt-pantry-rail-w": `${latestW}px` });
+          plugin.settings.pantryRailCollapsed = true;
+          void plugin.saveSettings();
+          onRerender();
+          return;
+        }
         plugin.settings.pantryRailWidth = latestW;
         void plugin.saveSettings();
       };
@@ -2758,23 +2777,6 @@ function renderPantryMode(
       plugin.settings.pantryRailWidth = undefined;
       split.setCssProps({ "--pt-pantry-rail-w": "224px" });
       void plugin.saveSettings();
-    });
-
-    // Circular edge toggle straddling the aisle column seam (mirrors main sidebar toggle)
-    const railToggle = split.createEl("button", {
-      cls: "pt-pantry-edge-toggle",
-      attr: {
-        type: "button",
-        "aria-label": isRailCollapsed ? "Show aisle column" : "Hide aisle column",
-        title: isRailCollapsed ? "Show aisle column" : "Hide aisle column",
-      },
-    });
-    setIcon(railToggle, isRailCollapsed ? "chevron-right" : "chevron-left");
-    railToggle.addEventListener("click", (e) => {
-      e.stopPropagation();
-      plugin.settings.pantryRailCollapsed = !plugin.settings.pantryRailCollapsed;
-      void plugin.saveSettings();
-      onRerender();
     });
 
     // Smart Views pinned at top of rail

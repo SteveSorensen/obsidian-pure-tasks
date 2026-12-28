@@ -114,6 +114,33 @@ function formatHumanDate(iso: string): string {
   return sameYear ? `${months[d.getMonth()]} ${d.getDate()}` : `${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }
 
+interface CapacitorStatusBarPlugin {
+  hide?: () => Promise<void> | void;
+  show?: () => Promise<void> | void;
+}
+
+interface CapacitorWindow extends Window {
+  Capacitor?: {
+    Plugins?: {
+      StatusBar?: CapacitorStatusBarPlugin;
+    };
+  };
+}
+
+export function setNativeStatusBarHidden(hidden: boolean): void {
+  const capWin: CapacitorWindow = window;
+  const statusBar = capWin.Capacitor?.Plugins?.StatusBar;
+  if (!statusBar) return;
+  try {
+    const result = hidden ? statusBar.hide?.() : statusBar.show?.();
+    if (result && typeof result.catch === "function") {
+      void result.catch(() => {});
+    }
+  } catch {
+    // Ignore when native StatusBar control is unavailable on this platform
+  }
+}
+
 export class PureTasksView extends ItemView {
   plugin: PureTasksPlugin;
   private tasks: PureTask[] = [];
@@ -341,9 +368,13 @@ export class PureTasksView extends ItemView {
   }
 
   public setImmersiveMode(enabled: boolean): void {
+    const changed = this.immersiveMode !== enabled;
     this.immersiveMode = enabled;
     document.body.toggleClass("pt-immersive-mode", enabled);
     this.contentEl.toggleClass("is-immersive", enabled);
+    if (changed) {
+      setNativeStatusBarHidden(enabled);
+    }
   }
 
   public toggleImmersiveMode(): void {
@@ -1906,25 +1937,36 @@ export class PureTasksView extends ItemView {
       this.render();
     });
 
-    // Drag handle along the sidebar seam to resize width (double-click to reset)
+    // Drag handle along the sidebar seam to resize or drag left to close (double-click to reset)
     const sidebarResizer = shell.createDiv({
       cls: "pt-sidebar-resizer",
-      attr: { title: "Drag to resize sidebar (double-click to reset)" },
+      attr: { title: "Drag to resize sidebar (drag left to hide, double-click to reset)" },
     });
     sidebarResizer.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || this.plugin.settings.sidebarCollapsed) return;
+      if ((e.pointerType !== "touch" && e.button !== 0) || this.plugin.settings.sidebarCollapsed) return;
       e.preventDefault();
       e.stopPropagation();
+      try {
+        sidebarResizer.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
       const startX = e.clientX;
-      const startW = sidebar.getBoundingClientRect().width || 248;
+      const startW = sidebar.getBoundingClientRect().width || this.plugin.settings.sidebarWidth || 248;
       let latestW = Math.round(startW);
+      let willCollapse = false;
       shell.addClass("is-resizing-sidebar");
       sidebarResizer.addClass("is-resizing");
 
       const onMove = (ev: PointerEvent) => {
-        const nextW = Math.max(180, Math.min(480, Math.round(startW + (ev.clientX - startX))));
-        latestW = nextW;
-        shell.setCssProps({ "--pt-sidebar-w": `${nextW}px` });
+        const rawW = Math.round(startW + (ev.clientX - startX));
+        willCollapse = rawW < 110;
+        sidebar.toggleClass("is-collapsing", willCollapse);
+        const clampedW = Math.max(160, Math.min(480, rawW));
+        if (!willCollapse) {
+          latestW = clampedW;
+        }
+        shell.setCssProps({ "--pt-sidebar-w": `${willCollapse ? Math.max(72, rawW) : clampedW}px` });
       };
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
@@ -1932,6 +1974,13 @@ export class PureTasksView extends ItemView {
         window.removeEventListener("pointercancel", onUp);
         shell.removeClass("is-resizing-sidebar");
         sidebarResizer.removeClass("is-resizing");
+        sidebar.removeClass("is-collapsing");
+        if (willCollapse) {
+          shell.setCssProps({ "--pt-sidebar-w": `${latestW}px` });
+          this.plugin.settings.sidebarCollapsed = true;
+          void this.plugin.saveSettings();
+          return;
+        }
         this.plugin.settings.sidebarWidth = latestW;
         void this.plugin.saveSettings();
       };
@@ -1946,28 +1995,6 @@ export class PureTasksView extends ItemView {
       shell.style.removeProperty("--pt-sidebar-w");
       void this.plugin.saveSettings();
     });
-
-    // Simplifi-style circular edge toggle straddling the sidebar seam
-    const isCollapsedNow =
-      compact ? !this.sidebarOpenMobile : Boolean(this.plugin.settings.sidebarCollapsed);
-    const edgeBtn = shell.createEl("button", {
-      cls: "pt-sidebar-edge-toggle",
-      attr: {
-        type: "button",
-        "aria-label": isCollapsedNow ? "Show sidebar" : "Hide sidebar",
-        title: isCollapsedNow ? "Show sidebar" : "Hide sidebar",
-      },
-    });
-    setIcon(edgeBtn, isCollapsedNow ? "chevron-right" : "chevron-left");
-    edgeBtn.addEventListener("click", () => { void (async () => {
-      if (this.isCompactViewport) {
-        this.sidebarOpenMobile = !this.sidebarOpenMobile;
-        this.render();
-      } else {
-        this.plugin.settings.sidebarCollapsed = !this.plugin.settings.sidebarCollapsed;
-        await this.plugin.saveSettings();
-      }
-    })(); });
 
     // --- MAIN PANE ---
     const main = shell.createDiv({ cls: "pt-main" });
@@ -3426,6 +3453,47 @@ export class PureTasksView extends ItemView {
               this.selectMode = true;
             }
             this.viewMenuOpen = false;
+            this.render();
+          });
+        }
+        const isSidebarVisible = this.isCompactViewport
+          ? this.sidebarOpenMobile
+          : !this.plugin.settings.sidebarCollapsed;
+        const sidebarBtn = strip.createEl("button", {
+          cls: `pt-pop-tool-btn ${isSidebarVisible ? "is-active" : ""}`,
+          attr: {
+            type: "button",
+            title: isSidebarVisible ? "Hide sidebar (or drag seam left)" : "Show sidebar",
+            "aria-label": isSidebarVisible ? "Hide sidebar" : "Show sidebar",
+          },
+        });
+        setIcon(sidebarBtn, "panel-left");
+        sidebarBtn.addEventListener("click", () => {
+          void (async () => {
+            if (this.isCompactViewport) {
+              this.sidebarOpenMobile = !this.sidebarOpenMobile;
+              this.viewMenuOpen = false;
+              this.render();
+            } else {
+              this.plugin.settings.sidebarCollapsed = !this.plugin.settings.sidebarCollapsed;
+              await this.plugin.saveSettings();
+            }
+          })();
+        });
+        if (isShoppingView && this.shoppingState.mode === "pantry") {
+          const isRailVisible = !this.plugin.settings.pantryRailCollapsed;
+          const railBtn = strip.createEl("button", {
+            cls: `pt-pop-tool-btn ${isRailVisible ? "is-active" : ""}`,
+            attr: {
+              type: "button",
+              title: isRailVisible ? "Hide aisle column (or drag seam left)" : "Show aisle column",
+              "aria-label": isRailVisible ? "Hide aisle column" : "Show aisle column",
+            },
+          });
+          setIcon(railBtn, "list-tree");
+          railBtn.addEventListener("click", () => {
+            this.plugin.settings.pantryRailCollapsed = !this.plugin.settings.pantryRailCollapsed;
+            void this.plugin.saveSettings();
             this.render();
           });
         }
