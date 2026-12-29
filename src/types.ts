@@ -49,6 +49,31 @@ export const DEFAULT_DATE_COLORS: DateColors = {
   upcoming: "#692fc2",
 };
 
+export type ModuleColorKey =
+  | "search"
+  | "inbox"
+  | "today"
+  | "scheduled"
+  | "all"
+  | "shopping"
+  | "filtersHome"
+  | "dashboard"
+  | "templates";
+
+export type ModuleColors = Record<ModuleColorKey, string>;
+
+export const DEFAULT_MODULE_COLORS: ModuleColors = {
+  search: "#64748b",
+  inbox: "#246fe0",
+  today: "#299438",
+  scheduled: "#692fc2",
+  all: "#0ea5e9",
+  shopping: "#e07a16",
+  filtersHome: "#14b8a6",
+  dashboard: "#d946ef",
+  templates: "#8b5cf6",
+};
+
 export interface SurfaceSettings {
   trayColor: string;
   trayFrameless: boolean;
@@ -478,9 +503,11 @@ export interface PureTasksSettings {
   migratedTypeToSection?: boolean;
   priorityColors: Record<PriorityLevel, string>;
   dateColors: DateColors;
+  moduleColors?: Partial<ModuleColors>;
   storeColors?: Record<string, string>;
   pantryRailWidth?: number;
   pantryRailCollapsed?: boolean;
+  calRailWidth?: number;
   calRailCollapsed?: boolean;
   pantryRailColor?: string;
   surfaces: SurfaceSettings;
@@ -528,6 +555,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   migratedTypeToSection: false,
   priorityColors: { ...DEFAULT_PRIORITY_COLORS },
   dateColors: { ...DEFAULT_DATE_COLORS },
+  moduleColors: { ...DEFAULT_MODULE_COLORS },
   storeColors: {},
   pantryRailCollapsed: false,
   calRailCollapsed: false,
