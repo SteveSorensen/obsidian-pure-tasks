@@ -54,6 +54,7 @@ export interface SurfaceSettings {
   trayFrameless: boolean;
   sidebarColor: string;
   sidebarFrameless: boolean;
+  calRailColor?: string;
 }
 
 export const DEFAULT_SURFACES: SurfaceSettings = {
@@ -61,6 +62,7 @@ export const DEFAULT_SURFACES: SurfaceSettings = {
   trayFrameless: false,
   sidebarColor: "",
   sidebarFrameless: false,
+  calRailColor: "",
 };
 
 export type WheelPaletteId = "decide" | "pastel" | "ocean" | "sunset" | "accent" | "mono";
@@ -118,6 +120,7 @@ export interface PureTask {
   completedDate?: string | null; // YYYY-MM-DD
   mtime?: number;
   rawFrontmatter?: Record<string, unknown>;
+  hasPureNode?: boolean;
   isActiveChecklist?: boolean;
   isYamlNote?: boolean;
 }
@@ -184,7 +187,7 @@ export const ACCENT_PRESETS: Array<{ name: string; hex: string }> = [
 
 export type SmartViewType = "today" | "scheduled" | "all" | "inbox";
 export type LayoutMode = "list" | "board" | "calendar" | "table";
-export type CalendarSubView = "month" | "week" | "agenda" | "year";
+export type CalendarSubView = "day" | "week" | "month" | "agenda" | "year";
 export type SortMode =
   | "default"
   | "priority"
@@ -468,6 +471,7 @@ export interface PureTasksSettings {
   accentColor: string;
   monochromeSidebar: boolean;
   sidebarCollapsed: boolean;
+  sidebarIconOnly?: boolean;
   sidebarWidth?: number;
   projectStyles: Record<string, ProjectStyle>;
   projectSections?: Record<string, string[]>;
@@ -477,6 +481,7 @@ export interface PureTasksSettings {
   storeColors?: Record<string, string>;
   pantryRailWidth?: number;
   pantryRailCollapsed?: boolean;
+  calRailCollapsed?: boolean;
   pantryRailColor?: string;
   surfaces: SurfaceSettings;
   wheelPalette: WheelPaletteId;
@@ -517,6 +522,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   accentColor: "#3f4a5a",
   monochromeSidebar: true,
   sidebarCollapsed: false,
+  sidebarIconOnly: false,
   projectStyles: {},
   projectSections: {},
   migratedTypeToSection: false,
@@ -524,6 +530,7 @@ export const DEFAULT_SETTINGS: PureTasksSettings = {
   dateColors: { ...DEFAULT_DATE_COLORS },
   storeColors: {},
   pantryRailCollapsed: false,
+  calRailCollapsed: false,
   pantryRailColor: "",
   surfaces: { ...DEFAULT_SURFACES },
   wheelPalette: "decide",

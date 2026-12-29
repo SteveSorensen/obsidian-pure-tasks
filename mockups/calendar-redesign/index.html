@@ -1,0 +1,3092 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-accent="blueberry">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pure Tasks · Calendar Redesign Proposals</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+/* Pure Tasks · Calendar Redesign Proposals */
+/* Calm Architectural Precision (Things 3 × Apple HIG) */
+
+:root {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+
+  /* 3-size body scale + view title */
+  --text-title: 1.25rem;     /* 20px */
+  --text-heading: 1rem;      /* 16px */
+  --text-body: 0.875rem;     /* 14px */
+  --text-sm: 0.8125rem;      /* 13px */
+
+  /* Light theme tokens */
+  --bg-canvas: #ffffff;
+  --bg-subtle: #f7f8fa;
+  --bg-rail: #f4f5f7;
+  --bg-weekend: rgba(0, 0, 0, 0.018);
+  --bg-hover: rgba(0, 0, 0, 0.042);
+  --bg-chip: #ffffff;
+  --bg-segmented: #edeff2;
+  --bg-seg-active: #ffffff;
+
+  --text-primary: #181a1f;
+  --text-secondary: #535965;
+  --text-muted: #68707d;
+
+  --border-hairline: #e4e6eb;
+  --border-subtle: #d8dce3;
+
+  --accent: #246fe0;
+  --accent-soft: rgba(36, 111, 224, 0.11);
+  --accent-ring: rgba(36, 111, 224, 0.28);
+
+  --prio-4: #d1453b;
+  --prio-3: #d97706;
+  --prio-2: #246fe0;
+  --prio-1: #7b818c;
+  --done-green: #299438;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  --shadow-popover: 0 14px 36px -6px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.07);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="dark"] {
+  --bg-canvas: #16181d;
+  --bg-subtle: #1c1f26;
+  --bg-rail: #121418;
+  --bg-weekend: rgba(255, 255, 255, 0.022);
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-chip: #20242c;
+  --bg-segmented: #232730;
+  --bg-seg-active: #2e333f;
+
+  --text-primary: #eef0f4;
+  --text-secondary: #b1b8c5;
+  --text-muted: #8a93a3;
+
+  --border-hairline: #282c35;
+  --border-subtle: #333844;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --shadow-popover: 0 18px 44px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+[data-accent="moonstone"] {
+  --accent: #475569;
+  --accent-soft: rgba(71, 85, 105, 0.14);
+  --accent-ring: rgba(71, 85, 105, 0.32);
+}
+
+[data-theme="dark"][data-accent="moonstone"] {
+  --accent: #7c8da6;
+  --accent-soft: rgba(124, 141, 166, 0.18);
+  --accent-ring: rgba(124, 141, 166, 0.36);
+}
+
+[data-accent="blueberry"] {
+  --accent: #246fe0;
+  --accent-soft: rgba(36, 111, 224, 0.11);
+  --accent-ring: rgba(36, 111, 224, 0.28);
+}
+
+[data-theme="dark"][data-accent="blueberry"] {
+  --accent: #4f91f5;
+  --accent-soft: rgba(79, 145, 245, 0.16);
+  --accent-ring: rgba(79, 145, 245, 0.34);
+}
+
+[data-accent="crimson"] {
+  --accent: #d1453b;
+  --accent-soft: rgba(209, 69, 59, 0.11);
+  --accent-ring: rgba(209, 69, 59, 0.28);
+}
+
+[data-theme="dark"][data-accent="crimson"] {
+  --accent: #e56258;
+  --accent-soft: rgba(229, 98, 88, 0.16);
+  --accent-ring: rgba(229, 98, 88, 0.34);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.pt-app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* Topbar */
+.pt-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+  z-index: 20;
+}
+
+.pt-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pt-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pt-brand-name {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.pt-brand-sep {
+  color: var(--border-subtle);
+  font-size: var(--text-body);
+}
+
+.pt-view-title {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-topbar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pt-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pt-util-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Buttons & Segmented Controls */
+.pt-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-segmented);
+  border: 1px solid var(--border-hairline);
+}
+
+.pt-seg-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease), box-shadow 150ms var(--ease);
+}
+
+.pt-seg-btn:hover {
+  color: var(--text-primary);
+}
+
+.pt-seg-btn.is-active {
+  background: var(--bg-seg-active);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.pt-pill-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease);
+}
+
+.pt-pill-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.pt-pill-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.pt-count-num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pt-icon-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease);
+}
+
+.pt-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .pt-ico-sun { display: none; }
+[data-theme="dark"] .pt-ico-moon { display: none; }
+
+.pt-accent-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px;
+}
+
+.pt-accent-dot {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 150ms var(--ease), border-color 150ms var(--ease);
+}
+
+.pt-accent-dot[data-accent="moonstone"] { background: #475569; }
+.pt-accent-dot[data-accent="blueberry"] { background: #246fe0; }
+.pt-accent-dot[data-accent="crimson"] { background: #d1453b; }
+
+.pt-accent-dot.is-active {
+  transform: scale(1.15);
+  border-color: var(--text-primary);
+}
+
+.pt-primary-btn {
+  appearance: none;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: none;
+  background: var(--accent);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: opacity 150ms var(--ease);
+}
+
+.pt-primary-btn:hover { opacity: 0.92; }
+
+/* Workspace Layout Modes */
+.pt-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Proposal A: Day Rail */
+.pt-rail {
+  width: 276px;
+  flex-shrink: 0;
+  background: var(--bg-rail);
+  border-right: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  transition: width 200ms var(--ease), opacity 180ms var(--ease);
+}
+
+.pt-app[data-proposal="canvas"] .pt-rail,
+.pt-app[data-proposal="split"] .pt-rail,
+.pt-app.is-rail-collapsed .pt-rail {
+  width: 0;
+  border-right-width: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pt-app[data-proposal="canvas"] #sidebar-toggle-btn {
+  display: none;
+}
+
+/* Proposal B: Full Canvas floating mini-cal */
+.pt-floating-mini-wrap {
+  display: none;
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 30;
+}
+
+.pt-app[data-proposal="canvas"] .pt-floating-mini-wrap {
+  display: block;
+}
+
+.pt-floating-mini-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  box-shadow: var(--shadow-popover);
+  cursor: pointer;
+}
+
+.pt-floating-mini-popover {
+  position: absolute;
+  left: 0;
+  bottom: 42px;
+  width: 264px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: var(--shadow-popover);
+  padding: 6px;
+}
+
+/* Main Canvas */
+.pt-canvas {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+
+.pt-canvas-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Right Pane (Proposal B Inspector & Proposal C Split Command Pane) */
+.pt-right-pane {
+  width: 0;
+  flex-shrink: 0;
+  border-left: 0 solid var(--border-hairline);
+  border-right: 0 solid var(--border-hairline);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  transition: width 200ms var(--ease), min-width 200ms var(--ease), opacity 180ms var(--ease);
+}
+
+.pt-app[data-proposal="canvas"].is-inspector-open .pt-right-pane {
+  width: 340px;
+  border-left-width: 1px;
+}
+
+.pt-app[data-proposal="split"] .pt-right-pane {
+  order: -1;
+  width: 38%;
+  min-width: 320px;
+  border-left-width: 0;
+  border-right-width: 1px;
+}
+
+.pt-app[data-proposal="split"].is-rail-collapsed .pt-right-pane {
+  width: 0;
+  min-width: 0;
+  border-right-width: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pt-right-pane-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 16px;
+  gap: 16px;
+}
+
+/* Mini Calendar */
+.pt-mini-cal {
+  padding: 14px 14px 10px;
+  flex-shrink: 0;
+}
+
+.pt-mini-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.pt-mini-month-label {
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-mini-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pt-mini-dow,
+.pt-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  gap: 2px;
+}
+
+.pt-mini-dow span {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+  padding-bottom: 4px;
+}
+
+.pt-mini-day {
+  appearance: none;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  height: 32px;
+  border-radius: 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  cursor: pointer;
+  position: relative;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
+}
+
+.pt-mini-day:hover {
+  background: var(--bg-hover);
+}
+
+.pt-mini-day.is-outside {
+  color: var(--text-muted);
+  opacity: 0.5;
+}
+
+.pt-mini-day.is-visible-week {
+  background: var(--bg-hover);
+}
+
+.pt-mini-day.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.pt-mini-day.is-today .pt-mini-num {
+  background: var(--accent);
+  color: #ffffff;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+
+.pt-mini-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 4px;
+}
+
+.pt-mini-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+}
+
+/* Rail Selected Day Task List */
+.pt-rail-divider {
+  height: 1px;
+  background: var(--border-hairline);
+  margin: 0 14px;
+  flex-shrink: 0;
+}
+
+.pt-rail-day-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pt-panel-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.pt-panel-sec-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-panel-sec-title.is-overdue { color: var(--prio-4); }
+.pt-panel-sec-title.is-accent { color: var(--accent); }
+
+.pt-panel-sec-count {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-panel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pt-panel-empty {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  padding: 6px 0;
+}
+
+.pt-panel-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+
+.pt-panel-task:hover {
+  border-color: var(--border-subtle);
+}
+
+.pt-panel-task.is-done {
+  opacity: 0.55;
+}
+
+.pt-panel-task.is-done .pt-panel-task-title {
+  text-decoration: line-through;
+}
+
+.pt-panel-task-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.pt-panel-task-title {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.pt-panel-task-meta {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Inline Quick Add inside Rail / Day / Inspector */
+.pt-inline-add {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.pt-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--text-sm);
+}
+
+.pt-input:focus {
+  outline: 2px solid var(--accent-ring);
+  border-color: var(--accent);
+}
+
+/* Circular Checkbox */
+.pt-check {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  min-width: 15px;
+  border-radius: 999px;
+  border: 1.6px solid var(--border-subtle);
+  background: transparent;
+  padding: 0;
+  margin-top: 2px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
+}
+
+.pt-check[data-prio="4"] { border-color: var(--prio-4); }
+.pt-check[data-prio="3"] { border-color: var(--prio-3); }
+.pt-check[data-prio="2"] { border-color: var(--prio-2); }
+
+.pt-check.is-checked {
+  background: var(--done-green);
+  border-color: var(--done-green);
+}
+
+.pt-check.is-checked::after {
+  content: "";
+  width: 7px;
+  height: 4px;
+  border-left: 1.6px solid #ffffff;
+  border-bottom: 1.6px solid #ffffff;
+  transform: rotate(-45deg) translate(0.5px, -0.5px);
+}
+
+/* =========================================================
+   MONTH VIEW: Edge-to-Edge Hairline Continuous Scroll Grid
+   ========================================================= */
+.pt-month-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pt-dow-bar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+}
+
+.pt-dow-cell {
+  padding: 8px 10px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: right;
+  border-right: 1px solid var(--border-hairline);
+}
+
+.pt-dow-cell:last-child {
+  border-right: none;
+}
+
+.pt-month-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-behavior: smooth;
+}
+
+.pt-month-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.pt-day-cell {
+  min-width: 0;
+  min-height: 124px;
+  padding: 6px 7px;
+  border-right: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  background: var(--bg-canvas);
+  transition: background-color 140ms var(--ease);
+}
+
+.pt-day-cell:last-child {
+  border-right: none;
+}
+
+.pt-day-cell.is-weekend {
+  background: var(--bg-weekend);
+}
+
+.pt-day-cell.is-month-start {
+  border-top: 2px solid var(--border-subtle);
+}
+
+.pt-day-cell.is-selected {
+  background: var(--accent-soft);
+}
+
+.pt-day-cell.is-drag-over {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.pt-day-cell-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  gap: 4px;
+}
+
+.pt-day-add-btn {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: var(--text-body);
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms var(--ease), background-color 140ms var(--ease);
+}
+
+.pt-day-cell:hover .pt-day-add-btn,
+.pt-day-cell.is-selected .pt-day-add-btn {
+  opacity: 1;
+}
+
+.pt-day-add-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.pt-day-num-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.pt-day-month-tag {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.pt-day-num {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.pt-day-cell.is-today .pt-day-num {
+  background: var(--accent);
+  color: #ffffff;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+
+.pt-day-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+/* Signature Pure Tasks Priority-Bar Chip */
+.pt-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 6px;
+  background: var(--bg-chip);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--prio-2);
+  border-radius: 5px;
+  font-size: var(--text-sm);
+  line-height: 1.3;
+  cursor: grab;
+  transition: border-color 140ms var(--ease), opacity 140ms var(--ease);
+}
+
+.pt-chip:hover {
+  border-color: var(--border-subtle);
+}
+
+.pt-chip[data-prio="4"] { border-left-color: var(--prio-4); }
+.pt-chip[data-prio="3"] { border-left-color: var(--prio-3); }
+.pt-chip[data-prio="2"] { border-left-color: var(--prio-2); }
+.pt-chip[data-prio="1"] { border-left-color: var(--prio-1); }
+
+.pt-chip.is-overdue {
+  border-left-color: var(--prio-4);
+}
+
+.pt-chip.is-done {
+  opacity: 0.5;
+}
+
+.pt-chip.is-done .pt-chip-text {
+  text-decoration: line-through;
+}
+
+.pt-chip.is-projected {
+  border-style: dashed;
+  opacity: 0.72;
+  cursor: default;
+}
+
+.pt-chip.is-dragging {
+  opacity: 0.35;
+}
+
+.pt-chip .pt-check {
+  width: 13px;
+  height: 13px;
+  min-width: 13px;
+  margin-top: 0;
+}
+
+.pt-chip-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.pt-chip-repeat {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  display: inline-flex;
+}
+
+/* =========================================================
+   WEEK VIEW: 7-Column Hairline Canvas
+   ========================================================= */
+.pt-week-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pt-week-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+}
+
+.pt-week-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  overflow-y: auto;
+}
+
+.pt-week-col {
+  min-width: 0;
+  border-right: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+}
+
+.pt-week-col:last-child {
+  border-right: none;
+}
+
+.pt-week-col.is-weekend {
+  background: var(--bg-weekend);
+}
+
+.pt-week-col.is-selected {
+  background: var(--accent-soft);
+}
+
+.pt-week-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--border-hairline);
+  cursor: pointer;
+}
+
+.pt-week-col-day {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.pt-week-col-num {
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-week-col.is-today .pt-week-col-num {
+  background: var(--accent);
+  color: #ffffff;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pt-week-col-body {
+  flex: 1;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pt-week-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 8px;
+  background: var(--bg-chip);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--prio-2);
+  border-radius: 6px;
+  cursor: grab;
+}
+
+.pt-week-card[data-prio="4"] { border-left-color: var(--prio-4); }
+.pt-week-card[data-prio="3"] { border-left-color: var(--prio-3); }
+.pt-week-card[data-prio="2"] { border-left-color: var(--prio-2); }
+.pt-week-card[data-prio="1"] { border-left-color: var(--prio-1); }
+
+.pt-week-card.is-projected {
+  border-style: dashed;
+  opacity: 0.72;
+  cursor: default;
+}
+
+.pt-week-card.is-done {
+  opacity: 0.55;
+}
+
+.pt-week-card.is-done .pt-week-card-title {
+  text-decoration: line-through;
+}
+
+.pt-week-card-title {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.pt-week-card-meta {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.pt-week-add-btn {
+  appearance: none;
+  margin-top: auto;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px dashed var(--border-subtle);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.pt-week-add-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* =========================================================
+   DAY VIEW: Focused Single-Day + 3-Day Lookahead
+   ========================================================= */
+.pt-dayview-shell {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(260px, 0.9fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.pt-dayview-main {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.pt-dayview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.pt-dayview-heading {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.pt-dayview-sub {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.pt-dayview-nav {
+  display: flex;
+  gap: 6px;
+}
+
+.pt-dayview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pt-dayview-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--prio-2);
+}
+
+.pt-dayview-row[data-prio="4"] { border-left-color: var(--prio-4); }
+.pt-dayview-row[data-prio="3"] { border-left-color: var(--prio-3); }
+.pt-dayview-row[data-prio="2"] { border-left-color: var(--prio-2); }
+.pt-dayview-row[data-prio="1"] { border-left-color: var(--prio-1); }
+
+.pt-dayview-row.is-done { opacity: 0.55; }
+.pt-dayview-row.is-done .pt-dayview-title { text-decoration: line-through; }
+
+.pt-dayview-title {
+  font-size: var(--text-body);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.pt-dayview-meta {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.pt-dayview-aside {
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* =========================================================
+   AGENDA VIEW: Continuous Chronological Feed
+   ========================================================= */
+.pt-agenda-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 24px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.pt-agenda-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pt-agenda-sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-hairline);
+  font-size: var(--text-heading);
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-agenda-group.is-today .pt-agenda-sticky-head {
+  color: var(--accent);
+}
+
+.pt-agenda-group.is-overdue .pt-agenda-sticky-head {
+  color: var(--prio-4);
+}
+
+/* =========================================================
+   YEAR VIEW: 12-Month Matrix
+   ========================================================= */
+.pt-year-shell {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 24px 32px;
+}
+
+.pt-year-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.pt-year-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.pt-year-card {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+}
+
+.pt-year-month-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0 0 8px;
+  font-family: inherit;
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.pt-year-month-btn:hover { color: var(--accent); }
+
+.pt-year-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  text-align: center;
+}
+
+.pt-year-dow {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  font-weight: 600;
+  padding-bottom: 3px;
+}
+
+.pt-year-day {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pt-year-day:hover { background: var(--bg-hover); }
+.pt-year-day.lvl-1 { background: var(--accent-soft); color: var(--text-primary); font-weight: 600; }
+.pt-year-day.lvl-2 { background: var(--accent-ring); color: var(--text-primary); font-weight: 700; }
+.pt-year-day.lvl-3 { background: var(--accent); color: #ffffff; font-weight: 700; }
+.pt-year-day.is-today { outline: 2px solid var(--accent); font-weight: 700; }
+
+/* Unscheduled Drawer */
+.pt-unsched-drawer {
+  border-top: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  padding: 10px 16px 14px;
+  flex-shrink: 0;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.pt-unsched-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.pt-unsched-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pt-unsched-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pt-unsched-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: var(--bg-chip);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--prio-2);
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  cursor: grab;
+}
+
+.pt-unsched-chip[data-prio="4"] { border-left-color: var(--prio-4); }
+.pt-unsched-chip[data-prio="3"] { border-left-color: var(--prio-3); }
+.pt-unsched-chip[data-prio="1"] { border-left-color: var(--prio-1); }
+
+/* Quick-Add Modal */
+.pt-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.38);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 50;
+}
+
+.pt-modal-backdrop[hidden] {
+  display: none;
+}
+
+.pt-modal {
+  width: 100%;
+  max-width: 440px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: var(--shadow-popover);
+  padding: 16px;
+}
+
+.pt-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.pt-modal-title {
+  margin: 0;
+  font-size: var(--text-heading);
+  font-weight: 700;
+}
+
+.pt-qa-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pt-qa-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.pt-qa-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Responsive (Tablet & Mobile 390px) */
+@media (max-width: 1080px) {
+  .pt-topbar {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .pt-topbar-right {
+    width: 100%;
+    justify-content: space-between;
+    overflow-x: auto;
+  }
+
+  .pt-dayview-shell {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .pt-topbar-right {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
+  }
+
+  .pt-util-group {
+    flex-wrap: wrap;
+  }
+
+  .pt-rail {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 25;
+    box-shadow: var(--shadow-popover);
+  }
+
+  .pt-day-month-tag {
+    display: none;
+  }
+
+  .pt-app[data-proposal="split"] .pt-workspace {
+    flex-direction: column;
+  }
+
+  .pt-app[data-proposal="split"] .pt-right-pane {
+    order: -1;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    height: 44%;
+    border-left-width: 0;
+    border-right-width: 0;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+
+  .pt-app[data-proposal="split"].is-rail-collapsed .pt-right-pane {
+    height: 0;
+    border-bottom-width: 0;
+  }
+
+  .pt-app[data-proposal="canvas"].is-inspector-open .pt-right-pane {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 340px;
+    z-index: 25;
+    box-shadow: var(--shadow-popover);
+  }
+
+  .pt-topbar-center {
+    width: 100%;
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+
+  .pt-day-cell {
+    min-height: 92px;
+    padding: 4px;
+  }
+
+  .pt-week-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .pt-week-col {
+    border-right: none;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+
+  .pt-qa-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pt-month-scroll {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+</style>
+</head>
+<body>
+  <div id="app" class="pt-app" data-proposal="split" data-view="month">
+    <!-- Top Workspace Bar -->
+    <header class="pt-topbar" role="banner">
+      <div class="pt-topbar-left">
+        <button id="sidebar-toggle-btn" class="pt-icon-btn" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="true">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.35"/>
+            <line x1="5.5" y1="2.5" x2="5.5" y2="13.5" stroke="currentColor" stroke-width="1.35"/>
+          </svg>
+        </button>
+        <div class="pt-brand">
+          <span class="pt-brand-name">Pure Tasks</span>
+          <span class="pt-brand-sep" aria-hidden="true">/</span>
+          <h1 id="sticky-header-title" class="pt-view-title">December 2026</h1>
+        </div>
+      </div>
+
+      <nav class="pt-topbar-center" aria-label="Calendar views">
+        <div id="view-segmented" class="pt-segmented" role="tablist" aria-label="Calendar view">
+          <button type="button" role="tab" class="pt-seg-btn" data-view="day" aria-selected="false">Day</button>
+          <button type="button" role="tab" class="pt-seg-btn" data-view="week" aria-selected="false">Week</button>
+          <button type="button" role="tab" class="pt-seg-btn is-active" data-view="month" aria-selected="true">Month</button>
+          <button type="button" role="tab" class="pt-seg-btn" data-view="agenda" aria-selected="false">Agenda</button>
+          <button type="button" role="tab" class="pt-seg-btn" data-view="year" aria-selected="false">Year</button>
+        </div>
+      </nav>
+
+      <div class="pt-topbar-right">
+        <div id="proposal-segmented" class="pt-segmented pt-segmented-proposals" role="tablist" aria-label="Layout proposal">
+          <button type="button" role="tab" class="pt-seg-btn" data-proposal="rail" aria-selected="false">Day Rail</button>
+          <button type="button" role="tab" class="pt-seg-btn" data-proposal="canvas" aria-selected="false">Full Canvas</button>
+          <button type="button" role="tab" class="pt-seg-btn is-active" data-proposal="split" aria-selected="true">Split Agenda</button>
+        </div>
+
+        <div class="pt-util-group">
+          <button id="future-toggle-btn" class="pt-pill-btn is-active" type="button" aria-pressed="true" title="Toggle projected recurring tasks">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M11.5 2.5L13.5 4.5L11.5 6.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M2.5 7.5V6C2.5 5.17 3.17 4.5 4 4.5H13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+              <path d="M4.5 13.5L2.5 11.5L4.5 9.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M13.5 8.5V10C13.5 10.83 12.83 11.5 12 11.5H2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+            <span>Future</span>
+          </button>
+
+          <button id="today-jump-btn" class="pt-pill-btn" type="button">Today</button>
+
+          <button id="unsched-toggle-btn" class="pt-pill-btn" type="button" aria-expanded="false">
+            <span>Unscheduled</span>
+            <span id="unsched-count" class="pt-count-num">5</span>
+          </button>
+
+          <div class="pt-accent-picker" role="group" aria-label="Accent color">
+            <button type="button" class="pt-accent-dot" data-accent="moonstone" title="Moonstone" aria-label="Moonstone accent"></button>
+            <button type="button" class="pt-accent-dot is-active" data-accent="blueberry" title="Blueberry" aria-label="Blueberry accent"></button>
+            <button type="button" class="pt-accent-dot" data-accent="crimson" title="Crimson" aria-label="Crimson accent"></button>
+          </div>
+
+          <button id="theme-toggle-btn" class="pt-icon-btn" type="button" title="Toggle light/dark theme" aria-label="Toggle light or dark theme">
+            <svg class="pt-ico-moon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+            </svg>
+            <svg class="pt-ico-sun" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.35"/>
+              <path d="M8 1.5v1.3M8 13.2v1.3M1.5 8h1.3M13.2 8h1.3M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace Shell -->
+    <div class="pt-workspace">
+      <!-- Left Rail (Proposal A: Day Rail) -->
+      <aside id="left-rail" class="pt-rail" aria-label="Mini calendar and selected day tasks">
+        <div id="rail-mini-cal" class="pt-mini-cal"></div>
+        <div class="pt-rail-divider"></div>
+        <div id="rail-day-panel" class="pt-rail-day-panel"></div>
+      </aside>
+
+      <!-- Center Main Canvas -->
+      <main id="main-canvas" class="pt-canvas" tabindex="-1">
+        <div id="canvas-content" class="pt-canvas-content"></div>
+
+        <!-- Floating Bottom-Left Mini Calendar Toggle (Proposal B: Full Canvas) -->
+        <div id="floating-mini-wrap" class="pt-floating-mini-wrap">
+          <div id="floating-mini-popover" class="pt-floating-mini-popover" hidden></div>
+          <button id="floating-mini-btn" class="pt-floating-mini-btn" type="button" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="2" y="3" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.35"/>
+              <line x1="2" y1="6.5" x2="14" y2="6.5" stroke="currentColor" stroke-width="1.35"/>
+              <line x1="5.5" y1="1.5" x2="5.5" y2="4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+              <line x1="10.5" y1="1.5" x2="10.5" y2="4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+            </svg>
+            <span id="floating-mini-label">Dec 2026</span>
+          </button>
+        </div>
+
+        <!-- Collapsible Unscheduled Tray (Proposals A & B) -->
+        <section id="unsched-drawer" class="pt-unsched-drawer" hidden aria-label="Unscheduled tasks">
+          <div class="pt-unsched-drawer-head">
+            <span class="pt-unsched-title">Unscheduled tasks (drag onto any day to schedule)</span>
+            <button id="unsched-close-btn" class="pt-icon-btn" type="button" aria-label="Close unscheduled tray">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+          <div id="unsched-drawer-list" class="pt-unsched-list"></div>
+        </section>
+      </main>
+
+      <!-- Right Pane (Proposal B Slide-Over Inspector OR Proposal C Persistent Split Command Pane) -->
+      <aside id="right-pane" class="pt-right-pane" aria-label="Day inspector and agenda">
+        <div id="right-pane-content" class="pt-right-pane-content"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Quick Add Inline Modal for Day Cell "+" -->
+  <div id="quick-add-backdrop" class="pt-modal-backdrop" hidden>
+    <div class="pt-modal" role="dialog" aria-modal="true" aria-labelledby="qa-modal-title">
+      <div class="pt-modal-head">
+        <h2 id="qa-modal-title" class="pt-modal-title">Add task</h2>
+        <button id="qa-close-btn" class="pt-icon-btn" type="button" aria-label="Close">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <form id="qa-form" class="pt-qa-form">
+        <input id="qa-title-input" class="pt-input" type="text" placeholder="Task title..." required autocomplete="off" />
+        <div class="pt-qa-row">
+          <label class="pt-field">
+            <span>Due date</span>
+            <input id="qa-date-input" class="pt-input" type="date" required />
+          </label>
+          <label class="pt-field">
+            <span>Project</span>
+            <select id="qa-project-select" class="pt-input">
+              <option value="Inbox">Inbox</option>
+              <option value="Home">Home</option>
+              <option value="Health">Health</option>
+              <option value="Finance">Finance</option>
+              <option value="Tech">Tech</option>
+            </select>
+          </label>
+          <label class="pt-field">
+            <span>Priority</span>
+            <select id="qa-prio-select" class="pt-input">
+              <option value="4">P4 (Urgent)</option>
+              <option value="3">P3 (High)</option>
+              <option value="2" selected>P2 (Medium)</option>
+              <option value="1">P1 (Low)</option>
+            </select>
+          </label>
+        </div>
+        <div class="pt-qa-actions">
+          <button id="qa-cancel-btn" class="pt-pill-btn" type="button">Cancel</button>
+          <button class="pt-primary-btn" type="submit">Add task</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+(() => {
+  "use strict";
+
+  const TODAY_ISO = "2026-12-28";
+  const MONTHS = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+  ];
+  const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const FULL_WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+  // Realistic Pure Tasks dataset anchored around Dec 28, 2026 - Feb 2027
+  let nextId = 100;
+  const tasks = [
+    // Overdue
+    { id: "t-ov1", title: "Submit Q4 Expense Report", dueDate: "2026-12-24", project: "Finance", priority: 4, completed: false, recurrence: null },
+    { id: "t-ov2", title: "Renew Car Registration", dueDate: "2026-12-26", project: "Home", priority: 3, completed: false, recurrence: null },
+
+    // Dec 28 (Today)
+    { id: "t-1", title: "Ray Gun", dueDate: "2026-12-28", project: "Inbox", priority: 2, completed: false, recurrence: null },
+    { id: "t-2", title: "Enable Gemini Research", dueDate: "2026-12-28", project: "Tech", priority: 3, completed: false, recurrence: null },
+    { id: "t-3", title: "Bike", dueDate: "2026-12-28", project: "Health", priority: 2, completed: false, recurrence: "weekly" },
+
+    // Dec 29 - Dec 31
+    { id: "t-4", title: "Blind Batteries", dueDate: "2026-12-29", project: "Home", priority: 2, completed: false, recurrence: null },
+    { id: "t-5", title: "Strength", dueDate: "2026-12-30", project: "Health", priority: 2, completed: false, recurrence: "weekly" },
+    { id: "t-6", title: "Clean Bathrooms", dueDate: "2026-12-30", project: "Home", priority: 1, completed: false, recurrence: "biweekly" },
+    { id: "t-7", title: "Haircut", dueDate: "2026-12-30", project: "Personal", priority: 2, completed: false, recurrence: null },
+    { id: "t-8", title: "Trash", dueDate: "2026-12-31", project: "Home", priority: 3, completed: false, recurrence: "weekly" },
+    { id: "t-9", title: "Define Goals", dueDate: "2026-12-31", project: "Personal", priority: 4, completed: false, recurrence: null },
+    { id: "t-10", title: "Fidelity Review", dueDate: "2026-12-31", project: "Finance", priority: 3, completed: false, recurrence: null },
+
+    // January 2027
+    { id: "t-11", title: "Treadmill", dueDate: "2027-01-01", project: "Health", priority: 2, completed: false, recurrence: "weekly" },
+    { id: "t-12", title: "Davids Bridal Balance", dueDate: "2027-01-01", project: "Finance", priority: 3, completed: false, recurrence: null },
+    { id: "t-13", title: "Dust", dueDate: "2027-01-01", project: "Home", priority: 1, completed: false, recurrence: null },
+    { id: "t-14", title: "Flush Water Heater", dueDate: "2027-01-02", project: "Home", priority: 3, completed: false, recurrence: null },
+    { id: "t-15", title: "Papa Murphy's 50%", dueDate: "2027-01-02", project: "Home", priority: 1, completed: false, recurrence: null },
+    { id: "t-16", title: "Wash Sheets & Blankets", dueDate: "2027-01-02", project: "Home", priority: 2, completed: false, recurrence: "biweekly" },
+    { id: "t-17", title: "Elliptical", dueDate: "2027-01-03", project: "Health", priority: 2, completed: false, recurrence: null },
+    { id: "t-18", title: "Water Plants", dueDate: "2027-01-04", project: "Home", priority: 2, completed: false, recurrence: "weekly" },
+    { id: "t-19", title: "Refill RX", dueDate: "2027-01-06", project: "Health", priority: 4, completed: false, recurrence: null },
+    { id: "t-20", title: "Wills and Advance Directive", dueDate: "2027-01-06", project: "Finance", priority: 4, completed: false, recurrence: null },
+    { id: "t-21", title: "Rowing", dueDate: "2027-01-07", project: "Health", priority: 2, completed: false, recurrence: null },
+    { id: "t-22", title: "Green Button Export", dueDate: "2027-01-12", project: "Tech", priority: 2, completed: false, recurrence: null },
+    { id: "t-23", title: "Deck Batteries", dueDate: "2027-01-15", project: "Home", priority: 1, completed: false, recurrence: null },
+    { id: "t-24", title: "Download Electricity Usage", dueDate: "2027-01-17", project: "Tech", priority: 2, completed: false, recurrence: null },
+
+    // Earlier December & February context
+    { id: "t-25", title: "Holiday Shipping Cutoff", dueDate: "2026-12-18", project: "Home", priority: 3, completed: true, recurrence: null },
+    { id: "t-26", title: "Schedule HVAC Tune-Up", dueDate: "2027-02-04", project: "Home", priority: 2, completed: false, recurrence: null },
+    { id: "t-27", title: "Gather Tax Forms", dueDate: "2027-02-10", project: "Finance", priority: 4, completed: false, recurrence: null },
+
+    // Unscheduled
+    { id: "t-u1", title: "Organize Garage Shelving", dueDate: null, project: "Home", priority: 2, completed: false, recurrence: null },
+    { id: "t-u2", title: "Audit Subscriptions", dueDate: null, project: "Finance", priority: 3, completed: false, recurrence: null },
+    { id: "t-u3", title: "Backup Photo Library", dueDate: null, project: "Tech", priority: 2, completed: false, recurrence: null },
+    { id: "t-u4", title: "Order Air Filters", dueDate: null, project: "Home", priority: 1, completed: false, recurrence: null },
+    { id: "t-u5", title: "Review Estate Checklist", dueDate: null, project: "Finance", priority: 4, completed: false, recurrence: null },
+  ];
+
+  const state = {
+    proposal: "split",       // "rail" | "canvas" | "split"
+    view: "month",          // "day" | "week" | "month" | "agenda" | "year"
+    selectedDate: TODAY_ISO,
+    miniYear: 2026,
+    miniMonth: 11,          // 0-indexed (11 = Dec)
+    yearViewYear: 2027,
+    showFuture: true,
+    unscheduledOpen: false,
+    inspectorOpen: false,
+    railCollapsed: window.innerWidth <= 720,
+    visibleWeekStartISO: "2026-12-27",
+    stickyMonthLabel: "December 2026",
+  };
+
+  // Date helpers
+  function parseISO(iso) {
+    const [y, m, d] = iso.split("-").map(Number);
+    return new Date(y, m - 1, d);
+  }
+
+  function formatISO(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function addDays(d, n) {
+    const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+    return copy;
+  }
+
+  function addDaysISO(iso, n) {
+    return formatISO(addDays(parseISO(iso), n));
+  }
+
+  function formatHumanDate(iso) {
+    if (iso === TODAY_ISO) return "Today · Mon, Dec 28";
+    if (iso === addDaysISO(TODAY_ISO, 1)) return "Tomorrow · Tue, Dec 29";
+    const d = parseISO(iso);
+    return `${WEEKDAYS[d.getDay()]}, ${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}`;
+  }
+
+  // Build entries map including projected future recurrences
+  function buildEntriesMap(rangeStartISO, rangeEndISO) {
+    const map = new Map();
+    const pushEntry = (iso, entry) => {
+      if (!map.has(iso)) map.set(iso, []);
+      map.get(iso).push(entry);
+    };
+
+    for (const t of tasks) {
+      if (!t.dueDate) continue;
+      pushEntry(t.dueDate, { task: t, projected: false, date: t.dueDate });
+      if (state.showFuture && !t.completed && t.recurrence) {
+        const step = t.recurrence === "weekly" ? 7 : t.recurrence === "biweekly" ? 14 : 30;
+        let cur = addDaysISO(t.dueDate, step);
+        while (cur <= rangeEndISO) {
+          if (cur >= rangeStartISO) {
+            pushEntry(cur, { task: t, projected: true, date: cur });
+          }
+          cur = addDaysISO(cur, step);
+        }
+      }
+    }
+
+    for (const [, list] of map) {
+      list.sort((a, b) => {
+        if (a.task.completed !== b.task.completed) return a.task.completed ? 1 : -1;
+        if (a.projected !== b.projected) return a.projected ? 1 : -1;
+        return b.task.priority - a.task.priority;
+      });
+    }
+    return map;
+  }
+
+  function getOverdueTasks() {
+    return tasks
+      .filter((t) => !t.completed && t.dueDate && t.dueDate < TODAY_ISO)
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  }
+
+  function getUnscheduledTasks() {
+    return tasks.filter((t) => !t.dueDate && !t.completed);
+  }
+
+  function prioColor(prio) {
+    if (prio === 4) return "var(--prio-4)";
+    if (prio === 3) return "var(--prio-3)";
+    if (prio === 2) return "var(--prio-2)";
+    return "var(--prio-1)";
+  }
+
+  // DOM References
+  const appEl = document.getElementById("app");
+  const stickyTitleEl = document.getElementById("sticky-header-title");
+  const railMiniEl = document.getElementById("rail-mini-cal");
+  const railDayPanelEl = document.getElementById("rail-day-panel");
+  const canvasContentEl = document.getElementById("canvas-content");
+  const rightPaneContentEl = document.getElementById("right-pane-content");
+  const floatingMiniPopoverEl = document.getElementById("floating-mini-popover");
+  const floatingMiniLabelEl = document.getElementById("floating-mini-label");
+  const floatingMiniBtnEl = document.getElementById("floating-mini-btn");
+  const unschedDrawerEl = document.getElementById("unsched-drawer");
+  const unschedDrawerListEl = document.getElementById("unsched-drawer-list");
+  const unschedCountEl = document.getElementById("unsched-count");
+  const unschedToggleBtn = document.getElementById("unsched-toggle-btn");
+
+  let monthObserver = null;
+
+  function renderAll() {
+    appEl.dataset.proposal = state.proposal;
+    appEl.dataset.view = state.view;
+    appEl.classList.toggle("is-rail-collapsed", state.railCollapsed);
+    document.getElementById("sidebar-toggle-btn").setAttribute("aria-expanded", state.railCollapsed ? "false" : "true");
+    appEl.classList.toggle("is-inspector-open", state.proposal === "canvas" && state.inspectorOpen);
+
+    // Update topbar segmented states
+    document.querySelectorAll("#view-segmented .pt-seg-btn").forEach((btn) => {
+      const active = btn.dataset.view === state.view;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    document.querySelectorAll("#proposal-segmented .pt-seg-btn").forEach((btn) => {
+      const active = btn.dataset.proposal === state.proposal;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+
+    const unsched = getUnscheduledTasks();
+    unschedCountEl.textContent = String(unsched.length);
+    const showDrawer = state.unscheduledOpen && state.proposal !== "split";
+    unschedDrawerEl.hidden = !showDrawer;
+    unschedToggleBtn.classList.toggle("is-active", showDrawer);
+    unschedToggleBtn.setAttribute("aria-expanded", showDrawer ? "true" : "false");
+    if (showDrawer) renderUnscheduledList(unschedDrawerListEl, unsched);
+
+    renderMiniCalendar(railMiniEl);
+    if (!floatingMiniPopoverEl.hidden) {
+      renderMiniCalendar(floatingMiniPopoverEl);
+    }
+    floatingMiniLabelEl.textContent = `${SHORT_MONTHS[state.miniMonth]} ${state.miniYear}`;
+
+    renderSelectedDayPanel(railDayPanelEl, false);
+    if (state.proposal === "split" || (state.proposal === "canvas" && state.inspectorOpen)) {
+      renderSelectedDayPanel(rightPaneContentEl, state.proposal === "split");
+    }
+
+    renderMainView();
+    updateStickyTitle();
+  }
+
+  function updateStickyTitle() {
+    if (state.view === "month") {
+      stickyTitleEl.textContent = state.stickyMonthLabel;
+    } else if (state.view === "week") {
+      const d = parseISO(state.selectedDate);
+      const ws = addDays(d, -d.getDay());
+      const we = addDays(ws, 6);
+      stickyTitleEl.textContent = `${SHORT_MONTHS[ws.getMonth()]} ${ws.getDate()} - ${SHORT_MONTHS[we.getMonth()]} ${we.getDate()}, ${we.getFullYear()}`;
+    } else if (state.view === "day") {
+      const d = parseISO(state.selectedDate);
+      stickyTitleEl.textContent = `${FULL_WEEKDAYS[d.getDay()]}, ${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}`;
+    } else if (state.view === "agenda") {
+      stickyTitleEl.textContent = "Agenda";
+    } else if (state.view === "year") {
+      stickyTitleEl.textContent = String(state.yearViewYear);
+    }
+  }
+
+  function renderMiniCalendar(container) {
+    container.innerHTML = "";
+    const head = document.createElement("div");
+    head.className = "pt-mini-head";
+
+    const label = document.createElement("span");
+    label.className = "pt-mini-month-label";
+    label.textContent = `${MONTHS[state.miniMonth]} ${state.miniYear}`;
+
+    const nav = document.createElement("div");
+    nav.className = "pt-mini-nav";
+
+    const prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "pt-icon-btn";
+    prevBtn.setAttribute("aria-label", "Previous month");
+    prevBtn.textContent = "‹";
+    prevBtn.addEventListener("click", () => {
+      state.miniMonth--;
+      if (state.miniMonth < 0) {
+        state.miniMonth = 11;
+        state.miniYear--;
+      }
+      renderAll();
+    });
+
+    const nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "pt-icon-btn";
+    nextBtn.setAttribute("aria-label", "Next month");
+    nextBtn.textContent = "›";
+    nextBtn.addEventListener("click", () => {
+      state.miniMonth++;
+      if (state.miniMonth > 11) {
+        state.miniMonth = 0;
+        state.miniYear++;
+      }
+      renderAll();
+    });
+
+    nav.append(prevBtn, nextBtn);
+    head.append(label, nav);
+    container.appendChild(head);
+
+    const dow = document.createElement("div");
+    dow.className = "pt-mini-dow";
+    for (const letter of ["S", "M", "T", "W", "T", "F", "S"]) {
+      const s = document.createElement("span");
+      s.textContent = letter;
+      dow.appendChild(s);
+    }
+    container.appendChild(dow);
+
+    const first = new Date(state.miniYear, state.miniMonth, 1);
+    const gridStart = addDays(first, -first.getDay());
+    const gridEnd = addDays(gridStart, 41);
+    const entriesMap = buildEntriesMap(formatISO(gridStart), formatISO(gridEnd));
+
+    const grid = document.createElement("div");
+    grid.className = "pt-mini-grid";
+
+    const visStart = state.visibleWeekStartISO;
+    const visEnd = addDaysISO(visStart, 6);
+
+    for (let i = 0; i < 42; i++) {
+      const d = addDays(gridStart, i);
+      const iso = formatISO(d);
+      const isOutside = d.getMonth() !== state.miniMonth;
+      const isToday = iso === TODAY_ISO;
+      const isSelected = iso === state.selectedDate;
+      const isVisWeek = state.view === "month" && iso >= visStart && iso <= visEnd;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pt-mini-day";
+      if (isOutside) btn.classList.add("is-outside");
+      if (isToday) btn.classList.add("is-today");
+      if (isSelected) btn.classList.add("is-selected");
+      if (isVisWeek && !isSelected) btn.classList.add("is-visible-week");
+
+      const num = document.createElement("span");
+      num.className = "pt-mini-num";
+      num.textContent = String(d.getDate());
+      btn.appendChild(num);
+
+      const dayEntries = (entriesMap.get(iso) || []).filter((e) => !e.task.completed);
+      const dots = document.createElement("span");
+      dots.className = "pt-mini-dots";
+      for (const entry of dayEntries.slice(0, 3)) {
+        const dot = document.createElement("span");
+        dot.className = "pt-mini-dot";
+        dot.style.background = prioColor(entry.task.priority);
+        dots.appendChild(dot);
+      }
+      btn.appendChild(dots);
+
+      btn.addEventListener("click", () => {
+        selectDateAndSync(iso);
+      });
+
+      grid.appendChild(btn);
+    }
+    container.appendChild(grid);
+  }
+
+  function selectDateAndSync(iso) {
+    state.selectedDate = iso;
+    const d = parseISO(iso);
+    state.miniYear = d.getFullYear();
+    state.miniMonth = d.getMonth();
+    if (state.proposal === "canvas") {
+      state.inspectorOpen = true;
+    }
+    renderAll();
+
+    // Scroll to target in Month or Agenda
+    if (state.view === "month") {
+      const cell = canvasContentEl.querySelector(`.pt-day-cell[data-iso="${iso}"]`);
+      if (cell) cell.scrollIntoView({ block: "center", behavior: "smooth" });
+    } else if (state.view === "agenda") {
+      const group = canvasContentEl.querySelector(`.pt-agenda-group[data-iso="${iso}"]`);
+      if (group) group.scrollIntoView({ block: "start", behavior: "smooth" });
+    }
+  }
+
+  function renderSelectedDayPanel(container, includeUnscheduled) {
+    container.innerHTML = "";
+
+    // Header for right pane when in inspector/split
+    if (container === rightPaneContentEl) {
+      const topRow = document.createElement("div");
+      topRow.className = "pt-panel-sec-head";
+      const h = document.createElement("h2");
+      h.className = "pt-panel-sec-title";
+      h.textContent = state.proposal === "split" ? "Day & Agenda Command" : "Day Inspector";
+      topRow.appendChild(h);
+
+      if (state.proposal === "canvas") {
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "pt-icon-btn";
+        closeBtn.setAttribute("aria-label", "Close inspector");
+        closeBtn.textContent = "✕";
+        closeBtn.addEventListener("click", () => {
+          state.inspectorOpen = false;
+          renderAll();
+        });
+        topRow.appendChild(closeBtn);
+      } else if (state.proposal === "split") {
+        const collapseBtn = document.createElement("button");
+        collapseBtn.type = "button";
+        collapseBtn.className = "pt-icon-btn";
+        collapseBtn.title = "Collapse agenda pane";
+        collapseBtn.setAttribute("aria-label", "Collapse agenda pane");
+        collapseBtn.textContent = "‹";
+        collapseBtn.addEventListener("click", () => {
+          state.railCollapsed = true;
+          renderAll();
+        });
+        topRow.appendChild(collapseBtn);
+      }
+      container.appendChild(topRow);
+    }
+
+    const entriesMap = buildEntriesMap(state.selectedDate, addDaysISO(state.selectedDate, 3));
+
+    // Overdue section
+    const overdue = getOverdueTasks();
+    if (overdue.length > 0) {
+      const sec = document.createElement("section");
+      const head = document.createElement("div");
+      head.className = "pt-panel-sec-head";
+      const title = document.createElement("h3");
+      title.className = "pt-panel-sec-title is-overdue";
+      title.textContent = "Overdue";
+      const cnt = document.createElement("span");
+      cnt.className = "pt-panel-sec-count";
+      cnt.textContent = String(overdue.length);
+      head.append(title, cnt);
+      sec.appendChild(head);
+
+      const list = document.createElement("div");
+      list.className = "pt-panel-list";
+      for (const t of overdue) {
+        list.appendChild(createPanelTaskRow(t, false, t.dueDate));
+      }
+      sec.appendChild(list);
+      container.appendChild(sec);
+    }
+
+    // Selected Day section
+    const selSec = document.createElement("section");
+    const selHead = document.createElement("div");
+    selHead.className = "pt-panel-sec-head";
+    const selTitle = document.createElement("h3");
+    selTitle.className = "pt-panel-sec-title is-accent";
+    selTitle.textContent = formatHumanDate(state.selectedDate);
+    const selEntries = entriesMap.get(state.selectedDate) || [];
+    const selCnt = document.createElement("span");
+    selCnt.className = "pt-panel-sec-count";
+    selCnt.textContent = String(selEntries.length);
+    selHead.append(selTitle, selCnt);
+    selSec.appendChild(selHead);
+
+    const selList = document.createElement("div");
+    selList.className = "pt-panel-list";
+    if (selEntries.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "pt-panel-empty";
+      empty.textContent = "No tasks scheduled for this day.";
+      selList.appendChild(empty);
+    } else {
+      for (const e of selEntries) {
+        selList.appendChild(createPanelTaskRow(e.task, e.projected));
+      }
+    }
+    selSec.appendChild(selList);
+
+    // Inline quick add for selected day
+    const addForm = document.createElement("form");
+    addForm.className = "pt-inline-add";
+    const addInput = document.createElement("input");
+    addInput.type = "text";
+    addInput.className = "pt-input";
+    addInput.placeholder = `Add task to ${SHORT_MONTHS[parseISO(state.selectedDate).getMonth()]} ${parseISO(state.selectedDate).getDate()}...`;
+    const addSubmit = document.createElement("button");
+    addSubmit.type = "submit";
+    addSubmit.className = "pt-pill-btn";
+    addSubmit.textContent = "Add";
+    addForm.append(addInput, addSubmit);
+    addForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const val = addInput.value.trim();
+      if (!val) return;
+      tasks.push({
+        id: `t-${++nextId}`,
+        title: val,
+        dueDate: state.selectedDate,
+        project: "Inbox",
+        priority: 2,
+        completed: false,
+        recurrence: null,
+      });
+      renderAll();
+    });
+    selSec.appendChild(addForm);
+    container.appendChild(selSec);
+
+    // Next 2 days lookahead
+    for (let offset = 1; offset <= 2; offset++) {
+      const nextISO = addDaysISO(state.selectedDate, offset);
+      const nextEntries = entriesMap.get(nextISO) || [];
+      const sec = document.createElement("section");
+      const head = document.createElement("div");
+      head.className = "pt-panel-sec-head";
+      const t = document.createElement("h3");
+      t.className = "pt-panel-sec-title";
+      t.textContent = formatHumanDate(nextISO);
+      const c = document.createElement("span");
+      c.className = "pt-panel-sec-count";
+      c.textContent = String(nextEntries.length);
+      head.append(t, c);
+      sec.appendChild(head);
+
+      const list = document.createElement("div");
+      list.className = "pt-panel-list";
+      if (nextEntries.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "pt-panel-empty";
+        empty.textContent = "Clear";
+        list.appendChild(empty);
+      } else {
+        for (const e of nextEntries) {
+          list.appendChild(createPanelTaskRow(e.task, e.projected));
+        }
+      }
+      sec.appendChild(list);
+      container.appendChild(sec);
+    }
+
+    // Inline Unscheduled tray for Split Agenda
+    if (includeUnscheduled) {
+      const unsched = getUnscheduledTasks();
+      const sec = document.createElement("section");
+      const head = document.createElement("div");
+      head.className = "pt-panel-sec-head";
+      const t = document.createElement("h3");
+      t.className = "pt-panel-sec-title";
+      t.textContent = "Unscheduled (drag to calendar)";
+      const c = document.createElement("span");
+      c.className = "pt-panel-sec-count";
+      c.textContent = String(unsched.length);
+      head.append(t, c);
+      sec.appendChild(head);
+
+      const wrap = document.createElement("div");
+      wrap.className = "pt-unsched-list";
+      renderUnscheduledList(wrap, unsched);
+      sec.appendChild(wrap);
+      container.appendChild(sec);
+    }
+  }
+
+  function createPanelTaskRow(task, projected, overrideDateLabel = null) {
+    const row = document.createElement("div");
+    row.className = "pt-panel-task";
+    if (task.completed && !projected) row.classList.add("is-done");
+
+    if (!projected) {
+      const cb = createCheckButton(task);
+      row.appendChild(cb);
+    }
+
+    const body = document.createElement("div");
+    body.className = "pt-panel-task-body";
+
+    const title = document.createElement("div");
+    title.className = "pt-panel-task-title";
+    title.textContent = task.title;
+    body.appendChild(title);
+
+    const meta = document.createElement("div");
+    meta.className = "pt-panel-task-meta";
+    const parts = [task.project];
+    if (overrideDateLabel) parts.push(`Due ${overrideDateLabel}`);
+    if (projected) parts.push(`Projected (${task.recurrence})`);
+    else if (task.recurrence) parts.push(`Repeats ${task.recurrence}`);
+    meta.textContent = parts.join(" · ");
+    body.appendChild(meta);
+
+    row.appendChild(body);
+    return row;
+  }
+
+  function createCheckButton(task) {
+    const cb = document.createElement("button");
+    cb.type = "button";
+    cb.className = "pt-check";
+    cb.dataset.prio = String(task.priority);
+    cb.setAttribute("aria-label", `Complete ${task.title}`);
+    if (task.completed) cb.classList.add("is-checked");
+    cb.addEventListener("click", (e) => {
+      e.stopPropagation();
+      task.completed = !task.completed;
+      renderAll();
+    });
+    return cb;
+  }
+
+  function renderUnscheduledList(container, list) {
+    container.innerHTML = "";
+    for (const t of list) {
+      const chip = document.createElement("div");
+      chip.className = "pt-unsched-chip";
+      chip.dataset.prio = String(t.priority);
+      chip.draggable = true;
+      chip.textContent = `${t.title} · ${t.project}`;
+      chip.addEventListener("dragstart", (e) => {
+        e.dataTransfer?.setData("text/plain", t.id);
+        chip.classList.add("is-dragging");
+      });
+      chip.addEventListener("dragend", () => chip.classList.remove("is-dragging"));
+      container.appendChild(chip);
+    }
+  }
+
+  function attachDropTarget(el, targetISO) {
+    el.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      el.classList.add("is-drag-over");
+    });
+    el.addEventListener("dragleave", (e) => {
+      if (!el.contains(e.relatedTarget)) {
+        el.classList.remove("is-drag-over");
+      }
+    });
+    el.addEventListener("drop", (e) => {
+      e.preventDefault();
+      el.classList.remove("is-drag-over");
+      const id = e.dataTransfer?.getData("text/plain");
+      if (!id) return;
+      const task = tasks.find((t) => t.id === id);
+      if (!task) return;
+      task.dueDate = targetISO;
+      renderAll();
+    });
+  }
+
+  function renderMainView() {
+    if (monthObserver) {
+      monthObserver.disconnect();
+      monthObserver = null;
+    }
+    canvasContentEl.innerHTML = "";
+
+    if (state.view === "month") renderMonthView();
+    else if (state.view === "week") renderWeekView();
+    else if (state.view === "day") renderDayView();
+    else if (state.view === "agenda") renderAgendaView();
+    else if (state.view === "year") renderYearView();
+  }
+
+  // 1. MONTH VIEW: Continuous 5-month hairline scroll grid (Nov 2026 - Mar 2027)
+  function renderMonthView() {
+    const shell = document.createElement("div");
+    shell.className = "pt-month-shell";
+
+    const dowBar = document.createElement("div");
+    dowBar.className = "pt-dow-bar";
+    for (const d of WEEKDAYS) {
+      const cell = document.createElement("div");
+      cell.className = "pt-dow-cell";
+      cell.textContent = d;
+      dowBar.appendChild(cell);
+    }
+    shell.appendChild(dowBar);
+
+    const scroll = document.createElement("div");
+    scroll.className = "pt-month-scroll";
+
+    // Start Sunday before Nov 1, 2026 -> End Saturday after Mar 31, 2027
+    const startAnchor = new Date(2026, 10, 1);
+    const gridStart = addDays(startAnchor, -startAnchor.getDay());
+    const endAnchor = new Date(2027, 2, 31);
+    const gridEnd = addDays(endAnchor, 6 - endAnchor.getDay());
+
+    const entriesMap = buildEntriesMap(formatISO(gridStart), formatISO(gridEnd));
+
+    let cur = new Date(gridStart);
+    let todayWeekEl = null;
+
+    while (cur <= gridEnd) {
+      const weekRow = document.createElement("div");
+      weekRow.className = "pt-month-week";
+      const weekStartISO = formatISO(cur);
+      weekRow.dataset.weekStart = weekStartISO;
+
+      // Determine dominant month for this week row
+      const midWeek = addDays(cur, 3);
+      weekRow.dataset.monthLabel = `${MONTHS[midWeek.getMonth()]} ${midWeek.getFullYear()}`;
+      weekRow.dataset.miniYear = String(midWeek.getFullYear());
+      weekRow.dataset.miniMonth = String(midWeek.getMonth());
+
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(cur, i);
+        const iso = formatISO(d);
+        const isToday = iso === TODAY_ISO;
+        const isSelected = iso === state.selectedDate;
+        const isWeekend = d.getDay() === 0 || d.getDay() === 6;
+        const isMonthStart = d.getDate() === 1;
+
+        if (isToday) todayWeekEl = weekRow;
+
+        const cell = document.createElement("div");
+        cell.className = "pt-day-cell";
+        cell.dataset.iso = iso;
+        if (isWeekend) cell.classList.add("is-weekend");
+        if (isToday) cell.classList.add("is-today");
+        if (isSelected) cell.classList.add("is-selected");
+        if (isMonthStart) cell.classList.add("is-month-start");
+
+        attachDropTarget(cell, iso);
+
+        cell.addEventListener("click", () => {
+          state.selectedDate = iso;
+          if (state.proposal === "canvas") state.inspectorOpen = true;
+          renderAll();
+        });
+
+        const top = document.createElement("div");
+        top.className = "pt-day-cell-top";
+
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "pt-day-add-btn";
+        addBtn.textContent = "+";
+        addBtn.title = `Add task on ${iso}`;
+        addBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openQuickAddModal(iso);
+        });
+
+        const numWrap = document.createElement("span");
+        numWrap.className = "pt-day-num-wrap";
+        if (isMonthStart || isToday) {
+          const mTag = document.createElement("span");
+          mTag.className = "pt-day-month-tag";
+          mTag.textContent = SHORT_MONTHS[d.getMonth()];
+          numWrap.appendChild(mTag);
+        }
+
+        const num = document.createElement("span");
+        num.className = "pt-day-num";
+        num.textContent = String(d.getDate());
+        numWrap.appendChild(num);
+
+        top.append(addBtn, numWrap);
+        cell.appendChild(top);
+
+        const chips = document.createElement("div");
+        chips.className = "pt-day-chips";
+        const dayEntries = entriesMap.get(iso) || [];
+        for (const entry of dayEntries) {
+          chips.appendChild(createCalendarChip(entry));
+        }
+        cell.appendChild(chips);
+        weekRow.appendChild(cell);
+      }
+
+      scroll.appendChild(weekRow);
+      cur = addDays(cur, 7);
+    }
+
+    shell.appendChild(scroll);
+    canvasContentEl.appendChild(shell);
+
+    // Scroll to Today's week on initial render
+    requestAnimationFrame(() => {
+      if (todayWeekEl) {
+        scroll.scrollTop = todayWeekEl.offsetTop;
+      }
+    });
+
+    // Observe visible week rows to update sticky month header
+    monthObserver = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length > 0) {
+          const topRow = visible[0].target;
+          const label = topRow.dataset.monthLabel;
+          if (label && state.stickyMonthLabel !== label) {
+            state.stickyMonthLabel = label;
+            stickyTitleEl.textContent = label;
+          }
+        }
+      },
+      { root: scroll, rootMargin: "-10% 0px -75% 0px", threshold: 0.01 }
+    );
+
+    scroll.querySelectorAll(".pt-month-week").forEach((row) => monthObserver.observe(row));
+  }
+
+  function createCalendarChip(entry) {
+    const t = entry.task;
+    const chip = document.createElement("div");
+    chip.className = "pt-chip";
+    chip.dataset.prio = String(t.priority);
+    if (!entry.projected && t.completed) chip.classList.add("is-done");
+    if (!entry.projected && !t.completed && t.dueDate && t.dueDate < TODAY_ISO) chip.classList.add("is-overdue");
+    if (entry.projected) chip.classList.add("is-projected");
+
+    if (!entry.projected) {
+      chip.draggable = true;
+      chip.addEventListener("dragstart", (e) => {
+        e.dataTransfer?.setData("text/plain", t.id);
+        chip.classList.add("is-dragging");
+      });
+      chip.addEventListener("dragend", () => chip.classList.remove("is-dragging"));
+      chip.appendChild(createCheckButton(t));
+    } else {
+      const rep = document.createElement("span");
+      rep.className = "pt-chip-repeat";
+      rep.innerHTML = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.5 2.5L13.5 4.5L11.5 6.5M2.5 7.5V6C2.5 5.17 3.17 4.5 4 4.5H13.5M4.5 13.5L2.5 11.5L4.5 9.5M13.5 8.5V10C13.5 10.83 12.83 11.5 12 11.5H2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      chip.appendChild(rep);
+    }
+
+    const txt = document.createElement("span");
+    txt.className = "pt-chip-text";
+    txt.textContent = t.title;
+    chip.appendChild(txt);
+    return chip;
+  }
+
+  // 2. WEEK VIEW
+  function renderWeekView() {
+    const shell = document.createElement("div");
+    shell.className = "pt-week-shell";
+
+    const anchor = parseISO(state.selectedDate);
+    const weekStart = addDays(anchor, -anchor.getDay());
+    const weekEnd = addDays(weekStart, 6);
+
+    const navBar = document.createElement("div");
+    navBar.className = "pt-week-nav-bar";
+
+    const rangeLabel = document.createElement("span");
+    rangeLabel.className = "pt-panel-sec-title";
+    rangeLabel.textContent = `${SHORT_MONTHS[weekStart.getMonth()]} ${weekStart.getDate()} - ${SHORT_MONTHS[weekEnd.getMonth()]} ${weekEnd.getDate()}, ${weekEnd.getFullYear()}`;
+
+    const navBtns = document.createElement("div");
+    navBtns.className = "pt-dayview-nav";
+    const prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "pt-pill-btn";
+    prevBtn.textContent = "‹ Prev week";
+    prevBtn.addEventListener("click", () => {
+      state.selectedDate = addDaysISO(state.selectedDate, -7);
+      renderAll();
+    });
+    const nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "pt-pill-btn";
+    nextBtn.textContent = "Next week ›";
+    nextBtn.addEventListener("click", () => {
+      state.selectedDate = addDaysISO(state.selectedDate, 7);
+      renderAll();
+    });
+    navBtns.append(prevBtn, nextBtn);
+    navBar.append(rangeLabel, navBtns);
+    shell.appendChild(navBar);
+
+    const entriesMap = buildEntriesMap(formatISO(weekStart), formatISO(weekEnd));
+    const grid = document.createElement("div");
+    grid.className = "pt-week-grid";
+
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(weekStart, i);
+      const iso = formatISO(d);
+      const col = document.createElement("div");
+      col.className = "pt-week-col";
+      if (d.getDay() === 0 || d.getDay() === 6) col.classList.add("is-weekend");
+      if (iso === TODAY_ISO) col.classList.add("is-today");
+      if (iso === state.selectedDate) col.classList.add("is-selected");
+      attachDropTarget(col, iso);
+
+      const head = document.createElement("div");
+      head.className = "pt-week-col-head";
+      head.addEventListener("click", () => {
+        state.selectedDate = iso;
+        if (state.proposal === "canvas") state.inspectorOpen = true;
+        renderAll();
+      });
+
+      const daySpan = document.createElement("span");
+      daySpan.className = "pt-week-col-day";
+      daySpan.textContent = WEEKDAYS[d.getDay()];
+      const numSpan = document.createElement("span");
+      numSpan.className = "pt-week-col-num";
+      numSpan.textContent = String(d.getDate());
+      head.append(daySpan, numSpan);
+      col.appendChild(head);
+
+      const body = document.createElement("div");
+      body.className = "pt-week-col-body";
+      const dayEntries = entriesMap.get(iso) || [];
+
+      for (const entry of dayEntries) {
+        const t = entry.task;
+        const card = document.createElement("div");
+        card.className = "pt-week-card";
+        card.dataset.prio = String(t.priority);
+        if (entry.projected) card.classList.add("is-projected");
+        if (!entry.projected && t.completed) card.classList.add("is-done");
+        if (!entry.projected) {
+          card.draggable = true;
+          card.addEventListener("dragstart", (e) => e.dataTransfer?.setData("text/plain", t.id));
+          card.appendChild(createCheckButton(t));
+        }
+
+        const info = document.createElement("div");
+        const title = document.createElement("div");
+        title.className = "pt-week-card-title";
+        title.textContent = t.title;
+        const meta = document.createElement("div");
+        meta.className = "pt-week-card-meta";
+        meta.textContent = entry.projected ? `${t.project} · Projected` : t.recurrence ? `${t.project} · ${t.recurrence}` : t.project;
+        info.append(title, meta);
+        card.appendChild(info);
+        body.appendChild(card);
+      }
+
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "pt-week-add-btn";
+      addBtn.textContent = "+ Add task";
+      addBtn.addEventListener("click", () => openQuickAddModal(iso));
+      body.appendChild(addBtn);
+
+      col.appendChild(body);
+      grid.appendChild(col);
+    }
+
+    shell.appendChild(grid);
+    canvasContentEl.appendChild(shell);
+  }
+
+  // 3. DAY VIEW
+  function renderDayView() {
+    const shell = document.createElement("div");
+    shell.className = "pt-dayview-shell";
+
+    const main = document.createElement("div");
+    main.className = "pt-dayview-main";
+
+    const d = parseISO(state.selectedDate);
+    const header = document.createElement("div");
+    header.className = "pt-dayview-header";
+
+    const titleWrap = document.createElement("div");
+    const h2 = document.createElement("h2");
+    h2.className = "pt-dayview-heading";
+    h2.textContent = `${FULL_WEEKDAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}`;
+    const sub = document.createElement("div");
+    sub.className = "pt-dayview-sub";
+    sub.textContent = state.selectedDate === TODAY_ISO ? "Today" : `${d.getFullYear()}`;
+    titleWrap.append(h2, sub);
+
+    const nav = document.createElement("div");
+    nav.className = "pt-dayview-nav";
+    const prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "pt-pill-btn";
+    prevBtn.textContent = "‹ Prev day";
+    prevBtn.addEventListener("click", () => {
+      state.selectedDate = addDaysISO(state.selectedDate, -1);
+      renderAll();
+    });
+    const nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "pt-pill-btn";
+    nextBtn.textContent = "Next day ›";
+    nextBtn.addEventListener("click", () => {
+      state.selectedDate = addDaysISO(state.selectedDate, 1);
+      renderAll();
+    });
+    nav.append(prevBtn, nextBtn);
+    header.append(titleWrap, nav);
+    main.appendChild(header);
+
+    const entriesMap = buildEntriesMap(state.selectedDate, addDaysISO(state.selectedDate, 3));
+
+    if (state.selectedDate === TODAY_ISO) {
+      const overdue = getOverdueTasks();
+      if (overdue.length > 0) {
+        const sec = document.createElement("section");
+        const sh = document.createElement("div");
+        sh.className = "pt-panel-sec-head";
+        const st = document.createElement("h3");
+        st.className = "pt-panel-sec-title is-overdue";
+        st.textContent = `Overdue (${overdue.length})`;
+        sh.appendChild(st);
+        sec.appendChild(sh);
+        const list = document.createElement("div");
+        list.className = "pt-dayview-list";
+        for (const t of overdue) list.appendChild(createDayViewRow(t, false));
+        sec.appendChild(list);
+        main.appendChild(sec);
+      }
+    }
+
+    const dayEntries = entriesMap.get(state.selectedDate) || [];
+    const list = document.createElement("div");
+    list.className = "pt-dayview-list";
+    if (dayEntries.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "pt-panel-empty";
+      empty.textContent = "All clear for this day.";
+      list.appendChild(empty);
+    } else {
+      for (const e of dayEntries) list.appendChild(createDayViewRow(e.task, e.projected));
+    }
+    main.appendChild(list);
+
+    const addForm = document.createElement("form");
+    addForm.className = "pt-inline-add";
+    const addInput = document.createElement("input");
+    addInput.type = "text";
+    addInput.className = "pt-input";
+    addInput.placeholder = `Add task for ${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}...`;
+    const addBtn = document.createElement("button");
+    addBtn.type = "submit";
+    addBtn.className = "pt-primary-btn";
+    addBtn.textContent = "Add task";
+    addForm.append(addInput, addBtn);
+    addForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = addInput.value.trim();
+      if (!val) return;
+      tasks.push({
+        id: `t-${++nextId}`,
+        title: val,
+        dueDate: state.selectedDate,
+        project: "Inbox",
+        priority: 2,
+        completed: false,
+        recurrence: null,
+      });
+      renderAll();
+    });
+    main.appendChild(addForm);
+
+    // Right lookahead panel
+    const aside = document.createElement("aside");
+    aside.className = "pt-dayview-aside";
+    const asideHead = document.createElement("h3");
+    asideHead.className = "pt-panel-sec-title";
+    asideHead.textContent = "Next 3 days";
+    aside.appendChild(asideHead);
+
+    for (let i = 1; i <= 3; i++) {
+      const iso = addDaysISO(state.selectedDate, i);
+      const listEl = document.createElement("div");
+      listEl.className = "pt-panel-list";
+      const h = document.createElement("div");
+      h.className = "pt-panel-sec-head";
+      const t = document.createElement("span");
+      t.className = "pt-panel-sec-title";
+      t.textContent = formatHumanDate(iso);
+      h.appendChild(t);
+      listEl.appendChild(h);
+
+      const items = entriesMap.get(iso) || [];
+      if (items.length === 0) {
+        const em = document.createElement("div");
+        em.className = "pt-panel-empty";
+        em.textContent = "Clear";
+        listEl.appendChild(em);
+      } else {
+        for (const item of items) listEl.appendChild(createPanelTaskRow(item.task, item.projected));
+      }
+      aside.appendChild(listEl);
+    }
+
+    shell.append(main, aside);
+    canvasContentEl.appendChild(shell);
+  }
+
+  function createDayViewRow(task, projected) {
+    const row = document.createElement("div");
+    row.className = "pt-dayview-row";
+    row.dataset.prio = String(task.priority);
+    if (!projected && task.completed) row.classList.add("is-done");
+    if (!projected) row.appendChild(createCheckButton(task));
+
+    const body = document.createElement("div");
+    const title = document.createElement("div");
+    title.className = "pt-dayview-title";
+    title.textContent = task.title;
+    const meta = document.createElement("div");
+    meta.className = "pt-dayview-meta";
+    meta.textContent = projected ? `${task.project} · Projected (${task.recurrence})` : task.recurrence ? `${task.project} · Repeats ${task.recurrence}` : task.project;
+    body.append(title, meta);
+    row.appendChild(body);
+    return row;
+  }
+
+  // 4. AGENDA VIEW
+  function renderAgendaView() {
+    const scroll = document.createElement("div");
+    scroll.className = "pt-agenda-scroll";
+
+    const startISO = TODAY_ISO;
+    const endISO = addDaysISO(TODAY_ISO, 45);
+    const entriesMap = buildEntriesMap(startISO, endISO);
+
+    const overdue = getOverdueTasks();
+    if (overdue.length > 0) {
+      const grp = document.createElement("div");
+      grp.className = "pt-agenda-group is-overdue";
+      const head = document.createElement("div");
+      head.className = "pt-agenda-sticky-head";
+      head.textContent = `Overdue (${overdue.length})`;
+      grp.appendChild(head);
+      for (const t of overdue) grp.appendChild(createDayViewRow(t, false));
+      scroll.appendChild(grp);
+    }
+
+    for (let i = 0; i <= 45; i++) {
+      const iso = addDaysISO(startISO, i);
+      const dayEntries = entriesMap.get(iso) || [];
+      if (dayEntries.length === 0) continue;
+
+      const grp = document.createElement("div");
+      grp.className = "pt-agenda-group";
+      grp.dataset.iso = iso;
+      if (iso === TODAY_ISO) grp.classList.add("is-today");
+
+      const head = document.createElement("div");
+      head.className = "pt-agenda-sticky-head";
+      const left = document.createElement("span");
+      left.textContent = formatHumanDate(iso);
+      const right = document.createElement("span");
+      right.className = "pt-panel-sec-count";
+      right.textContent = `${dayEntries.length} ${dayEntries.length === 1 ? "task" : "tasks"}`;
+      head.append(left, right);
+      grp.appendChild(head);
+
+      for (const e of dayEntries) grp.appendChild(createDayViewRow(e.task, e.projected));
+      scroll.appendChild(grp);
+    }
+
+    canvasContentEl.appendChild(scroll);
+  }
+
+  // 5. YEAR VIEW
+  function renderYearView() {
+    const shell = document.createElement("div");
+    shell.className = "pt-year-shell";
+
+    const bar = document.createElement("div");
+    bar.className = "pt-year-toolbar";
+    const h2 = document.createElement("h2");
+    h2.className = "pt-panel-sec-title";
+    h2.textContent = `${state.yearViewYear} Overview`;
+
+    const nav = document.createElement("div");
+    nav.className = "pt-dayview-nav";
+    const y26 = document.createElement("button");
+    y26.type = "button";
+    y26.className = `pt-pill-btn ${state.yearViewYear === 2026 ? "is-active" : ""}`;
+    y26.textContent = "2026";
+    y26.addEventListener("click", () => {
+      state.yearViewYear = 2026;
+      renderAll();
+    });
+    const y27 = document.createElement("button");
+    y27.type = "button";
+    y27.className = `pt-pill-btn ${state.yearViewYear === 2027 ? "is-active" : ""}`;
+    y27.textContent = "2027";
+    y27.addEventListener("click", () => {
+      state.yearViewYear = 2027;
+      renderAll();
+    });
+    nav.append(y26, y27);
+    bar.append(h2, nav);
+    shell.appendChild(bar);
+
+    const entriesMap = buildEntriesMap(`${state.yearViewYear}-01-01`, `${state.yearViewYear}-12-31`);
+    const grid = document.createElement("div");
+    grid.className = "pt-year-grid";
+
+    for (let m = 0; m < 12; m++) {
+      const card = document.createElement("div");
+      card.className = "pt-year-card";
+
+      const mBtn = document.createElement("button");
+      mBtn.type = "button";
+      mBtn.className = "pt-year-month-btn";
+      mBtn.textContent = MONTHS[m];
+      mBtn.addEventListener("click", () => {
+        state.selectedDate = formatISO(new Date(state.yearViewYear, m, 1));
+        state.miniYear = state.yearViewYear;
+        state.miniMonth = m;
+        state.view = "month";
+        renderAll();
+      });
+      card.appendChild(mBtn);
+
+      const daysGrid = document.createElement("div");
+      daysGrid.className = "pt-year-days";
+      for (const l of ["S", "M", "T", "W", "T", "F", "S"]) {
+        const s = document.createElement("span");
+        s.className = "pt-year-dow";
+        s.textContent = l;
+        daysGrid.appendChild(s);
+      }
+
+      const firstDay = new Date(state.yearViewYear, m, 1).getDay();
+      const numDays = new Date(state.yearViewYear, m + 1, 0).getDate();
+      for (let pad = 0; pad < firstDay; pad++) {
+        daysGrid.appendChild(document.createElement("span"));
+      }
+      for (let day = 1; day <= numDays; day++) {
+        const iso = formatISO(new Date(state.yearViewYear, m, day));
+        const count = (entriesMap.get(iso) || []).length;
+        const lvl = count === 0 ? 0 : count === 1 ? 1 : count <= 3 ? 2 : 3;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pt-year-day";
+        if (lvl > 0) btn.classList.add(`lvl-${lvl}`);
+        if (iso === TODAY_ISO) btn.classList.add("is-today");
+        btn.textContent = String(day);
+        btn.title = count > 0 ? `${iso}: ${count} tasks` : iso;
+        btn.addEventListener("click", () => {
+          state.selectedDate = iso;
+          state.view = "day";
+          renderAll();
+        });
+        daysGrid.appendChild(btn);
+      }
+      card.appendChild(daysGrid);
+      grid.appendChild(card);
+    }
+
+    shell.appendChild(grid);
+    canvasContentEl.appendChild(shell);
+  }
+
+  // Quick-Add Modal
+  const qaBackdrop = document.getElementById("quick-add-backdrop");
+  const qaForm = document.getElementById("qa-form");
+  const qaTitleInput = document.getElementById("qa-title-input");
+  const qaDateInput = document.getElementById("qa-date-input");
+  const qaProjectSelect = document.getElementById("qa-project-select");
+  const qaPrioSelect = document.getElementById("qa-prio-select");
+
+  function openQuickAddModal(iso) {
+    qaTitleInput.value = "";
+    qaDateInput.value = iso;
+    qaBackdrop.hidden = false;
+    qaTitleInput.focus();
+  }
+
+  function closeQuickAddModal() {
+    qaBackdrop.hidden = true;
+  }
+
+  document.getElementById("qa-close-btn").addEventListener("click", closeQuickAddModal);
+  document.getElementById("qa-cancel-btn").addEventListener("click", closeQuickAddModal);
+  qaBackdrop.addEventListener("click", (e) => {
+    if (e.target === qaBackdrop) closeQuickAddModal();
+  });
+
+  qaForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const title = qaTitleInput.value.trim();
+    if (!title) return;
+    tasks.push({
+      id: `t-${++nextId}`,
+      title,
+      dueDate: qaDateInput.value || state.selectedDate,
+      project: qaProjectSelect.value,
+      priority: Number(qaPrioSelect.value),
+      completed: false,
+      recurrence: null,
+    });
+    closeQuickAddModal();
+    renderAll();
+  });
+
+  // Topbar Event Listeners
+  document.getElementById("sidebar-toggle-btn").addEventListener("click", () => {
+    state.railCollapsed = !state.railCollapsed;
+    document.getElementById("sidebar-toggle-btn").setAttribute("aria-expanded", state.railCollapsed ? "false" : "true");
+    renderAll();
+  });
+
+  document.querySelectorAll("#view-segmented .pt-seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.view = btn.dataset.view;
+      renderAll();
+    });
+  });
+
+  document.querySelectorAll("#proposal-segmented .pt-seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.proposal = btn.dataset.proposal;
+      if (state.proposal === "canvas") state.inspectorOpen = false;
+      renderAll();
+    });
+  });
+
+  const futureBtn = document.getElementById("future-toggle-btn");
+  futureBtn.addEventListener("click", () => {
+    state.showFuture = !state.showFuture;
+    futureBtn.classList.toggle("is-active", state.showFuture);
+    futureBtn.setAttribute("aria-pressed", state.showFuture ? "true" : "false");
+    renderAll();
+  });
+
+  document.getElementById("today-jump-btn").addEventListener("click", () => {
+    state.selectedDate = TODAY_ISO;
+    state.miniYear = 2026;
+    state.miniMonth = 11;
+    state.stickyMonthLabel = "December 2026";
+    renderAll();
+    if (state.view === "month") {
+      const scrollEl = canvasContentEl.querySelector(".pt-month-scroll");
+      const todayCell = canvasContentEl.querySelector(`.pt-day-cell[data-iso="${TODAY_ISO}"]`);
+      const weekRow = todayCell?.closest(".pt-month-week");
+      if (scrollEl && weekRow) scrollEl.scrollTo({ top: weekRow.offsetTop, behavior: "smooth" });
+    }
+  });
+
+  unschedToggleBtn.addEventListener("click", () => {
+    state.unscheduledOpen = !state.unscheduledOpen;
+    renderAll();
+  });
+
+  document.getElementById("unsched-close-btn").addEventListener("click", () => {
+    state.unscheduledOpen = false;
+    renderAll();
+  });
+
+  document.querySelectorAll(".pt-accent-dot").forEach((dot) => {
+    dot.addEventListener("click", () => {
+      const accent = dot.dataset.accent;
+      document.documentElement.dataset.accent = accent;
+      document.querySelectorAll(".pt-accent-dot").forEach((d) => d.classList.toggle("is-active", d === dot));
+    });
+  });
+
+  document.getElementById("theme-toggle-btn").addEventListener("click", () => {
+    const cur = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+  });
+
+  floatingMiniBtnEl.addEventListener("click", () => {
+    const open = floatingMiniPopoverEl.hidden;
+    floatingMiniPopoverEl.hidden = !open;
+    floatingMiniBtnEl.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) renderMiniCalendar(floatingMiniPopoverEl);
+  });
+
+  // Initial render
+  renderAll();
+})();
+
+</script>
+</body>
+</html>

@@ -238,6 +238,11 @@ export class PureTasksView extends ItemView {
   private calYear = new Date().getFullYear();
   private calMonth = new Date().getMonth();
   private calAnchorDate = todayISO();
+  private calSelectedDate = todayISO();
+  private calMiniYear = new Date().getFullYear();
+  private calMiniMonth = new Date().getMonth();
+  private calUnscheduledOpen = false;
+  private calMonthScrollAnchorISO: string | null = null;
 
   // Dashboard state
   private dashPeriod: "day" | "week" | "month" | "year" = "week";
@@ -733,6 +738,25 @@ export class PureTasksView extends ItemView {
     this.recentViews = [entry, ...this.recentViews.filter((x) => x.key !== entryKey)].slice(0, 6);
   }
 
+  public remapActiveFilterFolder(oldFolderPath: string, newFolderPath: string): void {
+    if (this.filter.kind !== "project") return;
+    const clean = (p: string) => p.trim().replace(/^\/+|\/+$/g, "");
+    const cur = clean(this.filter.folderPath);
+    const oldP = clean(oldFolderPath);
+    const newP = clean(newFolderPath);
+    if (!cur || !oldP) return;
+    if (cur.toLowerCase() === oldP.toLowerCase()) {
+      const nextName = newP.split("/").pop() || this.filter.name;
+      this.filter = { kind: "project", folderPath: newP, name: nextName };
+    } else if (cur.toLowerCase().startsWith(`${oldP.toLowerCase()}/`)) {
+      this.filter = {
+        kind: "project",
+        folderPath: `${newP}${cur.slice(oldP.length)}`,
+        name: this.filter.name,
+      };
+    }
+  }
+
   public async openTaskByPath(filePath: string): Promise<void> {
     await this.refresh();
     const task = this.tasks.find((t) => t.filePath === filePath);
@@ -1129,15 +1153,7 @@ export class PureTasksView extends ItemView {
   }
 
   private async openTaskInPureNode(task: PureTask): Promise<void> {
-    const targetFile = this.app.vault.getAbstractFileByPath(task.filePath);
-    if (!(targetFile instanceof TFile)) return;
-    const leaf = this.app.workspace.getLeaf("tab");
-    await leaf.setViewState({
-      type: "pure-node-view",
-      active: true,
-      state: { file: targetFile.path },
-    });
-    await this.app.workspace.revealLeaf(leaf);
+    await this.plugin.openFileInPureNode(task.filePath);
   }
 
   private showTaskProjectMenu(
@@ -1915,19 +1931,58 @@ export class PureTasksView extends ItemView {
       root.removeClass("pt-sidebar-light");
     }
 
+    const computeHexLum = (rawHex: string): number | null => {
+      const hex = rawHex.trim().replace(/^#/, "");
+      const fullHex =
+        hex.length === 3
+          ? hex
+              .split("")
+              .map((c) => c + c)
+              .join("")
+          : hex;
+      if (!/^[0-9a-f]{6}$/i.test(fullHex)) return null;
+      const r = parseInt(fullHex.slice(0, 2), 16) / 255;
+      const g = parseInt(fullHex.slice(2, 4), 16) / 255;
+      const b = parseInt(fullHex.slice(4, 6), 16) / 255;
+      const toLin = (c: number) =>
+        c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+      return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+    };
+
+    if (surfaces.calRailColor) {
+      root.setCssProps({ "--pt-surface-cal-rail": surfaces.calRailColor });
+      const lum = computeHexLum(surfaces.calRailColor);
+      if (lum !== null) {
+        root.toggleClass("pt-cal-rail-dark", lum < 0.36);
+        root.toggleClass("pt-cal-rail-light", lum >= 0.36);
+      } else {
+        root.removeClass("pt-cal-rail-dark");
+        root.removeClass("pt-cal-rail-light");
+      }
+    } else {
+      root.setCssProps({ "--pt-surface-cal-rail": "" });
+      root.removeClass("pt-cal-rail-dark");
+      root.removeClass("pt-cal-rail-light");
+    }
+
     const compact = this.computeIsCompact();
     this.isCompactViewport = compact;
     const collapsed = this.plugin.settings.sidebarCollapsed ? "is-sidebar-collapsed" : "";
+    const iconOnly =
+      !compact && !this.plugin.settings.sidebarCollapsed && Boolean(this.plugin.settings.sidebarIconOnly);
+    const ICON_ONLY_WIDTH = 52;
     const shell = root.createDiv({
-      cls: `pt-shell ${collapsed} ${compact ? "is-compact" : ""} ${this.sidebarOpenMobile ? "pt-sidebar-open" : ""}`,
+      cls: `pt-shell ${collapsed} ${iconOnly ? "is-sidebar-icon-only" : ""} ${compact ? "is-compact" : ""} ${this.sidebarOpenMobile ? "pt-sidebar-open" : ""}`,
     });
-    if (this.plugin.settings.sidebarWidth) {
+    if (iconOnly) {
+      shell.setCssProps({ "--pt-sidebar-w": `${ICON_ONLY_WIDTH}px` });
+    } else if (this.plugin.settings.sidebarWidth) {
       shell.setCssProps({ "--pt-sidebar-w": `${this.plugin.settings.sidebarWidth}px` });
     }
 
     // --- SIDEBAR (Todoist-style) ---
     const sidebar = shell.createDiv({ cls: "pt-sidebar" });
-    this.renderSidebar(sidebar);
+    this.renderSidebar(sidebar, iconOnly);
 
     // Backdrop scrim for compact/windowed slide-over navigation drawer
     const backdrop = shell.createDiv({ cls: "pt-sidebar-backdrop" });
@@ -1937,11 +1992,19 @@ export class PureTasksView extends ItemView {
       this.render();
     });
 
-    // Drag handle along the sidebar seam to resize or drag left to close (double-click to reset)
+    // Drag handle along the sidebar seam to resize, snap to icon-only rail, or drag left to hide
     const sidebarResizer = shell.createDiv({
       cls: "pt-sidebar-resizer",
-      attr: { title: "Drag to resize sidebar (drag left to hide, double-click to reset)" },
+      attr: {
+        title: iconOnly
+          ? "Drag right to expand, drag left to hide, or double-click to expand"
+          : "Drag to resize (drag left for icon-only rail or to hide, double-click to reset)",
+      },
     });
+    const snapBadge = sidebarResizer.createDiv({ cls: "pt-sidebar-snap-badge" });
+    const snapBadgeIco = snapBadge.createSpan({ cls: "pt-sidebar-snap-ico" });
+    const snapBadgeText = snapBadge.createSpan({ cls: "pt-sidebar-snap-text" });
+
     sidebarResizer.addEventListener("pointerdown", (e) => {
       if ((e.pointerType !== "touch" && e.button !== 0) || this.plugin.settings.sidebarCollapsed) return;
       e.preventDefault();
@@ -1952,36 +2015,92 @@ export class PureTasksView extends ItemView {
         // ignore if unsupported
       }
       const startX = e.clientX;
-      const startW = sidebar.getBoundingClientRect().width || this.plugin.settings.sidebarWidth || 248;
-      let latestW = Math.round(startW);
-      let willCollapse = false;
+      const startedIconOnly = Boolean(this.plugin.settings.sidebarIconOnly);
+      const startW =
+        sidebar.getBoundingClientRect().width ||
+        (startedIconOnly ? ICON_ONLY_WIDTH : this.plugin.settings.sidebarWidth || 248);
+      const expandedFallbackW = this.plugin.settings.sidebarWidth || 248;
+      let latestExpandedW = startedIconOnly ? expandedFallbackW : Math.round(startW);
+      let snapMode: "expanded" | "icon-only" | "collapse" = startedIconOnly ? "icon-only" : "expanded";
+      let lastBadgeMode: "expanded" | "icon-only" | "collapse" = snapMode;
+      const iconOnlyEnterThreshold = startedIconOnly ? 116 : 148;
+      const collapseThreshold = 34;
+
       shell.addClass("is-resizing-sidebar");
       sidebarResizer.addClass("is-resizing");
 
+      const updateSnapBadge = (mode: "expanded" | "icon-only" | "collapse", clientY: number) => {
+        const shellRect = shell.getBoundingClientRect();
+        const relY = Math.max(28, Math.min(shellRect.height - 28, Math.round(clientY - shellRect.top)));
+        snapBadge.setCssProps({ "--pt-snap-y": `${relY}px` });
+        if (mode === lastBadgeMode && sidebarResizer.hasClass("is-showing-snap") === (mode !== "expanded")) {
+          return;
+        }
+        lastBadgeMode = mode;
+        sidebarResizer.toggleClass("is-showing-snap", mode !== "expanded");
+        sidebarResizer.toggleClass("is-snap-icon-only", mode === "icon-only");
+        sidebarResizer.toggleClass("is-snap-collapse", mode === "collapse");
+        if (mode === "icon-only") {
+          snapBadgeIco.empty();
+          setIcon(snapBadgeIco, "panel-left-dashed");
+          snapBadgeText.setText("Icons Only");
+        } else if (mode === "collapse") {
+          snapBadgeIco.empty();
+          setIcon(snapBadgeIco, "panel-left-close");
+          snapBadgeText.setText("Hide Sidebar");
+        }
+      };
+
       const onMove = (ev: PointerEvent) => {
         const rawW = Math.round(startW + (ev.clientX - startX));
-        willCollapse = rawW < 110;
-        sidebar.toggleClass("is-collapsing", willCollapse);
-        const clampedW = Math.max(160, Math.min(480, rawW));
-        if (!willCollapse) {
-          latestW = clampedW;
+        if (rawW < collapseThreshold) {
+          snapMode = "collapse";
+          shell.addClass("is-sidebar-icon-only");
+          sidebar.addClass("is-collapsing");
+          shell.setCssProps({ "--pt-sidebar-w": `${Math.max(28, rawW)}px` });
+        } else if (rawW < iconOnlyEnterThreshold) {
+          snapMode = "icon-only";
+          shell.addClass("is-sidebar-icon-only");
+          sidebar.removeClass("is-collapsing");
+          shell.setCssProps({ "--pt-sidebar-w": `${ICON_ONLY_WIDTH}px` });
+        } else {
+          snapMode = "expanded";
+          shell.removeClass("is-sidebar-icon-only");
+          sidebar.removeClass("is-collapsing");
+          const clampedW = Math.max(160, Math.min(480, rawW));
+          latestExpandedW = clampedW;
+          shell.setCssProps({ "--pt-sidebar-w": `${clampedW}px` });
         }
-        shell.setCssProps({ "--pt-sidebar-w": `${willCollapse ? Math.max(72, rawW) : clampedW}px` });
+        updateSnapBadge(snapMode, ev.clientY);
       };
+
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
         shell.removeClass("is-resizing-sidebar");
         sidebarResizer.removeClass("is-resizing");
+        sidebarResizer.removeClass("is-showing-snap");
+        sidebarResizer.removeClass("is-snap-icon-only");
+        sidebarResizer.removeClass("is-snap-collapse");
         sidebar.removeClass("is-collapsing");
-        if (willCollapse) {
-          shell.setCssProps({ "--pt-sidebar-w": `${latestW}px` });
+
+        if (snapMode === "collapse") {
+          this.plugin.settings.sidebarWidth = latestExpandedW;
           this.plugin.settings.sidebarCollapsed = true;
           void this.plugin.saveSettings();
           return;
         }
-        this.plugin.settings.sidebarWidth = latestW;
+        if (snapMode === "icon-only") {
+          this.plugin.settings.sidebarWidth = latestExpandedW;
+          this.plugin.settings.sidebarIconOnly = true;
+          this.plugin.settings.sidebarCollapsed = false;
+          void this.plugin.saveSettings();
+          return;
+        }
+        this.plugin.settings.sidebarIconOnly = false;
+        this.plugin.settings.sidebarCollapsed = false;
+        this.plugin.settings.sidebarWidth = latestExpandedW;
         void this.plugin.saveSettings();
       };
       window.addEventListener("pointermove", onMove);
@@ -1991,8 +2110,14 @@ export class PureTasksView extends ItemView {
     sidebarResizer.addEventListener("dblclick", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.plugin.settings.sidebarWidth = undefined;
-      shell.style.removeProperty("--pt-sidebar-w");
+      if (this.plugin.settings.sidebarIconOnly) {
+        this.plugin.settings.sidebarIconOnly = false;
+      } else {
+        this.plugin.settings.sidebarWidth = undefined;
+      }
+      shell.setCssProps({
+        "--pt-sidebar-w": `${this.plugin.settings.sidebarWidth || 248}px`,
+      });
       void this.plugin.saveSettings();
     });
 
@@ -2048,7 +2173,21 @@ export class PureTasksView extends ItemView {
     }
   }
 
-  private renderSidebar(sidebar: HTMLElement): void {
+  private renderSidebar(sidebar: HTMLElement, iconOnly = false): void {
+    const applyIconTooltip = (el: HTMLElement, label: string, count?: number | string) => {
+      if (!iconOnly) return;
+      const suffix =
+        typeof count === "number"
+          ? count > 0
+            ? ` (${count})`
+            : ""
+          : count
+            ? ` (${count})`
+            : "";
+      el.setAttr("aria-label", `${label}${suffix}`);
+      el.setAttr("data-tooltip-position", "right");
+    };
+
     const attachNavDrop = (
       el: HTMLElement,
       onDropTasks: (dropped: PureTask[]) => Promise<void>
@@ -2089,7 +2228,9 @@ export class PureTasksView extends ItemView {
     const smartList = sidebar.createDiv({ cls: "pt-nav-list pt-smart-list" });
     const searchRow = smartList.createDiv({
       cls: "pt-nav-item",
-      attr: { title: "Search Pure Tasks (/)", "aria-label": "Search Pure Tasks" },
+      attr: iconOnly
+        ? { "aria-label": "Search Pure Tasks (/)", "data-tooltip-position": "right" }
+        : { title: "Search Pure Tasks (/)", "aria-label": "Search Pure Tasks" },
     });
     const searchIco = searchRow.createSpan({ cls: "pt-nav-ico" });
     setIcon(searchIco, "search");
@@ -2114,6 +2255,7 @@ export class PureTasksView extends ItemView {
     for (const s of smartItems) {
       const active = this.filter.kind === "smart" && this.filter.smart === s.key;
       const row = smartList.createDiv({ cls: `pt-nav-item ${active ? "is-active" : ""}` });
+      applyIconTooltip(row, s.label, s.count);
       const ico = row.createSpan({ cls: "pt-nav-ico" });
       setIcon(ico, s.icon);
       if (!active && !this.plugin.settings.monochromeSidebar) ico.style.color = s.color;
@@ -2156,6 +2298,7 @@ export class PureTasksView extends ItemView {
     if (this.plugin.settings.enableShoppingModule) {
       const shopActive = this.filter.kind === "shopping";
       const shopRow = smartList.createDiv({ cls: `pt-nav-item ${shopActive ? "is-active" : ""}` });
+      applyIconTooltip(shopRow, "Shopping", this.shoppingData.totalOpen);
       const shopIco = shopRow.createSpan({ cls: "pt-nav-ico" });
       setIcon(shopIco, "shopping-cart");
       shopRow.createSpan({ cls: "pt-nav-name", text: "Shopping" });
@@ -2172,6 +2315,7 @@ export class PureTasksView extends ItemView {
     // Filters & Tags nav item
     const fltHomeActive = this.filter.kind === "filtersHome";
     const fltHomeRow = smartList.createDiv({ cls: `pt-nav-item ${fltHomeActive ? "is-active" : ""}` });
+    applyIconTooltip(fltHomeRow, "Filters & Tags");
     const fltHomeIco = fltHomeRow.createSpan({ cls: "pt-nav-ico" });
     setIcon(fltHomeIco, "layout-grid");
     fltHomeRow.createSpan({ cls: "pt-nav-name", text: "Filters & Tags" });
@@ -2184,6 +2328,7 @@ export class PureTasksView extends ItemView {
     // Dashboard nav item
     const dashActive = this.filter.kind === "dashboard";
     const dashRow = smartList.createDiv({ cls: `pt-nav-item ${dashActive ? "is-active" : ""}` });
+    applyIconTooltip(dashRow, "Dashboard");
     const dashIco = dashRow.createSpan({ cls: "pt-nav-ico" });
     setIcon(dashIco, "bar-chart-3");
     dashRow.createSpan({ cls: "pt-nav-name", text: "Dashboard" });
@@ -2209,6 +2354,7 @@ export class PureTasksView extends ItemView {
         const active = this.filter.kind === "savedFilter" && this.filter.filterId === sf.id;
         const count = this.tasks.filter((t) => !t.completed && evaluateFilter(t, sf)).length;
         const row = favList.createDiv({ cls: `pt-nav-item ${active ? "is-active" : ""}` });
+        applyIconTooltip(row, sf.name, count);
         const ico = row.createSpan({ cls: "pt-nav-ico" });
         setIcon(ico, "droplet");
         row.createSpan({ cls: "pt-nav-name", text: sf.name });
@@ -2222,6 +2368,7 @@ export class PureTasksView extends ItemView {
           (t) => !t.completed && !t.isActiveChecklist && t.tags.some((x) => x.toLowerCase() === tag.toLowerCase())
         ).length;
         const row = favList.createDiv({ cls: `pt-nav-item ${active ? "is-active" : ""}` });
+        applyIconTooltip(row, `#${tag}`, count);
         const ico = row.createSpan({ cls: "pt-nav-ico" });
         setIcon(ico, "tag");
         row.createSpan({ cls: "pt-nav-name", text: tag });
@@ -2236,6 +2383,7 @@ export class PureTasksView extends ItemView {
       for (const p of favProjects) {
         const active = this.filter.kind === "project" && this.filter.folderPath === p.folderPath;
         const row = favList.createDiv({ cls: `pt-nav-item ${active ? "is-active" : ""}` });
+        applyIconTooltip(row, p.name, p.openCount);
         const ico = row.createSpan({ cls: "pt-nav-ico" });
         setIcon(ico, p.icon || "hash");
         if (!active && !this.plugin.settings.monochromeSidebar) ico.style.color = p.color;
@@ -2276,6 +2424,7 @@ export class PureTasksView extends ItemView {
       for (const p of nonInboxProjects) {
         const active = this.filter.kind === "project" && this.filter.folderPath === p.folderPath;
         const row = projList.createDiv({ cls: `pt-nav-item pt-proj-row ${active ? "is-active" : ""}` });
+        applyIconTooltip(row, p.name, p.openCount);
 
         const ico = row.createSpan({ cls: "pt-nav-ico" });
         setIcon(ico, p.icon || "hash");
@@ -2324,6 +2473,7 @@ export class PureTasksView extends ItemView {
       const tplRow = chkNav.createDiv({
         cls: `pt-nav-item ${this.filter.kind === "templates" ? "is-active" : ""}`,
       });
+      applyIconTooltip(tplRow, "Templates", this.templates.length);
       const tplIco = tplRow.createSpan({ cls: "pt-nav-ico" });
       setIcon(tplIco, "copy");
       tplRow.createSpan({ cls: "pt-nav-name", text: "Templates" });
@@ -2339,6 +2489,7 @@ export class PureTasksView extends ItemView {
         for (const a of this.activeChecklists) {
           const active = this.filter.kind === "active" && this.filter.filePath === a.filePath;
           const row = chkNav.createDiv({ cls: `pt-nav-item ${active ? "is-active" : ""}` });
+          applyIconTooltip(row, a.name, `${a.totalCount - a.openCount}/${a.totalCount}`);
           const ico = row.createSpan({ cls: "pt-nav-ico" });
           setIcon(ico, "list-checks");
           row.createSpan({ cls: "pt-nav-name", text: a.name });
@@ -3192,8 +3343,8 @@ export class PureTasksView extends ItemView {
         const surfList = drawer.createDiv({ cls: "pt-pop-prio-list" });
         const surfItems: Array<{
           label: string;
-          colorKey: "trayColor" | "sidebarColor";
-          framelessKey: "trayFrameless" | "sidebarFrameless";
+          colorKey: "trayColor" | "sidebarColor" | "calRailColor";
+          framelessKey?: "trayFrameless" | "sidebarFrameless";
           cssVar: string;
           fallbackHex: string;
         }> = [
@@ -3211,12 +3362,18 @@ export class PureTasksView extends ItemView {
             cssVar: "--pt-surface-sidebar",
             fallbackHex: "#ececee",
           },
+          {
+            label: "Calendar Sidebar",
+            colorKey: "calRailColor",
+            cssVar: "--pt-surface-cal-rail",
+            fallbackHex: "#f4f5f7",
+          },
         ];
 
         for (const item of surfItems) {
           const row = surfList.createDiv({ cls: "pt-pop-row" });
           row.createSpan({ cls: "pt-pop-label", text: item.label });
-          const isFrameless = Boolean(surf[item.framelessKey]);
+          const isFrameless = item.framelessKey ? Boolean(surf[item.framelessKey]) : false;
           const col = surf[item.colorKey] || item.fallbackHex;
           const swatch = row.createEl("label", {
             cls: `pt-prio-color-btn pt-surface-swatch ${isFrameless ? "is-dimmed" : ""}`,
@@ -3234,16 +3391,34 @@ export class PureTasksView extends ItemView {
           picker.addEventListener("input", () => {
             swatch.setCssStyles({ backgroundColor: picker.value });
             swatch.removeClass("is-dimmed");
-            this.contentEl.removeClass(item.framelessKey === "trayFrameless" ? "pt-tray-frameless" : "pt-sidebar-frameless");
+            if (item.framelessKey) {
+              this.contentEl.removeClass(item.framelessKey === "trayFrameless" ? "pt-tray-frameless" : "pt-sidebar-frameless");
+            }
             this.contentEl.setCssProps({ [item.cssVar]: picker.value });
+            if (item.colorKey === "calRailColor") {
+              const hex = picker.value.trim().replace(/^#/, "");
+              if (/^[0-9a-f]{6}$/i.test(hex)) {
+                const r = parseInt(hex.slice(0, 2), 16) / 255;
+                const g = parseInt(hex.slice(2, 4), 16) / 255;
+                const b = parseInt(hex.slice(4, 6), 16) / 255;
+                const toLin = (c: number) =>
+                  c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+                const lum = 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+                this.contentEl.toggleClass("pt-cal-rail-dark", lum < 0.36);
+                this.contentEl.toggleClass("pt-cal-rail-light", lum >= 0.36);
+              }
+            }
           });
           picker.addEventListener("change", () => { void (async () => {
-            this.plugin.settings.surfaces = {
+            const nextSurfaces = {
               ...DEFAULT_SURFACES,
               ...this.plugin.settings.surfaces,
               [item.colorKey]: picker.value,
-              [item.framelessKey]: false,
             };
+            if (item.framelessKey) {
+              nextSurfaces[item.framelessKey] = false;
+            }
+            this.plugin.settings.surfaces = nextSurfaces;
             await this.plugin.saveSettings();
           })(); });
         }
@@ -3480,6 +3655,23 @@ export class PureTasksView extends ItemView {
             }
           })();
         });
+        if (!isShoppingView && this.layout === "calendar") {
+          const isCalRailVisible = !this.plugin.settings.calRailCollapsed;
+          const calRailBtn = strip.createEl("button", {
+            cls: `pt-pop-tool-btn ${isCalRailVisible ? "is-active" : ""}`,
+            attr: {
+              type: "button",
+              title: isCalRailVisible ? "Hide Calendar Sidebar" : "Show Calendar Sidebar",
+              "aria-label": isCalRailVisible ? "Hide Calendar Sidebar" : "Show Calendar Sidebar",
+            },
+          });
+          setIcon(calRailBtn, "calendar-days");
+          calRailBtn.addEventListener("click", () => {
+            this.plugin.settings.calRailCollapsed = !this.plugin.settings.calRailCollapsed;
+            void this.plugin.saveSettings();
+            this.render();
+          });
+        }
         if (isShoppingView && this.shoppingState.mode === "pantry") {
           const isRailVisible = !this.plugin.settings.pantryRailCollapsed;
           const railBtn = strip.createEl("button", {
@@ -3756,6 +3948,18 @@ export class PureTasksView extends ItemView {
       futureToggle.addEventListener("change", () => {
         this.showFutureRecurrences = futureToggle.checked;
         this.persistCurrentViewSettings();
+        this.render();
+      });
+    }
+
+    if (this.layout === "calendar") {
+      const railRow = pop.createDiv({ cls: "pt-pop-row" });
+      railRow.createSpan({ cls: "pt-pop-label", text: "Calendar Sidebar" });
+      const railToggle = railRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
+      railToggle.checked = !this.plugin.settings.calRailCollapsed;
+      railToggle.addEventListener("change", () => {
+        this.plugin.settings.calRailCollapsed = !railToggle.checked;
+        void this.plugin.saveSettings();
         this.render();
       });
     }
@@ -6785,6 +6989,7 @@ export class PureTasksView extends ItemView {
     ];
     const shortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const fullWeekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
     interface CalendarEntry {
       task: PureTask;
@@ -6793,35 +6998,47 @@ export class PureTasksView extends ItemView {
     }
 
     const anchorDate = parseDateISO(this.calAnchorDate);
+    const selectedDateObj = parseDateISO(this.calSelectedDate);
     const weekStart = addDays(anchorDate, -anchorDate.getDay());
     const weekEnd = addDays(weekStart, 6);
-    const firstOfMonth = new Date(this.calYear, this.calMonth, 1);
-    const monthStartOffset = firstOfMonth.getDay();
-    const monthGridStart = new Date(this.calYear, this.calMonth, 1 - monthStartOffset);
-    const daysInMonth = new Date(this.calYear, this.calMonth + 1, 0).getDate();
-    const totalMonthCells = Math.ceil((monthStartOffset + daysInMonth) / 7) * 7;
-    const monthGridEnd = new Date(
-      monthGridStart.getFullYear(),
-      monthGridStart.getMonth(),
-      monthGridStart.getDate() + totalMonthCells - 1
-    );
 
-    const rangeStartISO =
+    // Initial 7-month continuous scroll window around (calYear, calMonth): -2 months to +4 months
+    const contStartFirst = new Date(this.calYear, this.calMonth - 2, 1);
+    const monthGridStart = addDays(contStartFirst, -contStartFirst.getDay());
+    const contEndLast = new Date(this.calYear, this.calMonth + 5, 0);
+    const monthGridEnd = addDays(contEndLast, 6 - contEndLast.getDay());
+
+    // Mini calendar 42-day grid range
+    const miniFirst = new Date(this.calMiniYear, this.calMiniMonth, 1);
+    const miniGridStart = addDays(miniFirst, -miniFirst.getDay());
+    const miniGridEnd = addDays(miniGridStart, 41);
+
+    const baseStartISO =
       this.calSubView === "year"
         ? `${this.calYear}-01-01`
         : this.calSubView === "week"
         ? formatDateISO(weekStart)
+        : this.calSubView === "day"
+        ? this.calSelectedDate
         : this.calSubView === "agenda"
-        ? this.calAnchorDate
+        ? today
         : formatDateISO(monthGridStart);
-    const rangeEndISO =
+    const baseEndISO =
       this.calSubView === "year"
         ? `${this.calYear}-12-31`
         : this.calSubView === "week"
         ? formatDateISO(weekEnd)
+        : this.calSubView === "day"
+        ? formatDateISO(addDays(selectedDateObj, 3))
         : this.calSubView === "agenda"
-        ? formatDateISO(addDays(anchorDate, 29))
+        ? formatDateISO(addDays(parseDateISO(today), 45))
         : formatDateISO(monthGridEnd);
+
+    const miniStartISO = formatDateISO(miniGridStart);
+    const miniEndISO = formatDateISO(miniGridEnd);
+    const lookaheadEndISO = formatDateISO(addDays(selectedDateObj, 3));
+    const rangeStartISO = [baseStartISO, miniStartISO, this.calSelectedDate].sort()[0];
+    const rangeEndISO = [baseEndISO, miniEndISO, lookaheadEndISO].sort().reverse()[0];
 
     const byDate = new Map<string, CalendarEntry[]>();
     const unscheduled: PureTask[] = [];
@@ -6834,34 +7051,72 @@ export class PureTasksView extends ItemView {
       }
     }
 
-    if (this.showFutureRecurrences) {
+    const sortDayEntries = (entries: CalendarEntry[]) => {
+      entries.sort((a, b) => {
+        if (a.task.completed !== b.task.completed) return a.task.completed ? 1 : -1;
+        if (a.projected !== b.projected) return a.projected ? 1 : -1;
+        return b.task.priority - a.task.priority;
+      });
+    };
+
+    const projectedSeen = new Set<string>();
+    const ensureProjectedRange = (startISO: string, endISO: string) => {
+      if (!this.showFutureRecurrences) return;
+      const touched = new Set<string>();
       for (const t of list) {
         if (t.completed || !t.dueDate || !t.recurrence) continue;
-        const projectedDates = projectFutureOccurrences(t.dueDate, t.recurrence, rangeStartISO, rangeEndISO);
+        const projectedDates = projectFutureOccurrences(t.dueDate, t.recurrence, startISO, endISO);
         for (const projISO of projectedDates) {
+          const key = `${t.id}|${projISO}`;
+          if (projectedSeen.has(key)) continue;
+          projectedSeen.add(key);
           if (!byDate.has(projISO)) byDate.set(projISO, []);
           byDate.get(projISO)!.push({ task: t, projected: true, projectedDate: projISO });
+          touched.add(projISO);
         }
       }
+      for (const iso of touched) {
+        const entries = byDate.get(iso);
+        if (entries) sortDayEntries(entries);
+      }
+    };
+
+    ensureProjectedRange(rangeStartISO, rangeEndISO);
+
+    for (const [, entries] of byDate) {
+      sortDayEntries(entries);
     }
+
+    const formatHumanDay = (iso: string): string => {
+      if (iso === today) return `Today · ${weekdays[parseDateISO(iso).getDay()]}, ${shortMonths[parseDateISO(iso).getMonth()]} ${parseDateISO(iso).getDate()}`;
+      if (iso === formatDateISO(addDays(parseDateISO(today), 1))) {
+        const tm = parseDateISO(iso);
+        return `Tomorrow · ${weekdays[tm.getDay()]}, ${shortMonths[tm.getMonth()]} ${tm.getDate()}`;
+      }
+      const d = parseDateISO(iso);
+      return `${weekdays[d.getDay()]}, ${shortMonths[d.getMonth()]} ${d.getDate()}`;
+    };
 
     const headerTitle =
       this.calSubView === "year"
         ? `${this.calYear}`
         : this.calSubView === "week"
-        ? `${shortMonths[weekStart.getMonth()]} ${weekStart.getDate()} – ${shortMonths[weekEnd.getMonth()]} ${weekEnd.getDate()}, ${weekEnd.getFullYear()}`
+        ? `${shortMonths[weekStart.getMonth()]} ${weekStart.getDate()} - ${shortMonths[weekEnd.getMonth()]} ${weekEnd.getDate()}, ${weekEnd.getFullYear()}`
+        : this.calSubView === "day"
+        ? `${fullWeekdays[selectedDateObj.getDay()]}, ${shortMonths[selectedDateObj.getMonth()]} ${selectedDateObj.getDate()}`
         : this.calSubView === "agenda"
-        ? `Agenda · ${shortMonths[anchorDate.getMonth()]} ${anchorDate.getDate()}, ${anchorDate.getFullYear()}`
+        ? "Agenda"
         : `${monthNames[this.calMonth]} ${this.calYear}`;
 
     const header = bodyEl.createDiv({ cls: "pt-cal-header" });
-    header.createEl("h2", { cls: "pt-cal-title", text: headerTitle });
+    const titleEl = header.createEl("h2", { cls: "pt-cal-title", text: headerTitle });
 
     const controls = header.createDiv({ cls: "pt-cal-controls" });
     const subTabs = controls.createDiv({ cls: "pt-cal-subtabs" });
     const subModes: Array<{ key: CalendarSubView; label: string }> = [
-      { key: "month", label: "Month" },
+      { key: "day", label: "Day" },
       { key: "week", label: "Week" },
+      { key: "month", label: "Month" },
       { key: "agenda", label: "Agenda" },
       { key: "year", label: "Year" },
     ];
@@ -6869,6 +7124,7 @@ export class PureTasksView extends ItemView {
       const btn = subTabs.createEl("button", {
         cls: `pt-cal-subtab ${this.calSubView === sm.key ? "is-active" : ""}`,
         text: sm.label,
+        attr: { type: "button" },
       });
       btn.addEventListener("click", () => {
         this.calSubView = sm.key;
@@ -6896,16 +7152,35 @@ export class PureTasksView extends ItemView {
       this.renderTaskArea(bodyEl);
     });
 
+    if (unscheduled.length > 0) {
+      const unschedBtn = controls.createEl("button", {
+        cls: `pt-btn pt-cal-unsched-toggle ${this.calUnscheduledOpen ? "is-active" : ""}`,
+        text: `Unscheduled (${unscheduled.length})`,
+        attr: {
+          type: "button",
+          "aria-expanded": this.calUnscheduledOpen ? "true" : "false",
+        },
+      });
+      unschedBtn.addEventListener("click", () => {
+        this.calUnscheduledOpen = !this.calUnscheduledOpen;
+        this.renderTaskArea(bodyEl);
+      });
+    }
+
     const nav = controls.createDiv({ cls: "pt-cal-nav" });
-    const prevBtn = nav.createEl("button", { cls: "pt-btn", text: "‹ Prev" });
-    const todayBtn = nav.createEl("button", { cls: "pt-btn", text: "Today" });
-    const nextBtn = nav.createEl("button", { cls: "pt-btn", text: "Next ›" });
+    const prevBtn = nav.createEl("button", { cls: "pt-btn", text: "‹ Prev", attr: { type: "button" } });
+    const todayBtn = nav.createEl("button", { cls: "pt-btn", text: "Today", attr: { type: "button" } });
+    const nextBtn = nav.createEl("button", { cls: "pt-btn", text: "Next ›", attr: { type: "button" } });
 
     prevBtn.addEventListener("click", () => {
       if (this.calSubView === "year") {
         this.calYear--;
       } else if (this.calSubView === "week") {
         this.calAnchorDate = formatDateISO(addDays(anchorDate, -7));
+        this.calSelectedDate = this.calAnchorDate;
+      } else if (this.calSubView === "day") {
+        this.calSelectedDate = formatDateISO(addDays(selectedDateObj, -1));
+        this.calAnchorDate = this.calSelectedDate;
       } else if (this.calSubView === "agenda") {
         this.calAnchorDate = formatDateISO(addDays(anchorDate, -14));
       } else {
@@ -6914,21 +7189,34 @@ export class PureTasksView extends ItemView {
           this.calMonth = 11;
           this.calYear--;
         }
+        this.calMiniYear = this.calYear;
+        this.calMiniMonth = this.calMonth;
+        this.calMonthScrollAnchorISO = null;
       }
       this.renderTaskArea(bodyEl);
     });
+
     todayBtn.addEventListener("click", () => {
       const now = new Date();
       this.calYear = now.getFullYear();
       this.calMonth = now.getMonth();
-      this.calAnchorDate = todayISO();
+      this.calMiniYear = this.calYear;
+      this.calMiniMonth = this.calMonth;
+      this.calAnchorDate = today;
+      this.calSelectedDate = today;
+      this.calMonthScrollAnchorISO = null;
       this.renderTaskArea(bodyEl);
     });
+
     nextBtn.addEventListener("click", () => {
       if (this.calSubView === "year") {
         this.calYear++;
       } else if (this.calSubView === "week") {
         this.calAnchorDate = formatDateISO(addDays(anchorDate, 7));
+        this.calSelectedDate = this.calAnchorDate;
+      } else if (this.calSubView === "day") {
+        this.calSelectedDate = formatDateISO(addDays(selectedDateObj, 1));
+        this.calAnchorDate = this.calSelectedDate;
       } else if (this.calSubView === "agenda") {
         this.calAnchorDate = formatDateISO(addDays(anchorDate, 14));
       } else {
@@ -6937,123 +7225,310 @@ export class PureTasksView extends ItemView {
           this.calMonth = 0;
           this.calYear++;
         }
+        this.calMiniYear = this.calYear;
+        this.calMiniMonth = this.calMonth;
+        this.calMonthScrollAnchorISO = null;
       }
       this.renderTaskArea(bodyEl);
     });
 
-    const renderDayCell = (grid: HTMLElement, cellDate: Date, isOutside: boolean, extraCls = "") => {
-      const cellISO = formatDateISO(cellDate);
-      const isToday = cellISO === today;
-      const cell = grid.createDiv({
-        cls: `pt-cal-cell ${isOutside ? "is-outside" : ""} ${isToday ? "is-today" : ""} ${extraCls}`,
-      });
+    const workspace = bodyEl.createDiv({ cls: "pt-cal-workspace" });
+    const mainPane = workspace.createDiv({ cls: "pt-cal-main" });
 
-      cell.addEventListener("dragover", (e) => {
+    const attachDropHandlers = (el: HTMLElement, targetISO: string) => {
+      el.addEventListener("dragover", (e) => {
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-        cell.addClass("is-drag-over");
+        el.addClass("is-drag-over");
       });
-      cell.addEventListener("dragleave", (e) => {
-        if (!cell.contains(e.relatedTarget as Node | null)) {
-          cell.removeClass("is-drag-over");
+      el.addEventListener("dragleave", (e) => {
+        if (!el.contains(e.relatedTarget as Node | null)) {
+          el.removeClass("is-drag-over");
         }
       });
-      cell.addEventListener("drop", (e) => { void (async () => {
+      el.addEventListener("drop", (e) => { void (async () => {
         e.preventDefault();
-        cell.removeClass("is-drag-over");
+        el.removeClass("is-drag-over");
         const taskId = e.dataTransfer?.getData("text/plain");
         if (!taskId) return;
         const dragged = this.tasks.find((x) => x.id === taskId);
         if (!dragged || !dragged.isYamlNote) return;
-        if (dragged.dueDate === cellISO) return;
-        await updateTaskDue(this.app, dragged, cellISO);
+        if (dragged.dueDate === targetISO) return;
+        await updateTaskDue(this.app, dragged, targetISO);
         await this.refresh();
       })(); });
+    };
 
-      const cellTop = cell.createDiv({ cls: "pt-cal-cell-top" });
-      cellTop.createSpan({ cls: "pt-cal-day-num", text: String(cellDate.getDate()) });
-
-      const addDayBtn = cellTop.createEl("button", {
-        cls: "pt-cal-add-btn",
-        text: "+",
-        attr: { title: `Add task on ${cellISO}` },
-      });
-      addDayBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        this.openAddDrawer("task", cellISO);
-      });
-
-      const dayEntries = byDate.get(cellISO) || [];
-      const chipWrap = cell.createDiv({ cls: "pt-cal-chips" });
-      for (const entry of dayEntries) {
-        const t = entry.task;
-        const prioCls = `pt-cal-prio-${t.priority}`;
-        if (entry.projected) {
-          const recLabel = normalizeRecurrenceLabel(t.recurrence);
-          const chip = chipWrap.createDiv({
-            cls: `pt-cal-chip is-projected ${prioCls}`,
-            attr: {
-              title: `${t.title} · Projected (${recLabel || "Recurring"})`,
-            },
-          });
-          const repIco = chip.createSpan({ cls: "pt-cal-repeat-ico" });
-          setIcon(repIco, "repeat");
-          chip.createSpan({ cls: "pt-cal-chip-text", text: t.title });
-          chip.addEventListener("click", () => {
-            this.openTaskEditor(t);
-          });
-          continue;
-        }
-
-        const pendingEntry = this.pendingCompletions.get(t.id);
-        const isVisuallyDone = t.completed || Boolean(pendingEntry);
-        const isFadingOut = Boolean(pendingEntry) && this.pendingFadeActive && (!this.showCompleted || Boolean(t.recurrence));
-        const isOverdue = !t.completed && t.dueDate !== null && t.dueDate < today;
-        const chip = chipWrap.createDiv({
-          cls: `pt-cal-chip ${isVisuallyDone ? "is-done" : ""} ${pendingEntry ? "is-completing" : ""} ${isFadingOut ? "is-completing-out" : ""} ${isOverdue ? "is-overdue" : ""} ${prioCls}`,
-          attr: { title: `${t.title} (${t.projectName}${t.section ? " · " + t.section : ""})` },
+    const renderChip = (container: HTMLElement, entry: CalendarEntry) => {
+      const t = entry.task;
+      const prioCls = `pt-cal-prio-${t.priority}`;
+      if (entry.projected) {
+        const recLabel = normalizeRecurrenceLabel(t.recurrence);
+        const chip = container.createDiv({
+          cls: `pt-cal-chip is-projected ${prioCls}`,
+          attr: { title: `${t.title} · Projected (${recLabel || "Recurring"})` },
         });
-        if (t.isYamlNote) {
-          chip.setAttr("draggable", "true");
-          chip.addEventListener("dragstart", (e) => {
-            e.dataTransfer?.setData("text/plain", t.id);
-            chip.addClass("is-dragging");
-          });
-          chip.addEventListener("dragend", () => chip.removeClass("is-dragging"));
-        }
+        const repIco = chip.createSpan({ cls: "pt-cal-repeat-ico" });
+        setIcon(repIco, "repeat");
+        chip.createSpan({ cls: "pt-cal-chip-text", text: t.title });
+        chip.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.openTaskEditor(t);
+        });
+        return;
+      }
 
-        const cb = chip.createEl("button", {
+      const pendingEntry = this.pendingCompletions.get(t.id);
+      const isVisuallyDone = t.completed || Boolean(pendingEntry);
+      const isFadingOut = Boolean(pendingEntry) && this.pendingFadeActive && (!this.showCompleted || Boolean(t.recurrence));
+      const isOverdue = !t.completed && t.dueDate !== null && t.dueDate < today;
+      const chip = container.createDiv({
+        cls: `pt-cal-chip ${isVisuallyDone ? "is-done" : ""} ${pendingEntry ? "is-completing" : ""} ${isFadingOut ? "is-completing-out" : ""} ${isOverdue ? "is-overdue" : ""} ${prioCls}`,
+        attr: { title: `${t.title} (${t.projectName}${t.section ? " · " + t.section : ""})` },
+      });
+      if (t.isYamlNote) {
+        chip.setAttr("draggable", "true");
+        chip.addEventListener("dragstart", (e) => {
+          e.dataTransfer?.setData("text/plain", t.id);
+          chip.addClass("is-dragging");
+        });
+        chip.addEventListener("dragend", () => chip.removeClass("is-dragging"));
+      }
+
+      const cb = chip.createEl("button", {
+        cls: `pt-cal-check ${isVisuallyDone ? "is-checked" : ""}`,
+        attr: { type: "button", "aria-label": `Complete ${t.title}` },
+      });
+      if (pendingEntry) {
+        pendingEntry.rowEl = chip;
+        pendingEntry.checkEl = cb;
+      }
+      cb.addEventListener("click", (e) => { void (async () => {
+        e.stopPropagation();
+        await this.handleTaskCheckClick(t, chip, cb, false);
+      })(); });
+
+      const textSpan = chip.createSpan({ cls: "pt-cal-chip-text", text: t.title });
+      textSpan.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.openTaskEditor(t);
+      });
+    };
+
+    const renderRailTaskRow = (container: HTMLElement, entry: CalendarEntry, showDue = false) => {
+      const t = entry.task;
+      const pendingEntry = this.pendingCompletions.get(t.id);
+      const isVisuallyDone = !entry.projected && (t.completed || Boolean(pendingEntry));
+      const row = container.createDiv({
+        cls: `pt-cal-rail-task pt-cal-prio-${t.priority} ${isVisuallyDone ? "is-done" : ""} ${entry.projected ? "is-projected" : ""}`,
+      });
+
+      if (!entry.projected) {
+        const cb = row.createEl("button", {
           cls: `pt-cal-check ${isVisuallyDone ? "is-checked" : ""}`,
-          attr: { "aria-label": `Complete ${t.title}` },
+          attr: { type: "button", "aria-label": `Complete ${t.title}` },
         });
         if (pendingEntry) {
-          pendingEntry.rowEl = chip;
+          pendingEntry.rowEl = row;
           pendingEntry.checkEl = cb;
         }
         cb.addEventListener("click", (e) => { void (async () => {
           e.stopPropagation();
-          await this.handleTaskCheckClick(t, chip, cb, false);
+          await this.handleTaskCheckClick(t, row, cb, false);
         })(); });
+      } else {
+        const repIco = row.createSpan({ cls: "pt-cal-repeat-ico" });
+        setIcon(repIco, "repeat");
+      }
 
-        const textSpan = chip.createSpan({ cls: "pt-cal-chip-text", text: t.title });
-        textSpan.addEventListener("click", () => {
-          this.openTaskEditor(t);
+      const info = row.createDiv({ cls: "pt-cal-rail-task-body" });
+      const titleSpan = info.createDiv({ cls: "pt-cal-rail-task-title", text: t.title });
+      titleSpan.addEventListener("click", () => {
+        this.openTaskEditor(t);
+      });
+      const metaParts = [t.projectName];
+      if (showDue && t.dueDate) metaParts.push(`Due ${t.dueDate}`);
+      if (entry.projected) {
+        const recLabel = normalizeRecurrenceLabel(t.recurrence);
+        metaParts.push(`Projected (${recLabel || "Recurring"})`);
+      } else if (t.recurrence) {
+        metaParts.push(normalizeRecurrenceLabel(t.recurrence) || "Recurring");
+      }
+      info.createDiv({ cls: "pt-cal-rail-task-meta", text: metaParts.join(" · ") });
+    };
+
+    const selectDate = (iso: string) => {
+      const picked = parseDateISO(iso);
+      this.calSelectedDate = iso;
+      this.calAnchorDate = iso;
+      this.calMiniYear = picked.getFullYear();
+      this.calMiniMonth = picked.getMonth();
+      if (this.calSubView === "month") {
+        this.calYear = picked.getFullYear();
+        this.calMonth = picked.getMonth();
+        this.calMonthScrollAnchorISO = null;
+      }
+      this.renderTaskArea(bodyEl);
+      if (this.calSubView === "agenda") {
+        requestAnimationFrame(() => {
+          const target = mainPane.querySelector<HTMLElement>(`.pt-cal-agenda-day[data-iso="${iso}"]`);
+          if (target) target.scrollIntoView({ block: "start", behavior: "smooth" });
         });
       }
     };
 
+    // Left Collapsible Day Rail (inserted before mainPane via order or prepend)
+    if (!this.plugin.settings.calRailCollapsed && !this.isCompactViewport) {
+      const rail = workspace.createDiv({ cls: "pt-cal-rail" });
+      workspace.insertBefore(rail, mainPane);
+
+      // Upper-left Mini Month Calendar
+      const miniWrap = rail.createDiv({ cls: "pt-cal-rail-mini" });
+      const miniHead = miniWrap.createDiv({ cls: "pt-cal-rail-mini-head" });
+      miniHead.createSpan({
+        cls: "pt-cal-rail-mini-title",
+        text: `${monthNames[this.calMiniMonth]} ${this.calMiniYear}`,
+      });
+      const miniNav = miniHead.createDiv({ cls: "pt-cal-rail-mini-nav" });
+      const miniPrev = miniNav.createEl("button", {
+        cls: "pt-cal-rail-mini-btn",
+        text: "‹",
+        attr: { type: "button", "aria-label": "Previous month" },
+      });
+      miniPrev.addEventListener("click", () => {
+        this.calMiniMonth--;
+        if (this.calMiniMonth < 0) {
+          this.calMiniMonth = 11;
+          this.calMiniYear--;
+        }
+        this.renderTaskArea(bodyEl);
+      });
+      const miniNext = miniNav.createEl("button", {
+        cls: "pt-cal-rail-mini-btn",
+        text: "›",
+        attr: { type: "button", "aria-label": "Next month" },
+      });
+      miniNext.addEventListener("click", () => {
+        this.calMiniMonth++;
+        if (this.calMiniMonth > 11) {
+          this.calMiniMonth = 0;
+          this.calMiniYear++;
+        }
+        this.renderTaskArea(bodyEl);
+      });
+
+      const miniDow = miniWrap.createDiv({ cls: "pt-cal-rail-mini-dow" });
+      for (const l of ["S", "M", "T", "W", "T", "F", "S"]) {
+        miniDow.createSpan({ text: l });
+      }
+
+      const miniGrid = miniWrap.createDiv({ cls: "pt-cal-rail-mini-grid" });
+      for (let i = 0; i < 42; i++) {
+        const d = addDays(miniGridStart, i);
+        const iso = formatDateISO(d);
+        const isOutside = d.getMonth() !== this.calMiniMonth;
+        const isToday = iso === today;
+        const isSelected = iso === this.calSelectedDate;
+
+        const dayBtn = miniGrid.createEl("button", {
+          cls: `pt-cal-rail-mini-day ${isOutside ? "is-outside" : ""} ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""}`,
+          attr: { type: "button", title: iso },
+        });
+        dayBtn.createSpan({ cls: "pt-cal-rail-mini-num", text: String(d.getDate()) });
+
+        const openEntries = (byDate.get(iso) || []).filter((e) => !e.task.completed);
+        const dotsWrap = dayBtn.createSpan({ cls: "pt-cal-mini-dots" });
+        for (const e of openEntries.slice(0, 3)) {
+          dotsWrap.createSpan({
+            cls: `pt-cal-mini-dot pt-cal-prio-${e.task.priority} ${e.projected ? "is-projected" : ""}`,
+          });
+        }
+
+        dayBtn.addEventListener("click", () => {
+          selectDate(iso);
+        });
+      }
+
+      rail.createDiv({ cls: "pt-cal-rail-divider" });
+
+      // Selected Day & Upcoming Feed
+      const feed = rail.createDiv({ cls: "pt-cal-rail-feed" });
+
+      const overdueTasks = list
+        .filter((t) => !t.completed && t.dueDate !== null && t.dueDate < today)
+        .sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || ""));
+      if (overdueTasks.length > 0) {
+        const ovSec = feed.createDiv({ cls: "pt-cal-rail-sec" });
+        const ovHead = ovSec.createDiv({ cls: "pt-cal-rail-sec-head is-overdue" });
+        ovHead.createSpan({ text: "Overdue" });
+        ovHead.createSpan({ cls: "pt-cal-rail-sec-count", text: String(overdueTasks.length) });
+        const ovList = ovSec.createDiv({ cls: "pt-cal-rail-list" });
+        for (const t of overdueTasks) {
+          renderRailTaskRow(ovList, { task: t, projected: false, projectedDate: t.dueDate || today }, true);
+        }
+      }
+
+      const selSec = feed.createDiv({ cls: "pt-cal-rail-sec" });
+      const selHead = selSec.createDiv({ cls: "pt-cal-rail-sec-head is-accent" });
+      selHead.createSpan({ text: formatHumanDay(this.calSelectedDate) });
+      const selEntries = byDate.get(this.calSelectedDate) || [];
+      selHead.createSpan({ cls: "pt-cal-rail-sec-count", text: String(selEntries.length) });
+      const selList = selSec.createDiv({ cls: "pt-cal-rail-list" });
+      if (selEntries.length === 0) {
+        selList.createDiv({ cls: "pt-cal-rail-empty", text: "No tasks scheduled." });
+      } else {
+        for (const e of selEntries) {
+          renderRailTaskRow(selList, e);
+        }
+      }
+
+      const addSelBtn = selSec.createEl("button", {
+        cls: "pt-cal-rail-add-btn",
+        text: `+ Add Task`,
+        attr: { type: "button" },
+      });
+      addSelBtn.addEventListener("click", () => {
+        this.openAddDrawer("task", this.calSelectedDate);
+      });
+
+      // Next 2 Days lookahead
+      for (let offset = 1; offset <= 2; offset++) {
+        const nextISO = formatDateISO(addDays(selectedDateObj, offset));
+        const nextEntries = byDate.get(nextISO) || [];
+        const nSec = feed.createDiv({ cls: "pt-cal-rail-sec" });
+        const nHead = nSec.createDiv({ cls: "pt-cal-rail-sec-head is-clickable" });
+        nHead.createSpan({ text: formatHumanDay(nextISO) });
+        nHead.createSpan({ cls: "pt-cal-rail-sec-count", text: String(nextEntries.length) });
+        nHead.addEventListener("click", () => selectDate(nextISO));
+
+        const nList = nSec.createDiv({ cls: "pt-cal-rail-list" });
+        if (nextEntries.length === 0) {
+          nList.createDiv({ cls: "pt-cal-rail-empty", text: "Clear" });
+        } else {
+          for (const e of nextEntries) {
+            renderRailTaskRow(nList, e);
+          }
+        }
+      }
+    }
+
+    // Main Canvas Sub-Views
     if (this.calSubView === "year") {
-      const yearGrid = bodyEl.createDiv({ cls: "pt-cal-year-grid" });
+      const yearGrid = mainPane.createDiv({ cls: "pt-cal-year-grid" });
       for (let m = 0; m < 12; m++) {
         const mCard = yearGrid.createDiv({ cls: "pt-cal-mini-month" });
         const mHead = mCard.createEl("button", {
           cls: "pt-cal-mini-head",
           text: monthNames[m],
-          attr: { title: `Jump to ${monthNames[m]} ${this.calYear}` },
+          attr: { type: "button", title: `Jump to ${monthNames[m]} ${this.calYear}` },
         });
         mHead.addEventListener("click", () => {
           this.calMonth = m;
+          this.calMiniMonth = m;
+          this.calMiniYear = this.calYear;
+          this.calMonthScrollAnchorISO = null;
           this.calSubView = "month";
+          this.persistCurrentViewSettings();
           this.renderTaskArea(bodyEl);
         });
 
@@ -7089,20 +7564,84 @@ export class PureTasksView extends ItemView {
             attr: { title: countLabel },
           });
           dEl.addEventListener("click", () => {
-            this.calMonth = m;
+            this.calSelectedDate = iso;
             this.calAnchorDate = iso;
-            this.calSubView = "month";
+            this.calMiniYear = this.calYear;
+            this.calMiniMonth = m;
+            this.calSubView = "day";
+            this.persistCurrentViewSettings();
             this.renderTaskArea(bodyEl);
           });
         }
       }
-      return;
-    }
+    } else if (this.calSubView === "day") {
+      const dayShell = mainPane.createDiv({ cls: "pt-cal-dayview" });
+      const dayMain = dayShell.createDiv({ cls: "pt-cal-dayview-main" });
 
-    if (this.calSubView === "agenda") {
-      const agendaWrap = bodyEl.createDiv({ cls: "pt-cal-agenda" });
+      const dayHead = dayMain.createDiv({ cls: "pt-cal-dayview-head" });
+      dayHead.createDiv({
+        cls: "pt-cal-dayview-title",
+        text: `${fullWeekdays[selectedDateObj.getDay()]}, ${monthNames[selectedDateObj.getMonth()]} ${selectedDateObj.getDate()}`,
+      });
+      const addDayTaskBtn = dayHead.createEl("button", {
+        cls: "pt-btn pt-cal-dayview-add",
+        text: "+ Add Task",
+        attr: { type: "button" },
+      });
+      addDayTaskBtn.addEventListener("click", () => {
+        this.openAddDrawer("task", this.calSelectedDate);
+      });
+
+      if (this.calSelectedDate === today) {
+        const overdueTasks = list.filter((t) => !t.completed && t.dueDate !== null && t.dueDate < today);
+        if (overdueTasks.length > 0) {
+          const ovSec = dayMain.createDiv({ cls: "pt-cal-agenda-day is-overdue" });
+          ovSec.createDiv({ cls: "pt-cal-agenda-head", text: `Overdue · ${overdueTasks.length}` });
+          const ovUl = ovSec.createDiv({ cls: "pt-list" });
+          for (const t of overdueTasks) {
+            this.renderTaskRow(ovUl, t, false, bodyEl);
+          }
+        }
+      }
+
+      const dayEntries = byDate.get(this.calSelectedDate) || [];
+      if (dayEntries.length === 0) {
+        dayMain.createDiv({ cls: "pt-empty", text: "All clear for this day." });
+      } else {
+        const ul = dayMain.createDiv({ cls: "pt-list" });
+        for (const entry of dayEntries) {
+          if (entry.projected) {
+            this.renderProjectedTaskRow(ul, entry.task, entry.projectedDate, false);
+          } else {
+            this.renderTaskRow(ul, entry.task, false, bodyEl);
+          }
+        }
+      }
+
+      const aside = dayShell.createDiv({ cls: "pt-cal-dayview-aside" });
+      aside.createDiv({ cls: "pt-cal-dayview-aside-head", text: "Next 3 Days" });
+      for (let offset = 1; offset <= 3; offset++) {
+        const nextISO = formatDateISO(addDays(selectedDateObj, offset));
+        const nextEntries = byDate.get(nextISO) || [];
+        const sec = aside.createDiv({ cls: "pt-cal-rail-sec" });
+        const sh = sec.createDiv({ cls: "pt-cal-rail-sec-head is-clickable" });
+        sh.createSpan({ text: formatHumanDay(nextISO) });
+        sh.createSpan({ cls: "pt-cal-rail-sec-count", text: String(nextEntries.length) });
+        sh.addEventListener("click", () => selectDate(nextISO));
+
+        const nList = sec.createDiv({ cls: "pt-cal-rail-list" });
+        if (nextEntries.length === 0) {
+          nList.createDiv({ cls: "pt-cal-rail-empty", text: "Clear" });
+        } else {
+          for (const e of nextEntries) {
+            renderRailTaskRow(nList, e);
+          }
+        }
+      }
+    } else if (this.calSubView === "agenda") {
+      const agendaWrap = mainPane.createDiv({ cls: "pt-cal-agenda" });
       const overdueTasks = list.filter((t) => !t.completed && t.dueDate !== null && t.dueDate < today);
-      if (this.calAnchorDate === today && overdueTasks.length > 0) {
+      if (overdueTasks.length > 0) {
         const sec = agendaWrap.createDiv({ cls: "pt-cal-agenda-day is-overdue" });
         sec.createDiv({ cls: "pt-cal-agenda-head", text: `Overdue · ${overdueTasks.length}` });
         const ul = sec.createDiv({ cls: "pt-list" });
@@ -7111,13 +7650,17 @@ export class PureTasksView extends ItemView {
         }
       }
       let renderedDays = 0;
-      for (let i = 0; i < 30; i++) {
-        const d = addDays(anchorDate, i);
+      const agendaStart = parseDateISO(today);
+      for (let i = 0; i < 45; i++) {
+        const d = addDays(agendaStart, i);
         const iso = formatDateISO(d);
         const dayEntries = byDate.get(iso) || [];
         if (dayEntries.length === 0) continue;
         renderedDays++;
-        const sec = agendaWrap.createDiv({ cls: `pt-cal-agenda-day ${iso === today ? "is-today" : ""}` });
+        const sec = agendaWrap.createDiv({
+          cls: `pt-cal-agenda-day ${iso === today ? "is-today" : ""}`,
+          attr: { "data-iso": iso },
+        });
         const dayLabel = `${weekdays[d.getDay()]}, ${shortMonths[d.getMonth()]} ${d.getDate()}`;
         sec.createDiv({
           cls: "pt-cal-agenda-head",
@@ -7132,47 +7675,232 @@ export class PureTasksView extends ItemView {
           }
         }
       }
-      if (renderedDays === 0 && (this.calAnchorDate !== today || overdueTasks.length === 0)) {
-        agendaWrap.createDiv({ cls: "pt-empty", text: "No scheduled tasks in this 30-day window." });
+      if (renderedDays === 0 && overdueTasks.length === 0) {
+        agendaWrap.createDiv({ cls: "pt-empty", text: "No scheduled tasks in the next 45 days." });
       }
-      return;
-    }
-
-    if (this.calSubView === "week") {
-      const dowRow = bodyEl.createDiv({ cls: "pt-cal-dow" });
+    } else if (this.calSubView === "week") {
+      const weekGrid = mainPane.createDiv({ cls: "pt-cal-week-grid" });
       for (let i = 0; i < 7; i++) {
         const d = addDays(weekStart, i);
-        dowRow.createDiv({ cls: "pt-cal-dow-cell", text: `${weekdays[i]} ${d.getDate()}` });
-      }
-      const grid = bodyEl.createDiv({ cls: "pt-cal-grid pt-cal-week-grid" });
-      for (let i = 0; i < 7; i++) {
-        renderDayCell(grid, addDays(weekStart, i), false, "pt-cal-week-cell");
+        const iso = formatDateISO(d);
+        const isWeekend = d.getDay() === 0 || d.getDay() === 6;
+        const isToday = iso === today;
+        const isSelected = iso === this.calSelectedDate;
+        const col = weekGrid.createDiv({
+          cls: `pt-cal-week-col ${isWeekend ? "is-weekend" : ""} ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""}`,
+        });
+        attachDropHandlers(col, iso);
+
+        const colHead = col.createDiv({ cls: "pt-cal-week-col-head" });
+        colHead.createSpan({ cls: "pt-cal-week-col-dow", text: weekdays[i] });
+        colHead.createSpan({ cls: "pt-cal-week-col-num", text: String(d.getDate()) });
+        colHead.addEventListener("click", () => selectDate(iso));
+
+        const colBody = col.createDiv({ cls: "pt-cal-week-col-body" });
+        const dayEntries = byDate.get(iso) || [];
+        for (const entry of dayEntries) {
+          renderChip(colBody, entry);
+        }
+
+        const addColBtn = colBody.createEl("button", {
+          cls: "pt-cal-week-add-btn",
+          text: "+ Add Task",
+          attr: { type: "button" },
+        });
+        addColBtn.addEventListener("click", () => {
+          this.openAddDrawer("task", iso);
+        });
       }
     } else {
-      const dowRow = bodyEl.createDiv({ cls: "pt-cal-dow" });
+      // Month View: Perpetual Continuous Vertical Scroll Hairline Grid
+      const monthShell = mainPane.createDiv({ cls: "pt-cal-month-shell" });
+      const dowRow = monthShell.createDiv({ cls: "pt-cal-dow" });
       for (const d of weekdays) {
         dowRow.createDiv({ cls: "pt-cal-dow-cell", text: d });
       }
-      const grid = bodyEl.createDiv({ cls: "pt-cal-grid" });
-      for (let i = 0; i < totalMonthCells; i++) {
-        const cellDate = new Date(
-          monthGridStart.getFullYear(),
-          monthGridStart.getMonth(),
-          monthGridStart.getDate() + i
-        );
-        renderDayCell(grid, cellDate, cellDate.getMonth() !== this.calMonth);
+
+      const scrollEl = monthShell.createDiv({ cls: "pt-cal-month-scroll" });
+      let renderedStart = new Date(monthGridStart.getFullYear(), monthGridStart.getMonth(), monthGridStart.getDate());
+      let renderedEnd = new Date(monthGridEnd.getFullYear(), monthGridEnd.getMonth(), monthGridEnd.getDate());
+      let targetWeekEl: HTMLElement | null = null;
+      let anchorWeekEl: HTMLElement | null = null;
+
+      const targetAnchorISO =
+        this.calSelectedDate >= formatDateISO(renderedStart) &&
+        this.calSelectedDate <= formatDateISO(renderedEnd) &&
+        parseDateISO(this.calSelectedDate).getFullYear() === this.calYear &&
+        parseDateISO(this.calSelectedDate).getMonth() === this.calMonth
+          ? this.calSelectedDate
+          : formatDateISO(new Date(this.calYear, this.calMonth, 1));
+
+      const buildWeekRow = (weekSunday: Date, host: HTMLElement | DocumentFragment): HTMLElement => {
+        const weekRow = createDiv({ cls: "pt-cal-month-week" });
+        const weekStartISO = formatDateISO(weekSunday);
+        const midWeek = addDays(weekSunday, 3);
+        weekRow.setAttr("data-week-start", weekStartISO);
+        weekRow.setAttr("data-month-label", `${monthNames[midWeek.getMonth()]} ${midWeek.getFullYear()}`);
+        weekRow.setAttr("data-year", String(midWeek.getFullYear()));
+        weekRow.setAttr("data-month", String(midWeek.getMonth()));
+
+        if (this.calMonthScrollAnchorISO && weekStartISO === this.calMonthScrollAnchorISO) {
+          anchorWeekEl = weekRow;
+        }
+
+        for (let i = 0; i < 7; i++) {
+          const cellDate = addDays(weekSunday, i);
+          const cellISO = formatDateISO(cellDate);
+          const isToday = cellISO === today;
+          const isSelected = cellISO === this.calSelectedDate;
+          const isWeekend = cellDate.getDay() === 0 || cellDate.getDay() === 6;
+          const isMonthStart = cellDate.getDate() === 1;
+
+          if (cellISO === targetAnchorISO) {
+            targetWeekEl = weekRow;
+          }
+
+          const cell = weekRow.createDiv({
+            cls: `pt-cal-cell ${isWeekend ? "is-weekend" : ""} ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""} ${isMonthStart ? "is-month-start" : ""}`,
+            attr: { "data-iso": cellISO },
+          });
+          attachDropHandlers(cell, cellISO);
+
+          cell.addEventListener("click", () => {
+            this.calSelectedDate = cellISO;
+            this.calAnchorDate = cellISO;
+            this.calMiniYear = cellDate.getFullYear();
+            this.calMiniMonth = cellDate.getMonth();
+            this.renderTaskArea(bodyEl);
+          });
+
+          const cellTop = cell.createDiv({ cls: "pt-cal-cell-top" });
+          const addDayBtn = cellTop.createEl("button", {
+            cls: "pt-cal-add-btn",
+            text: "+",
+            attr: { type: "button", title: `Add task on ${cellISO}` },
+          });
+          addDayBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            this.openAddDrawer("task", cellISO);
+          });
+
+          const numWrap = cellTop.createSpan({ cls: "pt-cal-day-num-wrap" });
+          if (isMonthStart || isToday) {
+            numWrap.createSpan({ cls: "pt-cal-day-month-tag", text: shortMonths[cellDate.getMonth()] });
+          }
+          numWrap.createSpan({ cls: "pt-cal-day-num", text: String(cellDate.getDate()) });
+
+          const dayEntries = byDate.get(cellISO) || [];
+          const chipWrap = cell.createDiv({ cls: "pt-cal-chips" });
+          for (const entry of dayEntries) {
+            renderChip(chipWrap, entry);
+          }
+        }
+
+        host.appendChild(weekRow);
+        return weekRow;
+      };
+
+      const initFrag = document.createDocumentFragment();
+      let cur = new Date(renderedStart.getFullYear(), renderedStart.getMonth(), renderedStart.getDate());
+      while (cur <= renderedEnd) {
+        buildWeekRow(cur, initFrag);
+        cur = addDays(cur, 7);
       }
+      scrollEl.appendChild(initFrag);
+
+      const syncHeaderFromScroll = () => {
+        const threshold = scrollEl.scrollTop + 48;
+        const rows = scrollEl.children;
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i] as HTMLElement;
+          if (row.offsetTop + row.offsetHeight > threshold) {
+            const label = row.getAttribute("data-month-label");
+            const yr = Number(row.getAttribute("data-year"));
+            const mo = Number(row.getAttribute("data-month"));
+            const wk = row.getAttribute("data-week-start");
+            if (label) titleEl.textContent = label;
+            if (!Number.isNaN(yr)) this.calYear = yr;
+            if (!Number.isNaN(mo)) this.calMonth = mo;
+            if (wk) this.calMonthScrollAnchorISO = wk;
+            break;
+          }
+        }
+      };
+
+      const EXTEND_PX = 900;
+      const CHUNK_WEEKS = 12;
+      let scrollRafId = 0;
+      let isExtending = false;
+
+      const handleMonthScroll = () => {
+        scrollRafId = 0;
+        if (!scrollEl.isConnected || isExtending) return;
+
+        const distBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
+        if (distBottom < EXTEND_PX) {
+          isExtending = true;
+          const nextStart = addDays(renderedEnd, 1);
+          const nextEnd = addDays(nextStart, CHUNK_WEEKS * 7 - 1);
+          ensureProjectedRange(formatDateISO(nextStart), formatDateISO(nextEnd));
+          const frag = document.createDocumentFragment();
+          let c = new Date(nextStart.getFullYear(), nextStart.getMonth(), nextStart.getDate());
+          for (let w = 0; w < CHUNK_WEEKS; w++) {
+            buildWeekRow(c, frag);
+            c = addDays(c, 7);
+          }
+          scrollEl.appendChild(frag);
+          renderedEnd = nextEnd;
+          isExtending = false;
+        } else if (scrollEl.scrollTop < EXTEND_PX) {
+          isExtending = true;
+          const prevEnd = addDays(renderedStart, -1);
+          const prevStart = addDays(renderedStart, -CHUNK_WEEKS * 7);
+          ensureProjectedRange(formatDateISO(prevStart), formatDateISO(prevEnd));
+          const prevScrollHeight = scrollEl.scrollHeight;
+          const prevScrollTop = scrollEl.scrollTop;
+          const frag = document.createDocumentFragment();
+          let c = new Date(prevStart.getFullYear(), prevStart.getMonth(), prevStart.getDate());
+          for (let w = 0; w < CHUNK_WEEKS; w++) {
+            buildWeekRow(c, frag);
+            c = addDays(c, 7);
+          }
+          scrollEl.insertBefore(frag, scrollEl.firstChild);
+          scrollEl.scrollTop = prevScrollTop + (scrollEl.scrollHeight - prevScrollHeight);
+          renderedStart = prevStart;
+          isExtending = false;
+        }
+
+        syncHeaderFromScroll();
+      };
+
+      scrollEl.addEventListener(
+        "scroll",
+        () => {
+          if (!scrollRafId) {
+            scrollRafId = requestAnimationFrame(handleMonthScroll);
+          }
+        },
+        { passive: true }
+      );
+
+      requestAnimationFrame(() => {
+        const scrollTarget = anchorWeekEl ?? targetWeekEl;
+        if (scrollTarget) {
+          scrollEl.scrollTop = scrollTarget.offsetTop;
+        }
+        syncHeaderFromScroll();
+      });
     }
 
-    if (unscheduled.length > 0) {
-      const tray = bodyEl.createDiv({ cls: "pt-cal-unscheduled" });
-      tray.createDiv({
-        cls: "pt-cal-unsched-head",
-        text: `Unscheduled (${unscheduled.length}) — drag onto any day to schedule`,
+    if (this.calUnscheduledOpen && unscheduled.length > 0) {
+      const tray = mainPane.createDiv({ cls: "pt-cal-unscheduled" });
+      const trayHead = tray.createDiv({ cls: "pt-cal-unsched-head" });
+      trayHead.createSpan({
+        text: `Unscheduled (${unscheduled.length}) · drag onto any day to schedule`,
       });
       const trayChips = tray.createDiv({ cls: "pt-cal-unsched-list" });
       for (const t of unscheduled) {
-        const chip = trayChips.createDiv({ cls: "pt-cal-chip pt-cal-chip-unsched" });
+        const chip = trayChips.createDiv({ cls: `pt-cal-chip pt-cal-chip-unsched pt-cal-prio-${t.priority}` });
         if (t.isYamlNote) {
           chip.setAttr("draggable", "true");
           chip.addEventListener("dragstart", (e) => {
@@ -7739,7 +8467,23 @@ export class PureTasksView extends ItemView {
 
     const content = row.createDiv({ cls: "pt-row-content" });
     const rowMain = content.createDiv({ cls: "pt-row-main" });
-    const titleEl = rowMain.createDiv({ cls: "pt-row-title is-clickable", text: task.title });
+    const titleEl = rowMain.createDiv({ cls: "pt-row-title is-clickable" });
+    titleEl.createSpan({ text: task.title });
+    if (task.isYamlNote && task.hasPureNode && this.isPureNodeInstalled()) {
+      const nodeJumpBtn = titleEl.createEl("button", {
+        cls: "pt-node-jump-btn",
+        attr: {
+          type: "button",
+          "aria-label": "Open in Pure Node",
+          "data-tooltip-position": "top",
+        },
+      });
+      setIcon(nodeJumpBtn, "git-fork");
+      nodeJumpBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void this.openTaskInPureNode(task);
+      });
+    }
     titleEl.addEventListener("click", (e) => {
       if (
         task.isYamlNote &&

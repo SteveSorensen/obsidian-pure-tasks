@@ -1162,10 +1162,25 @@ def sync_shopping(tasks_dir: Path, shopping_list_name: str, sync_state: dict, to
     )
 
 
+def resolve_tasks_folder(vault_dir: Path, explicit_folder=None) -> str:
+    if explicit_folder:
+        return explicit_folder
+    data_json = vault_dir / ".obsidian" / "plugins" / "pure-tasks" / "data.json"
+    if data_json.exists():
+        try:
+            cfg = json.loads(data_json.read_text(encoding="utf-8"))
+            folder = str(cfg.get("tasksFolder") or "").strip().strip("/")
+            if folder:
+                return folder
+        except Exception:
+            pass
+    return "Pure Tasks"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--vault", default="/Users/Steve/GitHub/Sandbox")
-    parser.add_argument("--folder", default="Pure Tasks")
+    parser.add_argument("--folder", default=None)
     parser.add_argument("--list", default="Pure Tasks")
     parser.add_argument("--shopping-list", default="Shopping")
     parser.add_argument("--no-shopping", action="store_true")
@@ -1173,7 +1188,8 @@ def main():
     args = parser.parse_args()
 
     vault_dir = Path(args.vault)
-    tasks_dir = vault_dir / args.folder
+    tasks_folder = resolve_tasks_folder(vault_dir, args.folder)
+    tasks_dir = vault_dir / tasks_folder
     if not tasks_dir.exists():
         print(f"Tasks folder not found: {tasks_dir}", file=sys.stderr)
         sys.exit(1)
@@ -1349,7 +1365,7 @@ def main():
     # 4. Commit and push any changes in the Pure Tasks folder back to git
     pushed_git = False
     if not args.no_git:
-        pushed_git = git_commit_and_push(vault_dir, args.folder, f"Pure Tasks sync: {summary}")
+        pushed_git = git_commit_and_push(vault_dir, tasks_folder, f"Pure Tasks sync: {summary}")
 
     print(f"Pure Tasks Sync: {summary}." + (" (git pushed)" if pushed_git else ""))
 

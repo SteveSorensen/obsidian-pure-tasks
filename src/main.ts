@@ -1,8 +1,9 @@
-import { MarkdownView, Menu, Plugin, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
+import { MarkdownView, Menu, Notice, Plugin, TAbstractFile, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
 import { DEFAULT_POMODORO_SETTINGS, DEFAULT_SETTINGS, PickerPreferences, PomodoroFaceId, PomodoroSettings, PureTasksSettings, WheelPaletteId } from "./types";
 import { PureTasksView, VIEW_TYPE_PURE_TASKS, setNativeStatusBarHidden } from "./view";
 import { PureTasksSettingTab } from "./settings";
 import { QuickAddModal } from "./quickAddModal";
+import { TaskDetailModal } from "./taskDetailModal";
 import { loadVaultData, migrateTypeToSectionFrontmatter, recordSubtaskCompletionChanges, toggleTaskComplete } from "./parser";
 import { formatPomodoroTime, PomodoroEngine } from "./pomodoroEngine";
 import { openPomodoroPopover } from "./pomodoroView";
@@ -117,7 +118,12 @@ export default class PureTasksPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("modify", scheduleRefresh));
     this.registerEvent(this.app.vault.on("create", scheduleRefresh));
     this.registerEvent(this.app.vault.on("delete", scheduleRefresh));
-    this.registerEvent(this.app.vault.on("rename", scheduleRefresh));
+    this.registerEvent(
+      this.app.vault.on("rename", (file, oldPath) => {
+        void this.handleVaultFolderRename(file, oldPath);
+        scheduleRefresh();
+      })
+    );
 
     // Add one-click "Open in Pure Tasks" header action on Markdown views
     const attachMdBtns = () => this.attachMarkdownHeaderButtons();
@@ -181,15 +187,75 @@ export default class PureTasksPlugin extends Plugin {
     }
   }
 
-  public async handleOpenFileInPureTasks(file: TFile, evt?: MouseEvent): Promise<void> {
+  public isFileTrackedInPureTasks(file: TFile): boolean {
     const tasksRoot = this.settings.tasksFolder.replace(/\/+$/, "");
-    const inTasksFolder = file.path.startsWith(`${tasksRoot}/`);
+    if (file.path.startsWith(`${tasksRoot}/`)) return true;
     const cache = this.app.metadataCache.getFileCache(file);
     const fm: Record<string, unknown> | undefined = cache?.frontmatter;
-    const isExternalTracked = Boolean(fm && (fm["pure-task"] === true || fm["pure_task"] === true));
+    if (fm && (fm["pure-task"] === true || fm["pure_task"] === true)) return true;
+    if (this.settings.includeProjectTodoFolders && fm) {
+      const parentPath = file.parent?.path ?? "";
+      if (/(^|\/)Todo$/i.test(parentPath)) return true;
+    }
+    return false;
+  }
 
-    if (inTasksFolder || isExternalTracked) {
-      await this.openFileInPureTasksView(file.path);
+  public async openFileInPureNode(filePath: string): Promise<void> {
+    const targetFile = this.app.vault.getAbstractFileByPath(filePath);
+    if (!(targetFile instanceof TFile)) return;
+
+    // Reuse an already-open Pure Node tab for this file if one exists
+    const existingLeaves = this.app.workspace.getLeavesOfType("pure-node-view");
+    for (const existing of existingLeaves) {
+      const viewFile = (existing.view as { file?: TFile | null } | null)?.file;
+      if (viewFile?.path === targetFile.path) {
+        await this.app.workspace.revealLeaf(existing);
+        return;
+      }
+    }
+
+    const leaf = this.app.workspace.getLeaf("tab");
+    await leaf.setViewState({
+      type: "pure-node-view",
+      active: true,
+      state: { file: targetFile.path },
+    });
+    await this.app.workspace.revealLeaf(leaf);
+  }
+
+  public async openTaskDetailForFileInPlace(filePath: string): Promise<void> {
+    const data = await loadVaultData(this.app, this.settings);
+    const task = data.tasks.find((t) => t.filePath === filePath && t.isYamlNote);
+    if (!task) {
+      await this.openFileInPureTasksView(filePath);
+      return;
+    }
+    new TaskDetailModal(
+      this.app,
+      this,
+      task,
+      data.tasks,
+      data.projects,
+      async () => {
+        this.refreshOpenViews();
+      },
+      false,
+      true
+    ).open();
+  }
+
+  public async handleOpenFileInPureTasks(
+    file: TFile,
+    evt?: MouseEvent,
+    opts?: { inPlace?: boolean }
+  ): Promise<void> {
+    const tasksRoot = this.settings.tasksFolder.replace(/\/+$/, "");
+    if (this.isFileTrackedInPureTasks(file)) {
+      if (opts?.inPlace) {
+        await this.openTaskDetailForFileInPlace(file.path);
+      } else {
+        await this.openFileInPureTasksView(file.path);
+      }
       return;
     }
 
@@ -205,7 +271,11 @@ export default class PureTasksPlugin extends Plugin {
               frontmatter["pure-task"] = true;
               if (!frontmatter.status) frontmatter.status = "Todo";
             });
-            await this.openFileInPureTasksView(file.path);
+            if (opts?.inPlace) {
+              await this.openTaskDetailForFileInPlace(file.path);
+            } else {
+              await this.openFileInPureTasksView(file.path);
+            }
           })();
         })
     );
@@ -248,7 +318,11 @@ export default class PureTasksPlugin extends Plugin {
                   }
                 );
                 await this.app.fileManager.renameFile(file, targetPath);
-                await this.openFileInPureTasksView(targetPath);
+                if (opts?.inPlace) {
+                  await this.openTaskDetailForFileInPlace(targetPath);
+                } else {
+                  await this.openFileInPureTasksView(targetPath);
+                }
               })();
             })
         );
@@ -262,7 +336,7 @@ export default class PureTasksPlugin extends Plugin {
     }
   }
 
-  private async openFileInPureTasksView(filePath: string): Promise<void> {
+  public async openFileInPureTasksView(filePath: string): Promise<void> {
     await this.activateView();
     const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)[0];
     if (leaf?.view instanceof PureTasksView) {
@@ -501,5 +575,128 @@ export default class PureTasksPlugin extends Plugin {
 
   async saveSettingsQuiet(): Promise<void> {
     await this.saveData(this.settings);
+  }
+
+  private remapFolderPath(currentPath: string, oldFolderPath: string, newFolderPath: string): string | null {
+    const clean = (p: string) => p.trim().replace(/^\/+|\/+$/g, "");
+    const cur = clean(currentPath);
+    const oldP = clean(oldFolderPath);
+    const newP = clean(newFolderPath);
+    if (!cur || !oldP) return null;
+    if (cur.toLowerCase() === oldP.toLowerCase()) return newP;
+    if (cur.toLowerCase().startsWith(`${oldP.toLowerCase()}/`)) {
+      return `${newP}${cur.slice(oldP.length)}`;
+    }
+    return null;
+  }
+
+  private async handleVaultFolderRename(file: TAbstractFile, oldPath: string): Promise<void> {
+    if (!(file instanceof TFolder)) return;
+    const newPath = file.path;
+    let changed = false;
+    const updatedLabels: string[] = [];
+
+    const folderKeys: Array<{
+      key: "tasksFolder" | "templatesFolder" | "activeFolder" | "shoppingFolder";
+      label: string;
+    }> = [
+      { key: "tasksFolder", label: "Tasks folder" },
+      { key: "templatesFolder", label: "Templates folder" },
+      { key: "activeFolder", label: "Active checklists folder" },
+      { key: "shoppingFolder", label: "Shopping folder" },
+    ];
+
+    for (const { key, label } of folderKeys) {
+      const cur = this.settings[key];
+      if (!cur) continue;
+      const next = this.remapFolderPath(cur, oldPath, newPath);
+      if (next !== null && next !== cur) {
+        this.settings[key] = next;
+        changed = true;
+        updatedLabels.push(label);
+      }
+    }
+
+    if (this.settings.projectStyles) {
+      const nextStyles = { ...this.settings.projectStyles };
+      let mapChanged = false;
+      for (const [fp, val] of Object.entries(this.settings.projectStyles)) {
+        const next = this.remapFolderPath(fp, oldPath, newPath);
+        if (next !== null && next !== fp) {
+          delete nextStyles[fp];
+          nextStyles[next] = val;
+          mapChanged = true;
+        }
+      }
+      if (mapChanged) {
+        this.settings.projectStyles = nextStyles;
+        changed = true;
+      }
+    }
+
+    if (this.settings.projectSections) {
+      const nextSections = { ...this.settings.projectSections };
+      let mapChanged = false;
+      for (const [fp, val] of Object.entries(this.settings.projectSections)) {
+        const next = this.remapFolderPath(fp, oldPath, newPath);
+        if (next !== null && next !== fp) {
+          delete nextSections[fp];
+          nextSections[next] = val;
+          mapChanged = true;
+        }
+      }
+      if (mapChanged) {
+        this.settings.projectSections = nextSections;
+        changed = true;
+      }
+    }
+
+    if (this.settings.viewSettings) {
+      const nextViews = { ...this.settings.viewSettings };
+      let mapChanged = false;
+      for (const [vk, val] of Object.entries(this.settings.viewSettings)) {
+        if (!vk.startsWith("project:")) continue;
+        const fp = vk.slice("project:".length);
+        const next = this.remapFolderPath(fp, oldPath, newPath);
+        if (next !== null && next !== fp) {
+          delete nextViews[vk];
+          nextViews[`project:${next}`] = val;
+          mapChanged = true;
+        }
+      }
+      if (mapChanged) {
+        this.settings.viewSettings = nextViews;
+        changed = true;
+      }
+    }
+
+    if (Array.isArray(this.settings.favoriteProjects) && this.settings.favoriteProjects.length > 0) {
+      let arrChanged = false;
+      const nextFavs = this.settings.favoriteProjects.map((fp) => {
+        const next = this.remapFolderPath(fp, oldPath, newPath);
+        if (next !== null && next !== fp) {
+          arrChanged = true;
+          return next;
+        }
+        return fp;
+      });
+      if (arrChanged) {
+        this.settings.favoriteProjects = nextFavs;
+        changed = true;
+      }
+    }
+
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_PURE_TASKS)) {
+      if (leaf.view instanceof PureTasksView) {
+        leaf.view.remapActiveFilterFolder(oldPath, newPath);
+      }
+    }
+
+    if (changed) {
+      await this.saveSettings();
+      if (updatedLabels.length > 0) {
+        new Notice(`Pure Tasks: Updated ${updatedLabels.join(", ")} to match renamed/moved folder.`);
+      }
+    }
   }
 }

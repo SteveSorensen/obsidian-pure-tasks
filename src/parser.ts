@@ -533,6 +533,11 @@ export async function loadVaultData(
         completedDate: normalizeDateField(fm.completed_date),
         mtime: file.stat?.mtime,
         rawFrontmatter: { ...fm },
+        hasPureNode: Boolean(
+          fm["pure-node"] === true ||
+            fm["pure-node"] === "true" ||
+            (typeof fm["pure-node-data"] === "string" && fm["pure-node-data"].trim().length > 0)
+        ),
         isActiveChecklist: false,
         isYamlNote: true,
       });
@@ -583,6 +588,11 @@ export async function loadVaultData(
         completedDate: normalizeDateField(fm.completed_date),
         mtime: file.stat?.mtime,
         rawFrontmatter: { ...fm },
+        hasPureNode: Boolean(
+          fm["pure-node"] === true ||
+            fm["pure-node"] === "true" ||
+            (typeof fm["pure-node-data"] === "string" && fm["pure-node-data"].trim().length > 0)
+        ),
         isActiveChecklist: false,
         isYamlNote: true,
       });
@@ -632,6 +642,12 @@ export async function loadVaultData(
         completedDate: normalizeDateField(extFm.completed_date),
         mtime: file.stat?.mtime,
         rawFrontmatter: { ...extFm },
+        hasPureNode: Boolean(
+          extFm["pure-node"] === true ||
+            extFm["pure-node"] === "true" ||
+            (typeof extFm["pure-node-data"] === "string" &&
+              extFm["pure-node-data"].trim().length > 0)
+        ),
         isActiveChecklist: false,
         isYamlNote: true,
       });

@@ -1,4 +1,4 @@
-import { App, Component, MarkdownRenderer, Menu, Modal, Notice, Scope, TFile, setIcon } from "obsidian";
+import { App, Component, MarkdownRenderer, Menu, Modal, Notice, Scope, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { askTaskAssistant, isAiEnabled, suggestTagsForTask, TaskAiResult } from "./ai";
 import { PureAiModal } from "./aiKit/pureAiModal";
@@ -1379,6 +1379,7 @@ export class TaskDetailModal extends Modal {
   private onChanged: () => Promise<void>;
 
   private datePickerOpen = false;
+  private openedFromPureNode = false;
   private calYear: number;
   private calMonth: number;
   private addingSubtask = false;
@@ -1406,7 +1407,8 @@ export class TaskDetailModal extends Modal {
     allTasks: PureTask[],
     projects: PureProject[],
     onChanged: () => Promise<void>,
-    openDatePicker = false
+    openDatePicker = false,
+    openedFromPureNode = false
   ) {
     super(app);
     this.plugin = plugin;
@@ -1416,6 +1418,7 @@ export class TaskDetailModal extends Modal {
     this.projects = projects;
     this.onChanged = onChanged;
     this.datePickerOpen = openDatePicker;
+    this.openedFromPureNode = openedFromPureNode;
 
     const refDate = task.dueDate ? parseDateISO(task.dueDate) : new Date();
     this.calYear = refDate.getFullYear();
@@ -1553,7 +1556,19 @@ export class TaskDetailModal extends Modal {
     const hasPureNode = Boolean(
       pluginsApi?.enabledPlugins?.has("pure-node") || pluginsApi?.getPlugin?.("pure-node")
     );
-    if (hasPureNode) {
+    if (this.openedFromPureNode) {
+      const openTasksBtn = topActs.createEl("button", {
+        cls: "pt-header-icon-btn",
+        attr: { title: "Open in Pure Tasks", "aria-label": "Open in Pure Tasks" },
+      });
+      setIcon(openTasksBtn, "check-circle-2");
+      openTasksBtn.addEventListener("click", () => {
+        void (async () => {
+          this.close();
+          await this.plugin.openFileInPureTasksView(this.taskPath);
+        })();
+      });
+    } else if (hasPureNode) {
       const openNodeBtn = topActs.createEl("button", {
         cls: "pt-header-icon-btn",
         attr: { title: "Open in Pure Node", "aria-label": "Open in Pure Node" },
@@ -1561,16 +1576,8 @@ export class TaskDetailModal extends Modal {
       setIcon(openNodeBtn, "git-fork");
       openNodeBtn.addEventListener("click", () => {
         void (async () => {
-          const targetFile = this.app.vault.getAbstractFileByPath(task.filePath);
-          if (!(targetFile instanceof TFile)) return;
           this.close();
-          const leaf = this.app.workspace.getLeaf("tab");
-          await leaf.setViewState({
-            type: "pure-node-view",
-            active: true,
-            state: { file: targetFile.path },
-          });
-          await this.app.workspace.revealLeaf(leaf);
+          await this.plugin.openFileInPureNode(this.taskPath);
         })();
       });
     }
