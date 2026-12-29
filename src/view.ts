@@ -7285,7 +7285,7 @@ export class PureTasksView extends ItemView {
 
     const header = bodyEl.createDiv({ cls: "pt-cal-header" });
     const headerLeft = header.createDiv({ cls: "pt-cal-header-left" });
-    const titleEl = headerLeft.createEl("div", { cls: "pt-cal-title", text: headerTitle });
+    const titleEl = headerLeft.createDiv({ cls: "pt-cal-title", text: headerTitle });
 
     const subTabs = header.createDiv({ cls: "pt-cal-subtabs" });
     const subModes: Array<{ key: CalendarSubView; label: string }> = [
@@ -7565,7 +7565,7 @@ export class PureTasksView extends ItemView {
       }
       this.renderTaskArea(bodyEl);
       if (this.calSubView === "agenda") {
-        requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
           const target = mainPane.querySelector<HTMLElement>(`.pt-cal-agenda-day[data-iso="${iso}"]`);
           if (target) target.scrollIntoView({ block: "start", behavior: "smooth" });
         });
@@ -8057,7 +8057,7 @@ export class PureTasksView extends ItemView {
         return weekRow;
       };
 
-      const initFrag = document.createDocumentFragment();
+      const initFrag = createFragment();
       let cur = new Date(renderedStart.getFullYear(), renderedStart.getMonth(), renderedStart.getDate());
       while (cur <= renderedEnd) {
         buildWeekRow(cur, initFrag);
@@ -8101,7 +8101,7 @@ export class PureTasksView extends ItemView {
           const nextStart = addDays(renderedEnd, 1);
           const nextEnd = addDays(nextStart, CHUNK_WEEKS * 7 - 1);
           ensureProjectedRange(formatDateISO(nextStart), formatDateISO(nextEnd));
-          const frag = document.createDocumentFragment();
+          const frag = createFragment();
           let c = new Date(nextStart.getFullYear(), nextStart.getMonth(), nextStart.getDate());
           for (let w = 0; w < CHUNK_WEEKS; w++) {
             buildWeekRow(c, frag);
@@ -8117,7 +8117,7 @@ export class PureTasksView extends ItemView {
           ensureProjectedRange(formatDateISO(prevStart), formatDateISO(prevEnd));
           const prevScrollHeight = scrollEl.scrollHeight;
           const prevScrollTop = scrollEl.scrollTop;
-          const frag = document.createDocumentFragment();
+          const frag = createFragment();
           let c = new Date(prevStart.getFullYear(), prevStart.getMonth(), prevStart.getDate());
           for (let w = 0; w < CHUNK_WEEKS; w++) {
             buildWeekRow(c, frag);
@@ -8136,13 +8136,13 @@ export class PureTasksView extends ItemView {
         "scroll",
         () => {
           if (!scrollRafId) {
-            scrollRafId = requestAnimationFrame(handleMonthScroll);
+            scrollRafId = window.requestAnimationFrame(handleMonthScroll);
           }
         },
         { passive: true }
       );
 
-      requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
         const scrollTarget = anchorWeekEl ?? targetWeekEl;
         if (scrollTarget) {
           scrollEl.scrollTop = scrollTarget.offsetTop;

@@ -2220,7 +2220,7 @@ export class TaskDetailModal extends Modal {
     statusField.createDiv({ cls: "pt-detail-label", text: "Status" });
     const statusBtn = statusField.createEl("button", { cls: "pt-detail-row-btn", attr: { type: "button" } });
     const statusDot = statusBtn.createSpan({ cls: "pt-status-dot" });
-    statusDot.setCssProps({ "background-color": STATUS_COLORS[task.status] || STATUS_COLORS.Todo });
+    statusDot.setCssProps({ "--pt-dot-bg": STATUS_COLORS[task.status] || STATUS_COLORS.Todo });
     statusBtn.createSpan({ cls: "pt-detail-row-val", text: task.status || "Todo" });
     const stChev = statusBtn.createSpan({ cls: "pt-detail-row-chev", attr: { "aria-hidden": "true" } });
     setIcon(stChev, "chevron-right");

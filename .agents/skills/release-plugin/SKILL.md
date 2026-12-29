@@ -14,7 +14,7 @@ Use this skill whenever releasing one or more `Pure*` plugins (`PureEPUB`, `Pure
 
 ## Steps
 
-1. **Pre-Publish Gate**: Run the automated static & Obsidian scanner checks from `.agents/skills/qa-test-plan/SKILL.md` (`tsc --noUnusedLocals`, `npm run build`, `esbuild` CSS syntax check, zero `!important`/`transition: all`/`:has()`/unsupported text-decoration properties, DOM/control-regex checks, zero deprecated `display()` methods, zero un-awaited/un-voided `revealLeaf()` calls, `minAppVersion >= 1.13.0`, clean `package-lock.json`, and valid `manifest.json`). Stop and report any gaps before bumping or tagging.
+1. **Pre-Publish Gate**: Run the automated static & Obsidian scanner checks from `.agents/skills/qa-test-plan/SKILL.md` (`tsc --noUnusedLocals`, `npm run build`, `esbuild` CSS syntax check, zero `!important`/`transition: all`/`:has()`/unsupported text-decoration/duplicate CSS properties, DOM/control-regex/`createFragment`/`createDiv`/`createSpan`/`.instanceOf(...)`/`window.requestAnimationFrame(...)` checks, zero deprecated `display()` methods, zero un-awaited/un-voided `revealLeaf()` calls, `minAppVersion >= 1.13.0`, clean `package-lock.json`, and valid `manifest.json`). Stop and report any gaps before bumping or tagging.
 2. **Version Bump**: Check the latest git tag (`git tag --sort=-v:refname | head -n 5`) and increment `X.Y.Z` (patch by default unless Steve specifies minor/major) across `manifest.json`, `package.json`, `package-lock.json` (root and `packages[""]`), and `versions.json`.
 3. **Build & Deploy**: Run `npm run build`, then `npm run deploy /Users/Steve/GitHub/Sandbox` and `npm run deploy /Users/Steve/GitHub/Phoenix`.
 4. **Commit, Tag & Push Plugin Repo(s)**: Commit all release changes, create an exact SemVer tag `X.Y.Z` (no `v` prefix), and push `origin main` and `origin X.Y.Z` to GitHub.
@@ -36,5 +36,5 @@ Always conclude a release with this exact structure (works for both single-plugi
 - **Phoenix** (`<short-sha>`): Updated `.obsidian/plugins/<plugin-id>` and pushed `origin main`.
 - **Sandbox** (`<short-sha>`): Updated `.obsidian/plugins/<plugin-id>` and pushed `origin main`.
 
-*(Static & scanner checks passed: `tsc --noUnusedLocals`, `npm run build`, `esbuild` CSS syntax check, zero `!important`/`transition: all`/`:has()`/unsupported text-decoration properties, no control-character regexes, no deprecated `display()` or floating `revealLeaf()` calls, `minAppVersion >= 1.13.0`, clean `package-lock.json`, and valid `manifest.json` descriptions.)*
+*(Static & scanner checks passed: `tsc --noUnusedLocals`, `npm run build`, `esbuild` CSS syntax check, zero `!important`/`transition: all`/`:has()`/unsupported text-decoration/duplicate CSS properties, no control-character regexes, no `document.createDocumentFragment()`/`createEl("div"|"span")`/`instanceof HTML*Element`/bare `requestAnimationFrame()`, no deprecated `display()` or floating `revealLeaf()` calls, `minAppVersion >= 1.13.0`, clean `package-lock.json`, and valid `manifest.json` descriptions.)*
 ```

@@ -26,7 +26,11 @@ cd /Users/Steve/GitHub/PureTasks \
   && npm run build \
   && ./node_modules/.bin/esbuild styles.css --log-level=warning >/dev/null \
   && ! rg -n "!important|transition: all|:has\(|text-decoration-(color|thickness|style)" styles.css \
-  && ! rg -n "innerHTML|outerHTML|document\.createElement\(|activeLeaf" src/ \
+  && node -e 'const fs=require("fs");const lines=fs.readFileSync("styles.css","utf8").split("\n");const stack=[];let c=false;for(let i=0;i<lines.length;i++){let l=lines[i];if(c){const e=l.indexOf("*/");if(e!==-1){l=l.slice(e+2);c=false;}else continue;}l=l.replace(/\/\*[\s\S]*?\*\//g,"");const s=l.indexOf("/*");if(s!==-1){l=l.slice(0,s);c=true;}for(const ch of l){if(ch==="{")stack.push(new Set());else if(ch==="}")stack.pop();}const cur=stack[stack.length-1];if(cur&&!l.includes("{")&&!l.includes("}")){const m=l.match(/^\s*([a-zA-Z-]+)\s*:/);if(m){const p=m[1].toLowerCase();if(cur.has(p)){console.error(`styles.css:${i+1} duplicate ${p}`);process.exit(1);}cur.add(p);}}}' \
+  && ! rg -n "innerHTML|outerHTML|document\.createElement\(|document\.createDocumentFragment\(|activeLeaf" src/ \
+  && ! rg -n 'createEl\(["'\''](div|span)["'\'']' src/ \
+  && ! rg -n "instanceof HTML(Input|TextArea|Select)Element" src/ \
+  && ! rg -P -n "(?<!\.)\brequestAnimationFrame\(" src/ \
   && ! rg -n "\.style\.[a-zA-Z]+\s*=\s*(\"|'|true|false)" src/ \
   && ! rg -n '(\\x[01][0-9a-fA-F]|\\u00[01][0-9a-fA-F]|\\u\{0?[01][0-9a-fA-F]\})' src/ \
   && ! rg -n '^\s*display\(\)\s*:\s*void|\bthis\.display\(\)' src/ \
