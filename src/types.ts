@@ -256,6 +256,7 @@ export interface ViewDisplaySettings {
   showCompleted?: boolean;
   showUnassignedColumn?: boolean;
   showFutureRecurrences?: boolean;
+  calCompactEmptyDays?: boolean;
 }
 
 export const BUILTIN_VISIBLE_PROPERTIES: Array<{ key: string; label: string }> = [

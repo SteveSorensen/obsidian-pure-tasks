@@ -53,6 +53,7 @@ export interface ShoppingData {
   stores: ShoppingStore[];
   catalog: CatalogItem[];
   departments: string[];
+  excludedUsuals: string[];
   history: ShoppingHistoryEntry[];
   dueSuggestions: RestockSuggestion[];
   totalOpen: number;
@@ -290,41 +291,50 @@ export async function ensureShoppingFolder(app: App, shoppingFolder: string): Pr
   return clean;
 }
 
-export function parseStoreOrder(content: string): string[] {
+function parseCatalogFrontmatterList(content: string, key: string): string[] {
   const lines = content.split(/\r?\n/);
   if (lines[0]?.trim() !== "---") return [];
-  const order: string[] = [];
-  let inOrder = false;
+  const items: string[] = [];
+  const keyRe = new RegExp(`^${key}\\s*:`);
+  let inList = false;
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (line.trim() === "---") break;
-    if (/^store_order\s*:/.test(line)) {
-      const inline = line.replace(/^store_order\s*:\s*/, "").trim();
+    if (keyRe.test(line)) {
+      const inline = line.replace(keyRe, "").trim();
       if (inline.startsWith("[") && inline.endsWith("]")) {
         const inner = inline.slice(1, -1).trim();
         if (inner) {
           for (const part of inner.split(",")) {
             const val = part.trim().replace(/^["']|["']$/g, "");
-            if (val) order.push(val);
+            if (val) items.push(val);
           }
         }
-        inOrder = false;
+        inList = false;
       } else {
-        inOrder = true;
+        inList = true;
       }
       continue;
     }
-    if (inOrder) {
+    if (inList) {
       const m = line.match(/^\s+-\s+(.+)$/);
       if (m) {
         const val = m[1].trim().replace(/^["']|["']$/g, "");
-        if (val) order.push(val);
+        if (val) items.push(val);
       } else if (line.trim() !== "") {
-        inOrder = false;
+        inList = false;
       }
     }
   }
-  return order;
+  return items;
+}
+
+export function parseStoreOrder(content: string): string[] {
+  return parseCatalogFrontmatterList(content, "store_order");
+}
+
+export function parseExcludedUsuals(content: string): string[] {
+  return parseCatalogFrontmatterList(content, "excluded_usuals");
 }
 
 export async function loadShoppingData(
@@ -338,6 +348,7 @@ export async function loadShoppingData(
   let catalog: CatalogItem[] = [];
   let departments: string[] = [];
   let storeOrder: string[] = [];
+  let excludedUsuals: string[] = [];
 
   if (folderAbstract instanceof TFolder) {
     const mdFiles = folderAbstract.children
@@ -352,6 +363,7 @@ export async function loadShoppingData(
           catalog = parsed.items;
           departments = parsed.departments;
           storeOrder = parseStoreOrder(content);
+          excludedUsuals = parseExcludedUsuals(content);
         }
         continue;
       }
@@ -402,6 +414,7 @@ export async function loadShoppingData(
     stores,
     catalog,
     departments,
+    excludedUsuals,
     history,
     dueSuggestions,
     totalOpen,
@@ -1076,20 +1089,21 @@ function formatYamlString(val: string): string {
   return val;
 }
 
-export async function saveStoreOrder(
+async function saveCatalogFrontmatterList(
   app: App,
   shoppingFolder: string,
-  orderedStores: string[]
+  key: string,
+  values: string[]
 ): Promise<void> {
   const file = await ensureCatalogFile(app, shoppingFolder);
   const content = await app.vault.read(file);
   const { fmLines, body } = splitFrontmatterAndBody(content);
 
-  // Strip existing store_order block from frontmatter
+  const keyRe = new RegExp(`^${key}\\s*:`);
   const nextFm: string[] = [];
   let skipping = false;
   for (const line of fmLines) {
-    if (/^store_order\s*:/.test(line)) {
+    if (keyRe.test(line)) {
       skipping = !line.includes("[");
       continue;
     }
@@ -1100,13 +1114,19 @@ export async function saveStoreOrder(
     nextFm.push(line);
   }
 
-  const cleanStores = orderedStores
-    .map((s) => s.trim())
-    .filter((s) => s && normalizeKey(s) !== normalizeKey(UNASSIGNED_STORE));
+  const seen = new Set<string>();
+  const cleanValues: string[] = [];
+  for (const raw of values) {
+    const trimmed = raw.trim();
+    const k = normalizeKey(trimmed);
+    if (!trimmed || seen.has(k)) continue;
+    seen.add(k);
+    cleanValues.push(trimmed);
+  }
 
-  if (cleanStores.length > 0) {
-    nextFm.push("store_order:");
-    for (const s of cleanStores) nextFm.push(`  - ${formatYamlString(s)}`);
+  if (cleanValues.length > 0) {
+    nextFm.push(`${key}:`);
+    for (const v of cleanValues) nextFm.push(`  - ${formatYamlString(v)}`);
   }
 
   const nextContent =
@@ -1114,6 +1134,84 @@ export async function saveStoreOrder(
       ? `---\n${nextFm.join("\n")}\n---\n${body.replace(/^\n+/, "")}`
       : body.replace(/^\n+/, "");
   await app.vault.modify(file, nextContent);
+}
+
+export async function saveStoreOrder(
+  app: App,
+  shoppingFolder: string,
+  orderedStores: string[]
+): Promise<void> {
+  const cleanStores = orderedStores
+    .map((s) => s.trim())
+    .filter((s) => s && normalizeKey(s) !== normalizeKey(UNASSIGNED_STORE));
+  await saveCatalogFrontmatterList(app, shoppingFolder, "store_order", cleanStores);
+}
+
+export async function saveExcludedUsuals(
+  app: App,
+  shoppingFolder: string,
+  excludedTitles: string[]
+): Promise<void> {
+  await saveCatalogFrontmatterList(app, shoppingFolder, "excluded_usuals", excludedTitles);
+}
+
+export async function addCatalogUsual(
+  app: App,
+  shoppingFolder: string,
+  item: CatalogItem
+): Promise<void> {
+  if (!item.recurring) {
+    await setCatalogRecurring(app, shoppingFolder, item, true);
+  }
+  const file = await ensureCatalogFile(app, shoppingFolder);
+  const content = await app.vault.read(file);
+  const excluded = parseExcludedUsuals(content);
+  const targetKey = normalizeKey(item.title);
+  if (excluded.some((t) => normalizeKey(t) === targetKey)) {
+    await saveExcludedUsuals(
+      app,
+      shoppingFolder,
+      excluded.filter((t) => normalizeKey(t) !== targetKey)
+    );
+  }
+}
+
+export async function removeCatalogUsual(
+  app: App,
+  shoppingFolder: string,
+  item: CatalogItem,
+  excludeFromAuto: boolean
+): Promise<void> {
+  if (item.recurring) {
+    await setCatalogRecurring(app, shoppingFolder, item, false);
+  }
+  if (excludeFromAuto) {
+    const file = await ensureCatalogFile(app, shoppingFolder);
+    const content = await app.vault.read(file);
+    const excluded = parseExcludedUsuals(content);
+    const targetKey = normalizeKey(item.title);
+    if (!excluded.some((t) => normalizeKey(t) === targetKey)) {
+      await saveExcludedUsuals(app, shoppingFolder, [...excluded, item.title]);
+    }
+  }
+}
+
+export async function restoreExcludedUsual(
+  app: App,
+  shoppingFolder: string,
+  title: string
+): Promise<void> {
+  const file = await ensureCatalogFile(app, shoppingFolder);
+  const content = await app.vault.read(file);
+  const excluded = parseExcludedUsuals(content);
+  const targetKey = normalizeKey(title);
+  if (excluded.some((t) => normalizeKey(t) === targetKey)) {
+    await saveExcludedUsuals(
+      app,
+      shoppingFolder,
+      excluded.filter((t) => normalizeKey(t) !== targetKey)
+    );
+  }
 }
 
 export async function renameShoppingStore(

@@ -154,6 +154,7 @@ export class PureTasksView extends ItemView {
     stores: [],
     catalog: [],
     departments: [],
+    excludedUsuals: [],
     history: [],
     dueSuggestions: [],
     totalOpen: 0,
@@ -178,6 +179,8 @@ export class PureTasksView extends ItemView {
   private showCompleted = false;
   private showUnassignedColumn = true;
   private showFutureRecurrences = false;
+  private calCompactEmptyDays = false;
+  private calExpandedEmptyDates = new Set<string>();
   private projectedParentMap = new WeakMap<PureTask, PureTask>();
   private viewMenuOpen = false;
   private viewAdvancedOpen = false;
@@ -469,6 +472,7 @@ export class PureTasksView extends ItemView {
       showCompleted: Boolean(this.plugin.settings.showCompleted),
       showUnassignedColumn: this.plugin.settings.showUnassignedColumn !== false,
       showFutureRecurrences: false,
+      calCompactEmptyDays: false,
     };
     if (this.isUpcomingFilter(filter)) {
       base.groupMode = "dueDate";
@@ -505,6 +509,8 @@ export class PureTasksView extends ItemView {
     this.showCompleted = saved?.showCompleted ?? defaults.showCompleted;
     this.showUnassignedColumn = saved?.showUnassignedColumn ?? defaults.showUnassignedColumn;
     this.showFutureRecurrences = saved?.showFutureRecurrences ?? defaults.showFutureRecurrences;
+    this.calCompactEmptyDays = saved?.calCompactEmptyDays ?? defaults.calCompactEmptyDays;
+    this.calExpandedEmptyDates.clear();
 
     this.groupMode = saved?.groupMode ?? defaults.groupMode;
     this.sortMode = saved?.sortMode ?? defaults.sortMode;
@@ -534,6 +540,7 @@ export class PureTasksView extends ItemView {
       showCompleted: this.showCompleted,
       showUnassignedColumn: this.showUnassignedColumn,
       showFutureRecurrences: this.showFutureRecurrences,
+      calCompactEmptyDays: this.calCompactEmptyDays,
     };
     void this.plugin.saveSettingsQuiet();
   }
@@ -807,6 +814,7 @@ export class PureTasksView extends ItemView {
         stores: [],
         catalog: [],
         departments: [],
+        excludedUsuals: [],
         history: [],
         dueSuggestions: [],
         totalOpen: 0,
@@ -2413,7 +2421,7 @@ export class PureTasksView extends ItemView {
         setIcon(ico, "droplet");
         row.createSpan({ cls: "pt-nav-name", text: sf.name });
         if (count > 0) row.createSpan({ cls: "pt-nav-count", text: String(count) });
-        row.addEventListener("click", () => this.openSavedFilter(sf));
+        this.attachFilterRowMenu(row, sf, () => this.openSavedFilter(sf));
       }
 
       for (const tag of favTagNames) {
@@ -4109,6 +4117,19 @@ export class PureTasksView extends ItemView {
       });
     }
 
+    if (this.layout === "calendar" && this.calSubView === "week") {
+      const compactRow = pop.createDiv({ cls: "pt-pop-row" });
+      compactRow.createSpan({ cls: "pt-pop-label", text: "Compact Empty Days" });
+      const compactToggle = compactRow.createEl("input", { cls: "pt-switch", attr: { type: "checkbox" } });
+      compactToggle.checked = this.calCompactEmptyDays;
+      compactToggle.addEventListener("change", () => {
+        this.calCompactEmptyDays = compactToggle.checked;
+        this.calExpandedEmptyDates.clear();
+        this.persistCurrentViewSettings();
+        this.render();
+      });
+    }
+
     if (this.layout === "calendar") {
       const railRow = pop.createDiv({ cls: "pt-pop-row" });
       railRow.createSpan({ cls: "pt-pop-label", text: "Calendar" });
@@ -4330,6 +4351,7 @@ export class PureTasksView extends ItemView {
       this.showCompleted !== viewDefaults.showCompleted ||
       this.showUnassignedColumn !== viewDefaults.showUnassignedColumn ||
       this.showFutureRecurrences !== viewDefaults.showFutureRecurrences ||
+      this.calCompactEmptyDays !== viewDefaults.calCompactEmptyDays ||
       propsChanged;
 
     appendFooterBar((leftEl) => {
@@ -4353,6 +4375,8 @@ export class PureTasksView extends ItemView {
           this.showCompleted = viewDefaults.showCompleted;
           this.showUnassignedColumn = viewDefaults.showUnassignedColumn;
           this.showFutureRecurrences = viewDefaults.showFutureRecurrences;
+          this.calCompactEmptyDays = viewDefaults.calCompactEmptyDays;
+          this.calExpandedEmptyDates.clear();
           this.visibleProperties = [...viewDefaults.visibleProperties];
           this.persistCurrentViewSettings();
           this.render();
@@ -5198,7 +5222,33 @@ export class PureTasksView extends ItemView {
     } else {
       for (const sf of savedFilters) {
         const count = this.tasks.filter((t) => !t.completed && evaluateFilter(t, sf)).length;
-        const row = fltList.createDiv({ cls: "pt-fl-row" });
+        const row = this.createSwipeableFilterListRow(
+          fltList,
+          [
+            {
+              cls: `is-star ${sf.favorite ? "is-fav" : ""}`,
+              icon: "star",
+              label: sf.favorite ? "Remove from Favorites" : "Add to Favorites",
+              onTap: () => {
+                void this.toggleFilterFavorite(sf);
+              },
+            },
+            {
+              cls: "is-edit",
+              icon: "pencil",
+              label: "Edit Filter",
+              onTap: () => this.openFilterEditor(sf),
+            },
+            {
+              cls: "is-del",
+              icon: "trash-2",
+              label: "Delete Filter",
+              onTap: () => {
+                void this.deleteSavedFilter(sf.id);
+              },
+            },
+          ]
+        );
         const ico = row.createSpan({ cls: "pt-fl-ico" });
         setIcon(ico, "droplet");
 
@@ -5235,14 +5285,11 @@ export class PureTasksView extends ItemView {
         setIcon(delBtn, "trash-2");
         delBtn.addEventListener("click", (e) => { void (async () => {
           e.stopPropagation();
-          this.plugin.settings.savedFilters = (this.plugin.settings.savedFilters || []).filter(
-            (x) => x.id !== sf.id
-          );
-          await this.plugin.saveSettings();
+          await this.deleteSavedFilter(sf.id);
         })(); });
 
         row.createSpan({ cls: "pt-fl-count", text: count > 0 ? String(count) : "" });
-        row.addEventListener("click", () => this.openSavedFilter(sf));
+        this.attachFilterRowMenu(row, sf, () => this.openSavedFilter(sf));
       }
     }
 
@@ -5263,7 +5310,19 @@ export class PureTasksView extends ItemView {
     } else {
       for (const item of tagCounts) {
         const isFav = favTags.has(item.tag);
-        const row = tagList.createDiv({ cls: "pt-fl-row" });
+        const row = this.createSwipeableFilterListRow(
+          tagList,
+          [
+            {
+              cls: `is-star ${isFav ? "is-fav" : ""}`,
+              icon: "star",
+              label: isFav ? "Remove from Favorites" : "Add to Favorites",
+              onTap: () => {
+                void this.toggleTagFavorite(item.tag);
+              },
+            },
+          ]
+        );
         const ico = row.createSpan({ cls: "pt-fl-ico" });
         setIcon(ico, "tag");
 
@@ -5282,13 +5341,318 @@ export class PureTasksView extends ItemView {
         })(); });
 
         row.createSpan({ cls: "pt-fl-count", text: item.count > 0 ? String(item.count) : "" });
-        row.addEventListener("click", () => {
+        this.attachTagRowMenu(row, item.tag, isFav, () => {
           this.setFilter({ kind: "tag", tag: item.tag });
           this.sidebarOpenMobile = false;
           this.render();
         });
       }
     }
+  }
+
+  private async deleteSavedFilter(filterId: string): Promise<void> {
+    this.plugin.settings.savedFilters = (this.plugin.settings.savedFilters || []).filter(
+      (x) => x.id !== filterId
+    );
+    const delFltKey = `savedFilter:${filterId}`;
+    if (this.plugin.settings.viewSettings?.[delFltKey]) {
+      delete this.plugin.settings.viewSettings[delFltKey];
+    }
+    if (this.filter.kind === "savedFilter" && this.filter.filterId === filterId) {
+      this.setFilter({ kind: "filtersHome" });
+    }
+    await this.plugin.saveSettings();
+  }
+
+  private createSwipeableFilterListRow(
+    parent: HTMLElement,
+    actions: Array<{ cls: string; icon: string; label: string; onTap: () => void }>
+  ): HTMLElement {
+    const enableSwipe = Platform.isMobile && actions.length > 0;
+    if (!enableSwipe) {
+      return parent.createDiv({ cls: "pt-fl-row" });
+    }
+
+    const rowHost = parent.createDiv({ cls: "pt-swipe-wrap" });
+    const tray = rowHost.createDiv({ cls: "pt-swipe-actions" });
+
+    let closeSwipe: (() => void) | null = null;
+    let swipeOpen = false;
+    let justSwiped = false;
+
+    for (const act of actions) {
+      const btn = tray.createEl("button", {
+        cls: `pt-swipe-act ${act.cls}`,
+        attr: { type: "button", title: act.label, "aria-label": act.label },
+      });
+      setIcon(btn, act.icon);
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeSwipe?.();
+        act.onTap();
+      });
+    }
+
+    const row = rowHost.createDiv({ cls: "pt-fl-row is-swipeable" });
+
+    const getActionWidth = (): number => {
+      const fallback = tray.childElementCount * 44 + 16;
+      const measured = tray.scrollWidth > 0 ? tray.scrollWidth : fallback;
+      const maxWidth = rowHost.clientWidth > 160 ? rowHost.clientWidth - 48 : measured;
+      return Math.min(measured, maxWidth);
+    };
+
+    let startX = 0;
+    let startY = 0;
+    let baseOffset = 0;
+    let currentX = 0;
+    let direction: "none" | "h" | "v" = "none";
+
+    const applyOffset = (x: number) => {
+      currentX = x;
+      rowHost.toggleClass("is-swipe-active", x < 0);
+      row.setCssStyles({ transform: x === 0 ? "" : `translateX(${x}px)` });
+    };
+
+    closeSwipe = () => {
+      swipeOpen = false;
+      row.removeClass("is-swiping");
+      applyOffset(0);
+      if (this.activeSwipeClose === closeSwipe) {
+        this.activeSwipeClose = null;
+      }
+    };
+
+    const openSwipe = () => {
+      if (this.activeSwipeClose && this.activeSwipeClose !== closeSwipe) {
+        this.activeSwipeClose();
+      }
+      swipeOpen = true;
+      row.removeClass("is-swiping");
+      applyOffset(-getActionWidth());
+      this.activeSwipeClose = closeSwipe;
+    };
+
+    row.addEventListener(
+      "touchstart",
+      (e: TouchEvent) => {
+        if (e.touches.length !== 1) return;
+        if (this.activeSwipeClose && this.activeSwipeClose !== closeSwipe) {
+          this.activeSwipeClose();
+        }
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        baseOffset = swipeOpen ? -getActionWidth() : 0;
+        currentX = baseOffset;
+        direction = "none";
+      },
+      { passive: true }
+    );
+
+    row.addEventListener(
+      "touchmove",
+      (e: TouchEvent) => {
+        if (e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - startX;
+        const dy = e.touches[0].clientY - startY;
+        if (direction === "none") {
+          if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+            direction = "v";
+            return;
+          }
+          if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+            direction = "h";
+            row.addClass("is-swiping");
+          } else {
+            return;
+          }
+        }
+        if (direction === "h") {
+          e.stopPropagation();
+          e.preventDefault();
+          const actionWidth = getActionWidth();
+          const raw = baseOffset + dx;
+          const clamped = Math.max(-actionWidth - 22, Math.min(0, raw));
+          applyOffset(clamped);
+        }
+      },
+      { passive: false }
+    );
+
+    const finishSwipe = () => {
+      if (direction !== "h") return;
+      justSwiped = true;
+      window.setTimeout(() => {
+        justSwiped = false;
+      }, 260);
+      const actionWidth = getActionWidth();
+      if (currentX < -Math.min(actionWidth * 0.35, 72)) {
+        openSwipe();
+      } else {
+        closeSwipe?.();
+      }
+      direction = "none";
+    };
+
+    row.addEventListener("touchend", finishSwipe, { passive: true });
+    row.addEventListener("touchcancel", finishSwipe, { passive: true });
+    row.addEventListener(
+      "click",
+      (e) => {
+        if (justSwiped) {
+          e.stopPropagation();
+          e.preventDefault();
+          return;
+        }
+        if (swipeOpen) {
+          e.stopPropagation();
+          e.preventDefault();
+          closeSwipe?.();
+        }
+      },
+      true
+    );
+
+    return row;
+  }
+
+  private showSavedFilterMenu(pos: MouseEvent | { x: number; y: number }, sf: SavedFilter): void {
+    const menu = new Menu();
+    menu.addItem((item) =>
+      item
+        .setTitle("Edit Filter")
+        .setIcon("pencil")
+        .onClick(() => this.openFilterEditor(sf))
+    );
+    menu.addItem((item) =>
+      item
+        .setTitle(sf.favorite ? "Remove from Favorites" : "Add to Favorites")
+        .setIcon("star")
+        .onClick(() => {
+          void this.toggleFilterFavorite(sf);
+        })
+    );
+    menu.addSeparator();
+    menu.addItem((item) =>
+      item
+        .setTitle("Delete Filter")
+        .setIcon("trash-2")
+        .onClick(() => {
+          void this.deleteSavedFilter(sf.id);
+        })
+    );
+    if (pos instanceof MouseEvent) {
+      menu.showAtMouseEvent(pos);
+    } else {
+      menu.showAtPosition(pos);
+    }
+  }
+
+  private attachRowLongPressAndContext(
+    row: HTMLElement,
+    onOpenMenu: (pos: MouseEvent | { x: number; y: number }) => void,
+    onClick: () => void
+  ): void {
+    let pressTimer: number | null = null;
+    let longPressed = false;
+    let startX = 0;
+    let startY = 0;
+    let lastMenuAt = 0;
+
+    const clearTimer = () => {
+      if (pressTimer !== null) {
+        window.clearTimeout(pressTimer);
+        pressTimer = null;
+      }
+    };
+
+    row.addEventListener("contextmenu", (e) => {
+      if ((e.target as HTMLElement | null)?.closest("button")) return;
+      e.preventDefault();
+      if (Date.now() - lastMenuAt < 650) return;
+      lastMenuAt = Date.now();
+      onOpenMenu(e);
+    });
+
+    row.addEventListener(
+      "touchstart",
+      (e: TouchEvent) => {
+        if ((e.target as HTMLElement | null)?.closest("button")) return;
+        if (e.touches.length !== 1) {
+          clearTimer();
+          return;
+        }
+        const t = e.touches[0];
+        startX = t.clientX;
+        startY = t.clientY;
+        longPressed = false;
+        clearTimer();
+        pressTimer = window.setTimeout(() => {
+          pressTimer = null;
+          longPressed = true;
+          lastMenuAt = Date.now();
+          onOpenMenu({ x: startX, y: startY });
+        }, 500);
+      },
+      { passive: true }
+    );
+
+    row.addEventListener(
+      "touchmove",
+      (e: TouchEvent) => {
+        if (pressTimer === null) return;
+        const t = e.touches[0];
+        if (!t || Math.hypot(t.clientX - startX, t.clientY - startY) > 8) {
+          clearTimer();
+        }
+      },
+      { passive: true }
+    );
+
+    row.addEventListener("touchend", clearTimer, { passive: true });
+    row.addEventListener("touchcancel", clearTimer, { passive: true });
+
+    row.addEventListener("click", (e) => {
+      if (longPressed) {
+        longPressed = false;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      onClick();
+    });
+  }
+
+  private attachFilterRowMenu(row: HTMLElement, sf: SavedFilter, onClick: () => void): void {
+    this.attachRowLongPressAndContext(row, (pos) => this.showSavedFilterMenu(pos, sf), onClick);
+  }
+
+  private attachTagRowMenu(
+    row: HTMLElement,
+    tag: string,
+    isFav: boolean,
+    onClick: () => void
+  ): void {
+    this.attachRowLongPressAndContext(
+      row,
+      (pos) => {
+        const menu = new Menu();
+        menu.addItem((item) =>
+          item
+            .setTitle(isFav ? "Remove from Favorites" : "Add to Favorites")
+            .setIcon("star")
+            .onClick(() => {
+              void this.toggleTagFavorite(tag);
+            })
+        );
+        if (pos instanceof MouseEvent) {
+          menu.showAtMouseEvent(pos);
+        } else {
+          menu.showAtPosition(pos);
+        }
+      },
+      onClick
+    );
   }
 
   private renderCompletedDrilldownView(bodyEl: HTMLElement): void {
@@ -7310,6 +7674,30 @@ export class PureTasksView extends ItemView {
 
     const controls = header.createDiv({ cls: "pt-cal-controls" });
 
+    if (this.calSubView === "week") {
+      const compactBtn = controls.createEl("button", {
+        cls: `pt-cal-future-toggle ${this.calCompactEmptyDays ? "is-active" : ""}`,
+        attr: {
+          type: "button",
+          title: this.calCompactEmptyDays
+            ? "Show All Days Full Width"
+            : "Compact Empty Days",
+          "aria-label": this.calCompactEmptyDays
+            ? "Show All Days Full Width"
+            : "Compact Empty Days",
+          "aria-pressed": this.calCompactEmptyDays ? "true" : "false",
+        },
+      });
+      const compactIco = compactBtn.createSpan({ cls: "pt-cal-future-ico" });
+      setIcon(compactIco, this.calCompactEmptyDays ? "unfold-horizontal" : "fold-horizontal");
+      compactBtn.addEventListener("click", () => {
+        this.calCompactEmptyDays = !this.calCompactEmptyDays;
+        this.calExpandedEmptyDates.clear();
+        this.persistCurrentViewSettings();
+        this.renderTaskArea(bodyEl);
+      });
+    }
+
     const futureBtn = controls.createEl("button", {
       cls: `pt-cal-future-toggle ${this.showFutureRecurrences ? "is-active" : ""}`,
       attr: {
@@ -7945,32 +8333,89 @@ export class PureTasksView extends ItemView {
       }
     } else if (this.calSubView === "week") {
       const weekGrid = mainPane.createDiv({ cls: "pt-cal-week-grid" });
-      for (let i = 0; i < 7; i++) {
+      const weekDaysMeta = Array.from({ length: 7 }, (_, i) => {
         const d = addDays(weekStart, i);
         const iso = formatDateISO(d);
+        const entries = byDate.get(iso) || [];
+        const hasOpenEntry = entries.some(
+          (entry) => entry.projected || !entry.task.completed
+        );
+        const isAllDone = entries.length > 0 && !hasOpenEntry;
+        const isEmptyOrDone = !hasOpenEntry;
+        return { i, d, iso, entries, isAllDone, isEmptyOrDone };
+      });
+      const hasAnyActiveDay = weekDaysMeta.some((m) => !m.isEmptyOrDone);
+      const colTracks = weekDaysMeta.map((m) => {
+        const isSlim =
+          this.calCompactEmptyDays &&
+          hasAnyActiveDay &&
+          m.isEmptyOrDone &&
+          !this.calExpandedEmptyDates.has(m.iso);
+        return isSlim ? "var(--pt-week-slim-w, 42px)" : "minmax(0, 1fr)";
+      });
+      weekGrid.setCssProps({ "--pt-week-cols": colTracks.join(" ") });
+
+      for (const m of weekDaysMeta) {
+        const { i, d, iso, entries: dayEntries, isAllDone, isEmptyOrDone } = m;
         const isWeekend = d.getDay() === 0 || d.getDay() === 6;
         const isToday = iso === today;
         const isSelected = iso === this.calSelectedDate;
+        const isSlim =
+          this.calCompactEmptyDays &&
+          hasAnyActiveDay &&
+          isEmptyOrDone &&
+          !this.calExpandedEmptyDates.has(iso);
+        const isManuallyExpanded =
+          this.calCompactEmptyDays &&
+          hasAnyActiveDay &&
+          isEmptyOrDone &&
+          this.calExpandedEmptyDates.has(iso);
+
         const col = weekGrid.createDiv({
-          cls: `pt-cal-week-col ${isWeekend ? "is-weekend" : ""} ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""}`,
+          cls: `pt-cal-week-col ${isWeekend ? "is-weekend" : ""} ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""} ${isSlim ? "is-slim" : ""} ${isAllDone ? "is-all-done" : ""}`,
+          attr: isSlim
+            ? {
+                title: `${weekdays[i]} ${d.getDate()} — Tap to expand or drop a task here`,
+              }
+            : {},
         });
         attachDropHandlers(col, iso);
 
         const colHead = col.createDiv({ cls: "pt-cal-week-col-head" });
         colHead.createSpan({ cls: "pt-cal-week-col-dow", text: weekdays[i] });
         colHead.createSpan({ cls: "pt-cal-week-col-num", text: String(d.getDate()) });
-        colHead.addEventListener("click", () => selectDate(iso));
+        if (isSlim && isAllDone) {
+          const doneIco = colHead.createSpan({
+            cls: "pt-cal-week-slim-done",
+            attr: { title: "All tasks completed" },
+          });
+          setIcon(doneIco, "check");
+        }
+        colHead.addEventListener("click", () => {
+          if (isSlim) {
+            this.calExpandedEmptyDates.add(iso);
+          } else if (isManuallyExpanded) {
+            this.calExpandedEmptyDates.delete(iso);
+          }
+          selectDate(iso);
+        });
 
         const colBody = col.createDiv({ cls: "pt-cal-week-col-body" });
         colBody.addEventListener("click", (e) => {
+          if (isSlim) {
+            this.calExpandedEmptyDates.add(iso);
+            selectDate(iso);
+            return;
+          }
           if (e.target === colBody) selectDate(iso);
         });
         colBody.addEventListener("dblclick", (e) => {
           if (e.target === colBody) this.openAddDrawer("task", iso);
         });
-        const dayEntries = byDate.get(iso) || [];
-        for (const entry of dayEntries) {
-          renderChip(colBody, entry);
+        if (!isSlim) {
+          for (const entry of dayEntries) {
+            renderChip(colBody, entry);
+          }
         }
       }
     } else {

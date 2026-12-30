@@ -9,6 +9,7 @@ import {
   UNASSIGNED_STORE,
   addCatalogAisle,
   addCatalogItem,
+  addCatalogUsual,
   addRecurringItems,
   addShoppingItem,
   bulkMoveCatalogAisle,
@@ -21,11 +22,13 @@ import {
   deleteShoppingStore,
   moveShoppingItem,
   removeCatalogItem,
+  removeCatalogUsual,
   removeShoppingItem,
   renameCatalogAisle,
   renameShoppingItem,
   renameShoppingStore,
   reorderCatalogAisles,
+  restoreExcludedUsual,
   saveStoreOrder,
   setCatalogDefaultStore,
   setCatalogRecurring,
@@ -409,6 +412,9 @@ export interface ShoppingViewState {
   pantryDeptFilters: Set<string>; // empty = All Aisles
   pantryActiveGroup: string; // "" = auto, "__USUALS__", "__ONLIST__", or group name
   pantryRailScrollTop: number;
+  managingUsuals: boolean;
+  usualsManageQuery: string;
+  focusUsualsManageSearch: boolean;
   aisleMenuOpen: boolean;
   collapsedAisles: Set<string>;
   expandedBoughtStores: Set<string>;
@@ -448,6 +454,9 @@ export function createInitialShoppingState(): ShoppingViewState {
     pantryDeptFilters: new Set<string>(),
     pantryActiveGroup: "",
     pantryRailScrollTop: 0,
+    managingUsuals: false,
+    usualsManageQuery: "",
+    focusUsualsManageSearch: false,
     aisleMenuOpen: false,
     collapsedAisles: new Set<string>(),
     expandedBoughtStores: new Set<string>(),
@@ -2328,6 +2337,53 @@ function renderPantryMode(
     });
   };
 
+  // Smart Usuals: pinned (#recurring) + repeat purchases (2+ distinct trips or due restock), minus explicitly excluded
+  const historyDatesByKey = new Map<string, Set<string>>();
+  const lastPurchaseByKey = new Map<string, string>();
+  for (const h of data.history) {
+    const k = normKey(h.item);
+    if (!k) continue;
+    let dateSet = historyDatesByKey.get(k);
+    if (!dateSet) {
+      dateSet = new Set<string>();
+      historyDatesByKey.set(k, dateSet);
+    }
+    dateSet.add(h.date);
+    const prevLast = lastPurchaseByKey.get(k) ?? "";
+    if (h.date > prevLast) lastPurchaseByKey.set(k, h.date);
+  }
+  const purchaseCountOf = (title: string): number => historyDatesByKey.get(normKey(title))?.size ?? 0;
+  const dueKeys = new Set(data.dueSuggestions.map((s) => normKey(s.title)));
+  const excludedUsualKeys = new Set(data.excludedUsuals.map((t) => normKey(t)));
+  const isAutoUsual = (c: CatalogItem): boolean =>
+    purchaseCountOf(c.title) >= 2 || dueKeys.has(normKey(c.title));
+  const isExcludedUsual = (c: CatalogItem): boolean => excludedUsualKeys.has(normKey(c.title));
+  const isUsualItem = (c: CatalogItem): boolean =>
+    c.recurring || (isAutoUsual(c) && !isExcludedUsual(c));
+
+  const usualsItems = data.catalog
+    .filter(isUsualItem)
+    .sort((a, b) => {
+      const ra = a.recurring ? 1 : 0;
+      const rb = b.recurring ? 1 : 0;
+      if (ra !== rb) return rb - ra;
+      const ha = purchaseCountOf(a.title);
+      const hb = purchaseCountOf(b.title);
+      if (ha !== hb) return hb - ha;
+      return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+    });
+  const recentOneOffs = data.catalog
+    .filter((c) => !isUsualItem(c) && !isExcludedUsual(c) && purchaseCountOf(c.title) === 1)
+    .sort((a, b) => {
+      const da = lastPurchaseByKey.get(normKey(a.title)) ?? "";
+      const db = lastPurchaseByKey.get(normKey(b.title)) ?? "";
+      if (da !== db) return db.localeCompare(da);
+      return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+    });
+  const excludedUsualItems = data.catalog
+    .filter((c) => isExcludedUsual(c) && isAutoUsual(c))
+    .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+
   const renderPantryItem = (containerEl: HTMLElement, c: CatalogItem, variant: "chip" | "check" | "list" | "board") => {
     const existingOnList = openItemByKey.get(normKey(c.title)) ?? null;
     const isAdded = Boolean(existingOnList);
@@ -2437,13 +2493,18 @@ function renderPantryMode(
       e.stopPropagation();
       const menu = new Menu();
       menu.addItem((mi) => mi.setTitle("Edit Item").setIcon("pencil").onClick(() => openEditor()));
+      const inUsuals = isUsualItem(c);
       menu.addItem((mi) =>
         mi
-          .setTitle(c.recurring ? "Remove from Recurring" : "Mark as Recurring")
-          .setIcon("repeat")
+          .setTitle(inUsuals ? "Remove from Usuals" : "Add to Usuals")
+          .setIcon(inUsuals ? "x" : "repeat")
           .onClick(() => {
             void (async () => {
-              await setCatalogRecurring(app, shoppingFolder, c, !c.recurring);
+              if (inUsuals) {
+                await removeCatalogUsual(app, shoppingFolder, c, isAutoUsual(c));
+              } else {
+                await addCatalogUsual(app, shoppingFolder, c);
+              }
               await onRefresh();
             })();
           })
@@ -2542,29 +2603,6 @@ function renderPantryMode(
     });
   };
 
-  // Build Usuals list (recurring + purchase history + default-store favorites when history is small)
-  const historyCounts = new Map<string, number>();
-  for (const h of data.history) {
-    const k = normKey(h.item);
-    historyCounts.set(k, (historyCounts.get(k) ?? 0) + 1);
-  }
-  const dueKeys = new Set(data.dueSuggestions.map((s) => normKey(s.title)));
-  const useStoreFallback = historyCounts.size < 5 && recurringItems.length < 5;
-  const usualsItems = data.catalog
-    .filter((c) => {
-      const k = normKey(c.title);
-      if (c.recurring || dueKeys.has(k) || (historyCounts.get(k) ?? 0) > 0) return true;
-      return useStoreFallback && Boolean(c.defaultStore && normKey(c.defaultStore) !== normKey(UNASSIGNED_STORE));
-    })
-    .sort((a, b) => {
-      const ra = a.recurring ? 1 : 0;
-      const rb = b.recurring ? 1 : 0;
-      if (ra !== rb) return rb - ra;
-      const ha = historyCounts.get(normKey(a.title)) ?? 0;
-      const hb = historyCounts.get(normKey(b.title)) ?? 0;
-      if (ha !== hb) return hb - ha;
-      return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
-    });
   const onListCatalogItems = sortCatalog(
     data.catalog.filter((c) => openItemByKey.has(normKey(c.title)))
   );
@@ -2683,11 +2721,11 @@ function renderPantryMode(
     // Resolve active group cleanly
     let activeKey = state.pantryActiveGroup;
     const isValidKey =
-      (activeKey === USUALS_KEY && hasUsuals) ||
+      activeKey === USUALS_KEY ||
       activeKey === ONLIST_KEY ||
       groups.has(activeKey);
     if (!isValidKey) {
-      activeKey = hasUsuals ? USUALS_KEY : (groupKeys[0] ?? ONLIST_KEY);
+      activeKey = hasUsuals ? USUALS_KEY : (groupKeys[0] ?? USUALS_KEY);
       state.pantryActiveGroup = activeKey;
     }
 
@@ -2808,15 +2846,17 @@ function renderPantryMode(
         text: String(showPicked ? pickedCnt : totalCnt),
       });
       btn.addEventListener("click", () => {
+        if (key !== USUALS_KEY) {
+          state.managingUsuals = false;
+          state.usualsManageQuery = "";
+        }
         state.pantryActiveGroup = key;
         onRerender();
       });
     };
 
-    if (hasUsuals) {
-      const usualsPicked = usualsItems.filter((c) => openItemByKey.has(normKey(c.title))).length;
-      makeRailBtn(smartSec, USUALS_KEY, "Usuals", usualsItems.length, usualsPicked);
-    }
+    const usualsPicked = usualsItems.filter((c) => openItemByKey.has(normKey(c.title))).length;
+    makeRailBtn(smartSec, USUALS_KEY, "Usuals", usualsItems.length, usualsPicked);
     makeRailBtn(smartSec, ONLIST_KEY, "On List", onListCatalogItems.length, onListCatalogItems.length, {
       highlightZero: true,
     });
@@ -2848,22 +2888,281 @@ function renderPantryMode(
     }
 
     const rightPickedCount = rightItems.filter((c) => openItemByKey.has(normKey(c.title))).length;
+    const isUsualsPane = activeKey === USUALS_KEY;
+    const isManagingUsuals = isUsualsPane && state.managingUsuals;
+
     const paneHead = pane.createDiv({ cls: "pt-pantry-pane-head" });
     const paneTitleWrap = paneHead.createDiv({ cls: "pt-pantry-pane-title-wrap" });
     paneTitleWrap.createEl("h3", { cls: "pt-pantry-pane-title", text: rightTitle });
     paneTitleWrap.createSpan({ cls: "pt-pantry-pane-count", text: String(rightItems.length) });
-    if (rightPickedCount > 0) {
-      paneHead.createSpan({
+
+    const paneActions = paneHead.createDiv({ cls: "pt-pantry-pane-actions" });
+    if (rightPickedCount > 0 && !isManagingUsuals) {
+      paneActions.createSpan({
         cls: "pt-pantry-pane-onlist",
         text: `${rightPickedCount} on list`,
       });
     }
-
-    if (rightItems.length === 0) {
-      pane.createDiv({
-        cls: "pt-shop-col-empty",
-        text: activeKey === ONLIST_KEY ? "No pantry items on your list yet." : "No items in this aisle.",
+    if (isUsualsPane) {
+      const manageBtn = paneActions.createEl("button", {
+        cls: `pt-usuals-manage-btn ${isManagingUsuals ? "is-active" : ""}`,
+        attr: {
+          type: "button",
+          "aria-pressed": String(isManagingUsuals),
+        },
       });
+      const mIco = manageBtn.createSpan({ cls: "pt-shop-mini-ico" });
+      setIcon(mIco, isManagingUsuals ? "check" : "sliders-horizontal");
+      manageBtn.createSpan({ text: isManagingUsuals ? "Done" : "Manage" });
+      manageBtn.addEventListener("click", () => {
+        state.managingUsuals = !state.managingUsuals;
+        if (!state.managingUsuals) state.usualsManageQuery = "";
+        onRerender();
+      });
+    }
+
+    if (isManagingUsuals) {
+      const manageWrap = pane.createDiv({ cls: "pt-usuals-manage" });
+
+      // Inline search-to-add bar (updates results in-place for zero iPad keyboard flicker)
+      const searchBox = manageWrap.createDiv({ cls: "pt-usuals-search" });
+      const searchIco = searchBox.createSpan({ cls: "pt-usuals-search-ico" });
+      setIcon(searchIco, "search");
+      const addInput = searchBox.createEl("input", {
+        cls: "pt-usuals-search-input",
+        attr: {
+          type: "text",
+          placeholder: "Search pantry to add to Usuals...",
+          "aria-label": "Search pantry to add to Usuals",
+        },
+      });
+      addInput.value = state.usualsManageQuery;
+      const clearBtn = searchBox.createEl("button", {
+        cls: `pt-usuals-search-clear ${state.usualsManageQuery.trim() ? "" : "is-hidden"}`,
+        attr: { type: "button", "aria-label": "Clear search" },
+      });
+      setIcon(clearBtn, "x");
+
+      const resultsWrap = manageWrap.createDiv({ cls: "pt-usuals-search-results" });
+      const sectionsWrap = manageWrap.createDiv({ cls: "pt-usuals-sections" });
+
+      const addableCatalog = data.catalog
+        .filter((c) => !isUsualItem(c))
+        .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+
+      const renderSearchResults = () => {
+        const sq = state.usualsManageQuery.trim().toLowerCase();
+        clearBtn.toggleClass("is-hidden", !sq);
+        resultsWrap.empty();
+        if (!sq) {
+          resultsWrap.addClass("is-empty");
+          sectionsWrap.removeClass("is-hidden");
+          return;
+        }
+        resultsWrap.removeClass("is-empty");
+        sectionsWrap.addClass("is-hidden");
+
+        const matches = addableCatalog
+          .filter(
+            (c) =>
+              c.title.toLowerCase().includes(sq) ||
+              c.department.toLowerCase().includes(sq) ||
+              (c.defaultStore && c.defaultStore.toLowerCase().includes(sq))
+          )
+          .slice(0, 18);
+
+        if (matches.length === 0) {
+          resultsWrap.createDiv({
+            cls: "pt-usuals-empty-note",
+            text: "No matching pantry items to add.",
+          });
+          return;
+        }
+
+        const grid = resultsWrap.createDiv({ cls: "pt-usuals-grid" });
+        for (const c of matches) {
+          const row = grid.createDiv({ cls: "pt-usuals-row" });
+          const info = row.createDiv({ cls: "pt-usuals-row-info" });
+          info.createSpan({ cls: "pt-usuals-name", text: c.title });
+          info.createSpan({ cls: "pt-usuals-meta", text: c.department });
+          const stCol = resolveStoreColor(c.defaultStore, storeColors);
+          if (stCol) {
+            const dot = row.createSpan({
+              cls: "pt-shop-store-dot",
+              attr: { title: c.defaultStore ?? "" },
+            });
+            dot.setCssProps({ "--pt-store-color": stCol });
+          }
+          const addBtn = row.createEl("button", {
+            cls: "pt-usuals-action-btn is-add",
+            attr: { type: "button", "aria-label": `Add ${c.title} to Usuals` },
+          });
+          setIcon(addBtn, "plus");
+          addBtn.addEventListener("click", () => {
+            void (async () => {
+              await addCatalogUsual(app, shoppingFolder, c);
+              if (matches.length <= 1) state.usualsManageQuery = "";
+              state.focusUsualsManageSearch = true;
+              await onRefresh();
+            })();
+          });
+        }
+      };
+
+      addInput.addEventListener("input", () => {
+        state.usualsManageQuery = addInput.value;
+        renderSearchResults();
+      });
+      clearBtn.addEventListener("click", () => {
+        state.usualsManageQuery = "";
+        addInput.value = "";
+        renderSearchResults();
+        addInput.focus();
+      });
+
+      // Section 1: Current Usuals (tap × to remove)
+      const curSec = sectionsWrap.createDiv({ cls: "pt-usuals-section" });
+      if (usualsItems.length === 0) {
+        curSec.createDiv({
+          cls: "pt-usuals-empty-note",
+          text: "No usuals yet. Items bought 2 or more times appear automatically, or search above to pin staples.",
+        });
+      } else {
+        const curGrid = curSec.createDiv({ cls: "pt-usuals-grid" });
+        for (const c of usualsItems) {
+          const cnt = purchaseCountOf(c.title);
+          const auto = isAutoUsual(c);
+          const metaText = c.recurring
+            ? cnt >= 2
+              ? `Pinned · ${cnt}×`
+              : "Pinned"
+            : `Bought ${cnt}×`;
+
+          const row = curGrid.createDiv({ cls: "pt-usuals-row" });
+          const info = row.createDiv({ cls: "pt-usuals-row-info" });
+          info.createSpan({ cls: "pt-usuals-name", text: c.title });
+          info.createSpan({ cls: "pt-usuals-meta", text: metaText });
+
+          const stCol = resolveStoreColor(c.defaultStore, storeColors);
+          if (stCol) {
+            const dot = row.createSpan({
+              cls: "pt-shop-store-dot",
+              attr: { title: c.defaultStore ?? "" },
+            });
+            dot.setCssProps({ "--pt-store-color": stCol });
+          }
+
+          const rmBtn = row.createEl("button", {
+            cls: "pt-usuals-action-btn is-remove",
+            attr: { type: "button", "aria-label": `Remove ${c.title} from Usuals` },
+          });
+          setIcon(rmBtn, "x");
+          rmBtn.addEventListener("click", () => {
+            void (async () => {
+              await removeCatalogUsual(app, shoppingFolder, c, auto);
+              await onRefresh();
+            })();
+          });
+        }
+      }
+
+      // Section 2: Recent 1-time purchases (easy one-tap promote to Usuals)
+      if (recentOneOffs.length > 0) {
+        const recSec = sectionsWrap.createDiv({ cls: "pt-usuals-section" });
+        const recHead = recSec.createDiv({ cls: "pt-usuals-subhead" });
+        recHead.createEl("h4", { cls: "pt-usuals-subtitle", text: "Bought once recently" });
+        recHead.createSpan({ cls: "pt-usuals-subcount", text: String(recentOneOffs.length) });
+
+        const recGrid = recSec.createDiv({ cls: "pt-usuals-grid" });
+        for (const c of recentOneOffs) {
+          const row = recGrid.createDiv({ cls: "pt-usuals-row" });
+          const info = row.createDiv({ cls: "pt-usuals-row-info" });
+          info.createSpan({ cls: "pt-usuals-name", text: c.title });
+          info.createSpan({ cls: "pt-usuals-meta", text: c.department });
+
+          const stCol = resolveStoreColor(c.defaultStore, storeColors);
+          if (stCol) {
+            const dot = row.createSpan({
+              cls: "pt-shop-store-dot",
+              attr: { title: c.defaultStore ?? "" },
+            });
+            dot.setCssProps({ "--pt-store-color": stCol });
+          }
+
+          const addBtn = row.createEl("button", {
+            cls: "pt-usuals-action-btn is-add",
+            attr: { type: "button", "aria-label": `Add ${c.title} to Usuals` },
+          });
+          setIcon(addBtn, "plus");
+          addBtn.addEventListener("click", () => {
+            void (async () => {
+              await addCatalogUsual(app, shoppingFolder, c);
+              await onRefresh();
+            })();
+          });
+        }
+      }
+
+      // Section 3: Hidden auto-learned Usuals (restore anytime)
+      if (excludedUsualItems.length > 0) {
+        const hidSec = sectionsWrap.createDiv({ cls: "pt-usuals-section" });
+        const hidHead = hidSec.createDiv({ cls: "pt-usuals-subhead" });
+        hidHead.createEl("h4", { cls: "pt-usuals-subtitle", text: "Hidden from Usuals" });
+        hidHead.createSpan({ cls: "pt-usuals-subcount", text: String(excludedUsualItems.length) });
+
+        const hidGrid = hidSec.createDiv({ cls: "pt-usuals-grid" });
+        for (const c of excludedUsualItems) {
+          const row = hidGrid.createDiv({ cls: "pt-usuals-row is-hidden-item" });
+          const info = row.createDiv({ cls: "pt-usuals-row-info" });
+          info.createSpan({ cls: "pt-usuals-name", text: c.title });
+          info.createSpan({ cls: "pt-usuals-meta", text: `Bought ${purchaseCountOf(c.title)}×` });
+
+          const restoreBtn = row.createEl("button", {
+            cls: "pt-usuals-restore-btn",
+            text: "Restore",
+            attr: { type: "button", "aria-label": `Restore ${c.title} to Usuals` },
+          });
+          restoreBtn.addEventListener("click", () => {
+            void (async () => {
+              await restoreExcludedUsual(app, shoppingFolder, c.title);
+              await onRefresh();
+            })();
+          });
+        }
+      }
+
+      renderSearchResults();
+      if (state.focusUsualsManageSearch) {
+        state.focusUsualsManageSearch = false;
+        window.setTimeout(() => {
+          addInput.focus();
+          const len = addInput.value.length;
+          addInput.setSelectionRange(len, len);
+        }, 5);
+      }
+    } else if (rightItems.length === 0) {
+      if (isUsualsPane) {
+        const emptyBox = pane.createDiv({ cls: "pt-usuals-empty" });
+        emptyBox.createEl("p", {
+          cls: "pt-usuals-empty-text",
+          text: "Items you buy regularly appear here automatically, or you can add your everyday staples.",
+        });
+        const ctaBtn = emptyBox.createEl("button", {
+          cls: "pt-usuals-manage-btn is-active",
+          text: "Add Usuals",
+          attr: { type: "button" },
+        });
+        ctaBtn.addEventListener("click", () => {
+          state.managingUsuals = true;
+          state.focusUsualsManageSearch = true;
+          onRerender();
+        });
+      } else {
+        pane.createDiv({
+          cls: "pt-shop-col-empty",
+          text: activeKey === ONLIST_KEY ? "No pantry items on your list yet." : "No items in this aisle.",
+        });
+      }
     } else {
       const grid = pane.createDiv({ cls: "pt-pantry-check-grid" });
       grid.setCssProps({ "--pt-check-col-min": `${computeCheckColMin(rightItems)}px` });
