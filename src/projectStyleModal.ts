@@ -25,19 +25,51 @@ const FEATURED_ICONS = [
   "lightbulb", "rocket", "target", "trophy", "gift", "dog", "trees", "leaf",
 ];
 
+export interface StyleModalTarget {
+  name: string;
+  icon?: string;
+  color?: string;
+  defaultIcon?: string;
+  onSave: (icon: string, color: string) => Promise<void>;
+  onReset: () => Promise<void>;
+}
+
+function isStyleModalTarget(target: PureProject | StyleModalTarget): target is StyleModalTarget {
+  return "onSave" in target && typeof target.onSave === "function";
+}
+
 export class ProjectStyleModal extends Modal {
   plugin: PureTasksPlugin;
-  project: PureProject;
+  private targetName: string;
+  private onSaveStyle: (icon: string, color: string) => Promise<void>;
+  private onResetStyle: () => Promise<void>;
   private selectedIcon: string;
   private selectedColor: string;
   private allIcons: string[] = [];
 
-  constructor(app: App, plugin: PureTasksPlugin, project: PureProject) {
+  constructor(app: App, plugin: PureTasksPlugin, target: PureProject | StyleModalTarget) {
     super(app);
     this.plugin = plugin;
-    this.project = project;
-    this.selectedIcon = project.icon || "hash";
-    this.selectedColor = project.color || "#808080";
+    if (isStyleModalTarget(target)) {
+      this.targetName = target.name;
+      this.selectedIcon = target.icon || target.defaultIcon || "droplet";
+      this.selectedColor = target.color || "#808080";
+      this.onSaveStyle = target.onSave;
+      this.onResetStyle = target.onReset;
+    } else {
+      this.targetName = target.name;
+      this.selectedIcon = target.icon || "hash";
+      this.selectedColor = target.color || "#808080";
+      this.onSaveStyle = async (icon, color) => {
+        if (!this.plugin.settings.projectStyles) this.plugin.settings.projectStyles = {};
+        this.plugin.settings.projectStyles[target.folderPath] = { icon, color };
+        await this.plugin.saveSettings();
+      };
+      this.onResetStyle = async () => {
+        delete this.plugin.settings.projectStyles[target.folderPath];
+        await this.plugin.saveSettings();
+      };
+    }
   }
 
   onOpen(): void {
@@ -65,7 +97,7 @@ export class ProjectStyleModal extends Modal {
       previewIcon.style.color = this.selectedColor;
     };
     updatePreview();
-    head.createEl("h3", { text: `Customize "${this.project.name}"`, cls: "pt-modal-title" });
+    head.createEl("h3", { text: `Customize "${this.targetName}"`, cls: "pt-modal-title" });
 
     const swatchRow = contentEl.createDiv({ cls: "pt-swatch-row" });
     const swatchEls: HTMLElement[] = [];
@@ -186,18 +218,12 @@ export class ProjectStyleModal extends Modal {
     const saveBtn = footer.createEl("button", { cls: "pt-btn pt-btn-primary", text: "Save" });
 
     resetBtn.addEventListener("click", () => { void (async () => {
-      delete this.plugin.settings.projectStyles[this.project.folderPath];
-      await this.plugin.saveSettings();
+      await this.onResetStyle();
       this.close();
     })(); });
     cancelBtn.addEventListener("click", () => this.close());
     saveBtn.addEventListener("click", () => { void (async () => {
-      if (!this.plugin.settings.projectStyles) this.plugin.settings.projectStyles = {};
-      this.plugin.settings.projectStyles[this.project.folderPath] = {
-        icon: this.selectedIcon,
-        color: this.selectedColor,
-      };
-      await this.plugin.saveSettings();
+      await this.onSaveStyle(this.selectedIcon, this.selectedColor);
       this.close();
     })(); });
   }

@@ -1,9 +1,62 @@
-import { App, DropdownComponent, Modal, Notice, PluginSettingTab, Setting, SettingDefinitionItem, TFile } from "obsidian";
+import {
+  AbstractInputSuggest,
+  App,
+  DropdownComponent,
+  Modal,
+  Notice,
+  PluginSettingTab,
+  Setting,
+  SettingDefinitionItem,
+  TFile,
+  TFolder,
+  TextComponent,
+} from "obsidian";
 import type PureTasksPlugin from "./main";
-import { AiProvider, DEFAULT_AI_MODELS, DEFAULT_POMODORO_SETTINGS } from "./types";
+import { AiProvider, DEFAULT_AI_MODELS } from "./types";
 import { AiModelOption, isDesktopAiAvailable, listAvailableModels, testAiConnection } from "./ai";
 import { CATALOG_FILENAME, addCatalogItem, ensureShoppingFolder } from "./shopping";
 import { attachModalCornerResizer } from "./taskDetailModal";
+
+function normalizeFolderPath(raw: string): string {
+  return raw.trim().replace(/^\/+|\/+$/g, "");
+}
+
+class FolderSuggest extends AbstractInputSuggest<TFolder> {
+  private onPick: (folderPath: string) => void;
+
+  constructor(app: App, inputEl: HTMLInputElement, onPick: (folderPath: string) => void) {
+    super(app, inputEl);
+    this.onPick = onPick;
+  }
+
+  getSuggestions(query: string): TFolder[] {
+    const q = query.trim().toLowerCase();
+    const folders = this.app.vault
+      .getAllLoadedFiles()
+      .filter((f): f is TFolder => f instanceof TFolder && f.path !== "" && f.path !== "/");
+    const matching = q
+      ? folders.filter((f) => f.path.toLowerCase().includes(q))
+      : folders;
+    return matching.sort((a, b) => {
+      if (q) {
+        const aStarts = a.path.toLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = b.path.toLowerCase().startsWith(q) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+      }
+      return a.path.localeCompare(b.path);
+    });
+  }
+
+  renderSuggestion(folder: TFolder, el: HTMLElement): void {
+    el.setText(folder.path);
+  }
+
+  selectSuggestion(folder: TFolder): void {
+    this.setValue(folder.path);
+    this.onPick(folder.path);
+    this.close();
+  }
+}
 
 class ImportCatalogModal extends Modal {
   private plugin: PureTasksPlugin;
@@ -90,19 +143,56 @@ export class PureTasksSettingTab extends PluginSettingTab {
   plugin: PureTasksPlugin;
   private cachedModels: Partial<Record<AiProvider, AiModelOption[]>> = {};
   private modelFetchTimer: number | null = null;
+  private folderInputs: Partial<Record<"templatesFolder" | "activeFolder" | "shoppingFolder", TextComponent>> = {};
 
   constructor(app: App, plugin: PureTasksPlugin) {
     super(app, plugin);
     this.plugin = plugin;
   }
 
+  private applyTasksFolderChange(rawValue: string): void {
+    const prevRoot = normalizeFolderPath(this.plugin.settings.tasksFolder || "Pure Tasks") || "Pure Tasks";
+    const nextRoot = normalizeFolderPath(rawValue) || "Pure Tasks";
+    this.plugin.settings.tasksFolder = nextRoot;
+
+    const subfolders: Array<{
+      key: "templatesFolder" | "activeFolder" | "shoppingFolder";
+      leaf: string;
+    }> = [
+      { key: "templatesFolder", leaf: "Templates" },
+      { key: "activeFolder", leaf: "Active" },
+      { key: "shoppingFolder", leaf: "Shopping" },
+    ];
+
+    for (const sub of subfolders) {
+      const current = normalizeFolderPath(this.plugin.settings[sub.key] || "");
+      const currentLower = current.toLowerCase();
+      const prevDefault = `${prevRoot}/${sub.leaf}`.toLowerCase();
+      const factoryDefault = `Pure Tasks/${sub.leaf}`.toLowerCase();
+      const nextDefault = `${nextRoot}/${sub.leaf}`;
+
+      if (!current || currentLower === prevDefault || currentLower === factoryDefault) {
+        this.plugin.settings[sub.key] = nextDefault;
+        const input = this.folderInputs[sub.key];
+        if (input) {
+          input.setValue(nextDefault);
+          input.setPlaceholder(nextDefault);
+        }
+      } else {
+        this.folderInputs[sub.key]?.setPlaceholder(nextDefault);
+      }
+    }
+  }
+
   async setControlValue(key: string, value: unknown): Promise<void> {
     if (key === "tasksFolder") {
-      this.plugin.settings.tasksFolder = String(value ?? "").trim() || "Pure Tasks";
+      this.applyTasksFolderChange(String(value ?? ""));
     } else if (key === "templatesFolder") {
-      this.plugin.settings.templatesFolder = String(value ?? "").trim() || "Pure Tasks/Templates";
+      const root = normalizeFolderPath(this.plugin.settings.tasksFolder || "Pure Tasks") || "Pure Tasks";
+      this.plugin.settings.templatesFolder = normalizeFolderPath(String(value ?? "")) || `${root}/Templates`;
     } else if (key === "activeFolder") {
-      this.plugin.settings.activeFolder = String(value ?? "").trim() || "Pure Tasks/Active";
+      const root = normalizeFolderPath(this.plugin.settings.tasksFolder || "Pure Tasks") || "Pure Tasks";
+      this.plugin.settings.activeFolder = normalizeFolderPath(String(value ?? "")) || `${root}/Active`;
     } else if (key === "enableShoppingModule") {
       this.plugin.settings.enableShoppingModule = Boolean(value);
       await this.plugin.saveSettings();
@@ -113,29 +203,9 @@ export class PureTasksSettingTab extends PluginSettingTab {
       await this.plugin.saveSettings();
       this.update();
       return;
-    } else if (key === "pomoWorkMinutes") {
-      const n = Math.max(1, Math.min(180, Math.round(Number(value) || DEFAULT_POMODORO_SETTINGS.workMinutes)));
-      this.plugin.settings.pomodoro.workMinutes = n;
-    } else if (key === "pomoShortBreakMinutes") {
-      const n = Math.max(1, Math.min(60, Math.round(Number(value) || DEFAULT_POMODORO_SETTINGS.shortBreakMinutes)));
-      this.plugin.settings.pomodoro.shortBreakMinutes = n;
-    } else if (key === "pomoLongBreakMinutes") {
-      const n = Math.max(1, Math.min(90, Math.round(Number(value) || DEFAULT_POMODORO_SETTINGS.longBreakMinutes)));
-      this.plugin.settings.pomodoro.longBreakMinutes = n;
-    } else if (key === "pomoIntervalsBeforeLongBreak") {
-      const n = Math.max(1, Math.min(12, Math.round(Number(value) || DEFAULT_POMODORO_SETTINGS.intervalsBeforeLongBreak)));
-      this.plugin.settings.pomodoro.intervalsBeforeLongBreak = n;
-    } else if (key === "pomoDailyGoal") {
-      const n = Math.max(1, Math.min(40, Math.round(Number(value) || DEFAULT_POMODORO_SETTINGS.dailyGoal)));
-      this.plugin.settings.pomodoro.dailyGoal = n;
-    } else if (key === "pomoAutoStartBreak") {
-      this.plugin.settings.pomodoro.autoStartBreak = Boolean(value);
-    } else if (key === "pomoAutoStartWork") {
-      this.plugin.settings.pomodoro.autoStartWork = Boolean(value);
-    } else if (key === "pomoSoundEnabled") {
-      this.plugin.settings.pomodoro.soundEnabled = Boolean(value);
     } else if (key === "shoppingFolder") {
-      this.plugin.settings.shoppingFolder = String(value ?? "").trim() || "Pure Tasks/Shopping";
+      const root = normalizeFolderPath(this.plugin.settings.tasksFolder || "Pure Tasks") || "Pure Tasks";
+      this.plugin.settings.shoppingFolder = normalizeFolderPath(String(value ?? "")) || `${root}/Shopping`;
     } else if (key === "includeProjectTodoFolders") {
       this.plugin.settings.includeProjectTodoFolders = Boolean(value);
     } else if (key === "autoTitleCase") {
@@ -155,128 +225,187 @@ export class PureTasksSettingTab extends PluginSettingTab {
   }
 
   getSettingDefinitions(): SettingDefinitionItem[] {
+    this.folderInputs = {};
+    const currentRoot = normalizeFolderPath(this.plugin.settings.tasksFolder || "Pure Tasks") || "Pure Tasks";
+
     const items: SettingDefinitionItem[] = [
       {
-        name: "Tasks folder",
-        desc: "Vault folder containing your project task lists (Inbox, Home, Life, etc.).",
-        control: {
-          type: "text",
-          key: "tasksFolder",
-          defaultValue: "Pure Tasks",
-        },
-      },
-      {
-        name: "Templates folder",
-        desc: "Vault folder containing reusable checklist templates.",
-        control: {
-          type: "text",
-          key: "templatesFolder",
-          defaultValue: "Pure Tasks/Templates",
-        },
-      },
-      {
-        name: "Active checklists folder",
-        desc: "Where newly spawned throwaway checklists live until discarded.",
-        control: {
-          type: "text",
-          key: "activeFolder",
-          defaultValue: "Pure Tasks/Active",
-        },
-      },
-      {
-        name: "Include project Todo folders",
-        desc: "Also surface frontmatter task notes from any */Todo/*.md folder in this vault.",
-        control: {
-          type: "toggle",
-          key: "includeProjectTodoFolders",
-          defaultValue: false,
-        },
-      },
-      {
-        name: "Auto Title Case tasks, subtasks & headings",
-        desc: "Automatically convert task titles, subtasks, and note headings to Title Case while leaving paragraphs as typed and preserving acronyms.",
-        control: {
-          type: "toggle",
-          key: "autoTitleCase",
-          defaultValue: true,
-        },
-      },
-      {
-        name: "Show Today completion artwork",
-        desc: "Display a mountain illustration when all tasks for Today are completed.",
-        control: {
-          type: "toggle",
-          key: "showTodayEmptyArt",
-          defaultValue: true,
-        },
-      },
-      {
-        name: "Enable Pomodoro module",
-        desc: "Show the floating Pomodoro timer, status bar countdown, and Focus analytics tiles on the Dashboard. Configure timer durations, faces, and colors from the gear icon inside the Pomodoro timer.",
-        control: {
-          type: "toggle",
-          key: "enablePomodoroModule",
-          defaultValue: true,
-        },
-      },
-      {
-        name: "Enable Shopping module",
-        desc: "Show the Shopping view with per-store lists, Pantry catalog, and restock suggestions.",
-        control: {
-          type: "toggle",
-          key: "enableShoppingModule",
-          defaultValue: true,
-        },
-      },
-      ...(this.plugin.settings.enableShoppingModule
-        ? [
-            {
-              name: "Shopping folder",
-              desc: "Vault folder containing per-store shopping lists and _Catalog.md.",
-              control: {
-                type: "text" as const,
-                key: "shoppingFolder",
-                defaultValue: "Pure Tasks/Shopping",
-              },
+        type: "group",
+        heading: "Folders",
+        items: [
+          {
+            name: "Tasks folder",
+            desc: "Vault folder containing your task notes or project subfolders (Inbox, Home, Life, etc.). Changing this auto-fills default subfolders below.",
+            render: (setting) => {
+              setting.addText((text) => {
+                const commit = (val: string) => {
+                  this.applyTasksFolderChange(val);
+                  void this.plugin.saveSettings();
+                };
+                text
+                  .setPlaceholder("Pure Tasks")
+                  .setValue(this.plugin.settings.tasksFolder || "Pure Tasks")
+                  .onChange((value) => commit(value));
+                new FolderSuggest(this.app, text.inputEl, (picked) => commit(picked));
+              });
             },
-            {
-              name: "Pantry catalog",
-              desc: "Edit _Catalog.md (drives Plan Trip staples and @Store defaults) or import a .txt list.",
-              render: (setting: Setting) => {
-                setting
-                  .addButton((btn) =>
-                    btn
-                      .setButtonText("Open Catalog")
-                      .setCta()
-                      .onClick(() => {
-                        void (async () => {
-                          const folder = await ensureShoppingFolder(
-                            this.app,
-                            this.plugin.settings.shoppingFolder || `${this.plugin.settings.tasksFolder}/Shopping`
-                          );
-                          const catPath = `${folder}/${CATALOG_FILENAME}`;
-                          let file = this.app.vault.getAbstractFileByPath(catPath);
-                          if (!(file instanceof TFile)) {
-                            file = await this.app.vault.create(
-                              catPath,
-                              "## Produce\n- Apples\n- Bananas\n\n## Dairy & Eggs\n- Milk\n- Organic Eggs\n\n## Pantry\n- Bread\n"
-                            );
-                          }
-                          if (file instanceof TFile) {
-                            await this.app.workspace.getLeaf(false).openFile(file);
-                          }
-                        })();
-                      })
-                  )
-                  .addButton((btn) =>
-                    btn.setButtonText("Import List").onClick(() => {
-                      new ImportCatalogModal(this.app, this.plugin).open();
-                    })
-                  );
-              },
+          },
+          {
+            name: "Templates folder",
+            desc: "Vault folder containing reusable checklist templates.",
+            render: (setting) => {
+              setting.addText((text) => {
+                this.folderInputs.templatesFolder = text;
+                const commit = (val: string) => {
+                  const root = normalizeFolderPath(this.plugin.settings.tasksFolder || "Pure Tasks") || "Pure Tasks";
+                  this.plugin.settings.templatesFolder = normalizeFolderPath(val) || `${root}/Templates`;
+                  void this.plugin.saveSettings();
+                };
+                text
+                  .setPlaceholder(`${currentRoot}/Templates`)
+                  .setValue(this.plugin.settings.templatesFolder || `${currentRoot}/Templates`)
+                  .onChange((value) => commit(value));
+                new FolderSuggest(this.app, text.inputEl, (picked) => commit(picked));
+              });
             },
-          ]
-        : []),
+          },
+          {
+            name: "Active checklists folder",
+            desc: "Where newly spawned throwaway checklists live until discarded.",
+            render: (setting) => {
+              setting.addText((text) => {
+                this.folderInputs.activeFolder = text;
+                const commit = (val: string) => {
+                  const root = normalizeFolderPath(this.plugin.settings.tasksFolder || "Pure Tasks") || "Pure Tasks";
+                  this.plugin.settings.activeFolder = normalizeFolderPath(val) || `${root}/Active`;
+                  void this.plugin.saveSettings();
+                };
+                text
+                  .setPlaceholder(`${currentRoot}/Active`)
+                  .setValue(this.plugin.settings.activeFolder || `${currentRoot}/Active`)
+                  .onChange((value) => commit(value));
+                new FolderSuggest(this.app, text.inputEl, (picked) => commit(picked));
+              });
+            },
+          },
+          {
+            name: "Include project Todo folders",
+            desc: "Also surface frontmatter task notes from any */Todo/*.md folder in this vault.",
+            control: {
+              type: "toggle",
+              key: "includeProjectTodoFolders",
+              defaultValue: false,
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: "Behavior & Display",
+        items: [
+          {
+            name: "Auto Title Case tasks, subtasks & headings",
+            desc: "Automatically convert task titles, subtasks, and note headings to Title Case while leaving paragraphs as typed and preserving acronyms.",
+            control: {
+              type: "toggle",
+              key: "autoTitleCase",
+              defaultValue: true,
+            },
+          },
+          {
+            name: "Show Today completion artwork",
+            desc: "Display a mountain illustration when all tasks for Today are completed.",
+            control: {
+              type: "toggle",
+              key: "showTodayEmptyArt",
+              defaultValue: true,
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: "Modules",
+        items: [
+          {
+            name: "Enable Pomodoro module",
+            desc: "Show the floating Pomodoro timer, status bar countdown, and Focus analytics tiles on the Dashboard. Configure timer durations, faces, and colors from the gear icon inside the Pomodoro timer.",
+            control: {
+              type: "toggle",
+              key: "enablePomodoroModule",
+              defaultValue: true,
+            },
+          },
+          {
+            name: "Enable Shopping module",
+            desc: "Show the Shopping view with per-store lists, Pantry catalog, and restock suggestions.",
+            control: {
+              type: "toggle",
+              key: "enableShoppingModule",
+              defaultValue: true,
+            },
+          },
+          ...(this.plugin.settings.enableShoppingModule
+            ? [
+                {
+                  name: "Shopping folder",
+                  desc: "Vault folder containing per-store shopping lists and _Catalog.md.",
+                  render: (setting: Setting) => {
+                    setting.addText((text) => {
+                      this.folderInputs.shoppingFolder = text;
+                      const commit = (val: string) => {
+                        const root = normalizeFolderPath(this.plugin.settings.tasksFolder || "Pure Tasks") || "Pure Tasks";
+                        this.plugin.settings.shoppingFolder = normalizeFolderPath(val) || `${root}/Shopping`;
+                        void this.plugin.saveSettings();
+                      };
+                      text
+                        .setPlaceholder(`${currentRoot}/Shopping`)
+                        .setValue(this.plugin.settings.shoppingFolder || `${currentRoot}/Shopping`)
+                        .onChange((value) => commit(value));
+                      new FolderSuggest(this.app, text.inputEl, (picked) => commit(picked));
+                    });
+                  },
+                },
+                {
+                  name: "Pantry catalog",
+                  desc: "Edit _Catalog.md (drives Plan Trip staples and @Store defaults) or import a .txt list.",
+                  render: (setting: Setting) => {
+                    setting
+                      .addButton((btn) =>
+                        btn
+                          .setButtonText("Open Catalog")
+                          .setCta()
+                          .onClick(() => {
+                            void (async () => {
+                              const folder = await ensureShoppingFolder(
+                                this.app,
+                                this.plugin.settings.shoppingFolder || `${this.plugin.settings.tasksFolder}/Shopping`
+                              );
+                              const catPath = `${folder}/${CATALOG_FILENAME}`;
+                              let file = this.app.vault.getAbstractFileByPath(catPath);
+                              if (!(file instanceof TFile)) {
+                                file = await this.app.vault.create(
+                                  catPath,
+                                  "## Produce\n- Apples\n- Bananas\n\n## Dairy & Eggs\n- Milk\n- Organic Eggs\n\n## Pantry\n- Bread\n"
+                                );
+                              }
+                              if (file instanceof TFile) {
+                                await this.app.workspace.getLeaf(false).openFile(file);
+                              }
+                            })();
+                          })
+                      )
+                      .addButton((btn) =>
+                        btn.setButtonText("Import List").onClick(() => {
+                          new ImportCatalogModal(this.app, this.plugin).open();
+                        })
+                      );
+                  },
+                },
+              ]
+            : []),
+        ],
+      },
     ];
 
     if (isDesktopAiAvailable()) {

@@ -1,4 +1,4 @@
-import { App, Menu, Modal, Notice, setIcon } from "obsidian";
+import { App, Menu, Modal, Notice, Platform, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { aiAssignStoresToItems, isAiEnabled } from "./ai";
 import {
@@ -329,20 +329,28 @@ function openShoppingItemMenu(
         .onClick(() => openEditShoppingItem(app, data, item, allStoreNames, shoppingFolder, onRefresh))
     );
   }
-  menu.addSeparator();
   const targets = [...allStoreNames, UNASSIGNED_STORE].filter((s) => normKey(s) !== normKey(item.store));
-  for (const st of targets) {
-    menu.addItem((mi) =>
-      mi
-        .setTitle(`Move to ${st}`)
-        .setIcon("store")
-        .onClick(() => {
-          void (async () => {
-            await moveShoppingItem(app, shoppingFolder, item, st, true);
-            await onRefresh();
-          })();
-        })
-    );
+  if (targets.length > 0) {
+    menu.addSeparator();
+    menu.addItem((mi) => {
+      mi.setTitle("Move to Store").setIcon("store");
+      const sub = (mi as unknown as { setSubmenu?: () => Menu }).setSubmenu?.();
+      if (sub) {
+        for (const st of targets) {
+          sub.addItem((subItem) =>
+            subItem
+              .setTitle(st)
+              .setIcon("store")
+              .onClick(() => {
+                void (async () => {
+                  await moveShoppingItem(app, shoppingFolder, item, st, true);
+                  await onRefresh();
+                })();
+              })
+          );
+        }
+      }
+    });
   }
   menu.addSeparator();
   menu.addItem((mi) =>
@@ -1257,14 +1265,16 @@ function renderActiveShoppingMode(
         handleShoppingCheckClick(app, tasksFolder, item, card, check, state, onRefresh);
       });
 
-      const moreBtn = top.createEl("button", {
-        cls: "pt-shop-item-more",
-        attr: { type: "button", title: "Move store or remove", "aria-label": "Item options" },
-      });
-      setIcon(moreBtn, "more-horizontal");
       const openMenu = (e: MouseEvent) =>
         openShoppingItemMenu(e, app, data, item, allStoreNames, shoppingFolder, onRefresh);
-      moreBtn.addEventListener("click", openMenu);
+      if (Platform.isMobile) {
+        const moreBtn = top.createEl("button", {
+          cls: "pt-shop-item-more",
+          attr: { type: "button", title: "Item options", "aria-label": "Item options" },
+        });
+        setIcon(moreBtn, "more-horizontal");
+        moreBtn.addEventListener("click", openMenu);
+      }
       card.addEventListener("contextmenu", openMenu);
 
       const cardTitle = card.createDiv({ cls: "pt-shop-card-title is-editable" });
@@ -1827,7 +1837,7 @@ function renderShoppingBulkBar(
       attr: { type: "button", title: "Mark selected items as bought" },
     });
     const bIco = boughtBtn.createSpan({ cls: "pt-bulk-ico" });
-    setIcon(bIco, "check-circle");
+    setIcon(bIco, "check-circle-2");
     boughtBtn.createSpan({ cls: "pt-bulk-lbl", text: "Mark Bought" });
     boughtBtn.addEventListener("click", () => {
       void (async () => {
@@ -1979,16 +1989,17 @@ function renderShoppingItemRow(
     }
   }
 
-  const moreBtn = row.createEl("button", {
-    cls: "pt-shop-item-more",
-    attr: { type: "button", title: "Move store or remove", "aria-label": "Item options" },
-  });
-  setIcon(moreBtn, "more-horizontal");
-
   const openItemMenu = (e: MouseEvent) =>
     openShoppingItemMenu(e, app, data, item, allStoreNames, shoppingFolder, onRefresh);
 
-  moreBtn.addEventListener("click", openItemMenu);
+  if (Platform.isMobile) {
+    const moreBtn = row.createEl("button", {
+      cls: "pt-shop-item-more",
+      attr: { type: "button", title: "Item options", "aria-label": "Item options" },
+    });
+    setIcon(moreBtn, "more-horizontal");
+    moreBtn.addEventListener("click", openItemMenu);
+  }
   row.addEventListener("contextmenu", openItemMenu);
 }
 
@@ -2509,32 +2520,43 @@ function renderPantryMode(
             })();
           })
       );
-      menu.addSeparator();
-      for (const st of allStoreNames) {
-        menu.addItem((mi) =>
-          mi
-            .setTitle(st)
-            .setChecked(c.defaultStore === st)
-            .onClick(() => {
-              void (async () => {
-                await setCatalogDefaultStore(app, shoppingFolder, c.title, st, false);
-                if (existingOnList && normKey(existingOnList.store) !== normKey(st)) {
-                  await moveShoppingItem(app, shoppingFolder, existingOnList, st, false);
-                }
-                await onRefresh();
-              })();
-            })
-        );
+      if (allStoreNames.length > 0 || c.defaultStore) {
+        menu.addSeparator();
+        menu.addItem((mi) => {
+          mi.setTitle("Default Store").setIcon("store");
+          const sub = (mi as unknown as { setSubmenu?: () => Menu }).setSubmenu?.();
+          if (sub) {
+            for (const st of allStoreNames) {
+              sub.addItem((subItem) =>
+                subItem
+                  .setTitle(st)
+                  .setChecked(c.defaultStore === st)
+                  .onClick(() => {
+                    void (async () => {
+                      await setCatalogDefaultStore(app, shoppingFolder, c.title, st, false);
+                      if (existingOnList && normKey(existingOnList.store) !== normKey(st)) {
+                        await moveShoppingItem(app, shoppingFolder, existingOnList, st, false);
+                      }
+                      await onRefresh();
+                    })();
+                  })
+              );
+            }
+            if (c.defaultStore) {
+              sub.addSeparator();
+              sub.addItem((subItem) =>
+                subItem.setTitle("Clear Default Store").setIcon("x").onClick(() => {
+                  void (async () => {
+                    await setCatalogDefaultStore(app, shoppingFolder, c.title, null, false);
+                    await onRefresh();
+                  })();
+                })
+              );
+            }
+          }
+        });
       }
       menu.addSeparator();
-      menu.addItem((mi) =>
-        mi.setTitle("Clear Default Store").onClick(() => {
-          void (async () => {
-            await setCatalogDefaultStore(app, shoppingFolder, c.title, null, false);
-            await onRefresh();
-          })();
-        })
-      );
       menu.addItem((mi) =>
         mi
           .setTitle("Remove from Pantry")

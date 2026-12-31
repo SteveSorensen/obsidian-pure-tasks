@@ -396,11 +396,11 @@ export async function loadVaultData(
   const templates: PureTemplate[] = [];
   const activeChecklists: PureActiveChecklist[] = [];
 
-  const tasksRoot = settings.tasksFolder.replace(/\/+$/, "");
-  const templatesRoot = settings.templatesFolder.replace(/\/+$/, "");
-  const activeRoot = settings.activeFolder.replace(/\/+$/, "");
+  const tasksRoot = settings.tasksFolder.replace(/^\/+|\/+$/g, "");
+  const templatesRoot = settings.templatesFolder.replace(/^\/+|\/+$/g, "");
+  const activeRoot = settings.activeFolder.replace(/^\/+|\/+$/g, "");
   const shoppingRoot = settings.enableShoppingModule
-    ? (settings.shoppingFolder || `${tasksRoot}/Shopping`).replace(/\/+$/, "")
+    ? (settings.shoppingFolder || `${tasksRoot}/Shopping`).replace(/^\/+|\/+$/g, "")
     : "";
 
   let colorIdx = 0;
@@ -475,31 +475,39 @@ export async function loadVaultData(
       continue;
     }
 
-    // 3. Any folder inside Pure Tasks/ -> Folder = Project, .md = YAML Task Note
-    if (file.path.startsWith(`${tasksRoot}/`)) {
+    // 3. Any folder inside tasksRoot/ -> Folder = Project, .md = YAML Task Note
+    //    Also supports flat task folders (e.g. tasksFolder = "Todo" with YAML .md notes directly inside).
+    if (tasksRoot && file.path.startsWith(`${tasksRoot}/`)) {
       const rel = file.path.slice(tasksRoot.length + 1);
       const segments = rel.split("/");
-      if (segments.length < 2) {
-        // Skip loose files directly in Pure Tasks/ root
+      const isRootNote = segments.length < 2;
+      const projectName = isRootNote ? (tasksRoot.split("/").pop() || "Tasks") : segments[0];
+      const projectFolder = isRootNote ? tasksRoot : `${tasksRoot}/${projectName}`;
+      if (
+        !isRootNote &&
+        (projectFolder === templatesRoot || projectFolder === activeRoot || (shoppingRoot && projectFolder === shoppingRoot))
+      ) {
         continue;
       }
-      const projectName = segments[0];
-      const projectFolder = `${tasksRoot}/${projectName}`;
-      if (projectFolder === templatesRoot || projectFolder === activeRoot || (shoppingRoot && projectFolder === shoppingRoot)) continue;
-
-      const isInbox = projectName.toLowerCase() === "inbox";
-      const proj = ensureProject(projectName, projectFolder, isInbox);
 
       const cache = app.metadataCache.getFileCache(file);
       const content = await app.vault.cachedRead(file);
       const fm: Record<string, unknown> = cache?.frontmatter ?? parseFrontmatterFromContent(content);
+      if (isRootNote && Object.keys(fm).length === 0) {
+        // Skip loose non-task notes (without YAML frontmatter) directly in the tasks root
+        continue;
+      }
+
+      const isInbox = projectName.toLowerCase() === "inbox";
+      const proj = ensureProject(projectName, projectFolder, isInbox);
+
       const statusRaw = String(fm.status ?? "Todo").trim().toLowerCase();
       if (statusRaw === "archived") continue;
 
       const status = normalizeStatusValue(fm.status);
       const completed = status === "Done" || status === "Canceled";
       const subfolderSection = segments.length > 2 ? segments[1] : "";
-      const section = String(fm.section ?? fm.type ?? subfolderSection ?? "").trim();
+      const section = String(fm.section ?? fm.type ?? fm.task_type ?? subfolderSection ?? "").trim();
       if (section && !proj.sections.includes(section)) proj.sections.push(section);
       const subtasks = parseBodySubtasks(content);
       const notes = parseBodyNotes(content);

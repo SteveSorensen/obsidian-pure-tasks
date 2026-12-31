@@ -1117,7 +1117,7 @@ export function openDatePopover(opts: {
           attr: { type: "button", "aria-expanded": repeatDrawer.open ? "true" : "false" },
         });
         const repIco = repBtn.createSpan({ cls: "pt-dp-preset-ico" });
-        setIcon(repIco, "repeat-2");
+        setIcon(repIco, "repeat");
         repBtn.createSpan({
           cls: "pt-dp-rep-text",
           text: state.recurrence ? normalizeRecurrenceLabel(state.recurrence) : "Repeat",
@@ -1330,7 +1330,7 @@ class RecurrencePickerModal extends Modal {
 
     const header = contentEl.createDiv({ cls: "pt-rec-mini-head" });
     const iconWrap = header.createSpan({ cls: "pt-rec-mini-head-ico", attr: { "aria-hidden": "true" } });
-    setIcon(iconWrap, "repeat-2");
+    setIcon(iconWrap, "repeat");
     const titleGroup = header.createDiv({ cls: "pt-rec-mini-head-copy" });
     titleGroup.createDiv({ cls: "pt-rec-mini-title", text: "Repeat" });
     const refHuman = formatHumanDate(this.refDateISO);
@@ -2190,7 +2190,7 @@ export class TaskDetailModal extends Modal {
         },
       });
       const rIco = recBtn.createSpan({ cls: "pt-detail-rec-ico", attr: { "aria-hidden": "true" } });
-      setIcon(rIco, "repeat-2");
+      setIcon(rIco, "repeat");
       recBtn.createSpan({ cls: "pt-detail-rec-pattern", text: recPattern });
       const rChev = recBtn.createSpan({ cls: "pt-detail-row-chev", attr: { "aria-hidden": "true" } });
       setIcon(rChev, "chevron-right");
@@ -2621,7 +2621,7 @@ export class TaskDetailModal extends Modal {
       attr: { type: "button", "aria-expanded": this.repeatDrawer.open ? "true" : "false" },
     });
     const repIco = repBtn.createSpan({ cls: "pt-dp-preset-ico" });
-    setIcon(repIco, "repeat-2");
+    setIcon(repIco, "repeat");
     repBtn.createSpan({
       cls: "pt-dp-rep-text",
       text: task.recurrence ? normalizeRecurrenceLabel(task.recurrence) : "Repeat",

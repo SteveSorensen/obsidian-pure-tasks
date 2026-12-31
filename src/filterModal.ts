@@ -86,6 +86,8 @@ export class FilterEditorModal extends Modal {
       matchMode: this.matchMode,
       rules: this.rules.map((r) => ({ ...r })),
       favorite: this.favorite,
+      icon: this.existing?.icon,
+      color: this.existing?.color,
       defaultLayout: this.defaultLayout || undefined,
       defaultGroupMode: this.defaultGroupMode || undefined,
       defaultSwimlaneMode: this.defaultSwimlaneMode || undefined,

@@ -20,7 +20,7 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
   - Use **Title Case** for custom menus, popovers, and context actions.
   - Keep controls consistent across views (unified top-right toolbar `+`, `View`, `Multi-Select`, `Sparkles`; sticky Add Drawer; Frameless & Surface CSS variables `--pt-surface-tray`, `--pt-surface-sidebar`).
   - Always verify desktop and iPad (`body.is-mobile`) alignment and touch targets.
-- **Shared Pure AI Kit (`src/aiKit/`)**: Canonical shared AI core, modal UI, editable Skills manager, and CSS live in `/Users/Steve/GitHub/PureKit/ai/`. Edit there and run `node /Users/Steve/GitHub/PureKit/sync.mjs` to sync identically across `PureTasks`, `PureNode`, and `PureEPUB` (never hand-diverge `src/aiKit/`).
+- **Shared Pure AI Kit (`src/aiKit/`)**: Canonical shared AI core, modal UI, editable Skills manager, and CSS live in `/Users/Steve/GitHub/StyleGuide/kits/ai/`. Edit there and run `node /Users/Steve/GitHub/StyleGuide/scripts/sync-ai-kit.mjs --apply --repo PureTasks` (or omit `--repo` to sync all plugins; never hand-diverge `src/aiKit/`).
 - **Manifest Compliance**: Keep `manifest.json` `description` under 250 characters and never include the word `"Obsidian"`.
 
 ## README & Assets Standards
@@ -42,13 +42,14 @@ Obsidian community plugin (`pure-tasks`) built on clean, plain-text Markdown not
   npm run deploy /Users/Steve/GitHub/Phoenix
   ```
 - **Git Workflow (Non-Negotiable)**: Never run `git add`, `git commit`, or `git push` in `PureTasks` or `Phoenix` unless Steve explicitly asks.
+- **Mac Test Cycle (Sticky Session Mode)**: Whenever Steve mentions testing on Mac (e.g., "testing on Mac", "I'm on Mac"), treat it as active for **all subsequent turns in that session**: after every build, deploy locally to **both** `Sandbox` and `Phoenix` (`npm run deploy /Users/Steve/GitHub/Sandbox` and `npm run deploy /Users/Steve/GitHub/Phoenix`), and do **not** `git add`, `git commit`, or `git push` in `Phoenix` or `PureTasks` (no pull needed on Mac).
 - **iPad Test Cycle (Sticky Session Mode)**: Whenever Steve mentions testing on iPad (e.g., "testing on iPad", "I'm on iPad"), treat it as active for **all subsequent turns in that session**: after every build, deploy to **both** `Sandbox` and `Phoenix`, then `git add`, `git commit`, and `git push` **only** `.obsidian/plugins/pure-tasks/{main.js,manifest.json,styles.css}` in **Phoenix** (never unrelated vault changes, and leave `PureTasks` uncommitted until testing finishes).
 
 ## Bug Fix Mode (When Steve Reports a Bug)
 
 When Steve describes a bug or issue in `PureTasks`:
 1. **Fix in the plugin repo only** (`/Users/Steve/GitHub/PureTasks`), never by editing copies inside `Sandbox` or `Phoenix` `.obsidian/plugins/`. Find the root cause and keep the change minimal and scoped to the bug (no unrelated refactors).
-2. Follow all **Code & Obsidian Review Standards** (and run `node /Users/Steve/GitHub/PureKit/sync.mjs` if the fix is in the shared `src/aiKit/`).
+2. Follow all **Code & Obsidian Review Standards** (and run `node /Users/Steve/GitHub/StyleGuide/scripts/sync-ai-kit.mjs --apply --repo PureTasks` if the fix is in the shared `src/aiKit/`).
 3. Run `npm run build` and the CSS compliance greps from **Local Iteration**; both must be clean.
 4. Deploy to both vaults: `npm run deploy /Users/Steve/GitHub/Sandbox` and `npm run deploy /Users/Steve/GitHub/Phoenix`.
 5. Reply with a short summary: root cause, files changed, and what Steve should re-test (remind him to reload the plugin in Obsidian).

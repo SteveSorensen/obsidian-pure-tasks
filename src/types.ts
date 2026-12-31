@@ -261,6 +261,7 @@ export interface ViewDisplaySettings {
 
 export const BUILTIN_VISIBLE_PROPERTIES: Array<{ key: string; label: string }> = [
   { key: "date", label: "Date" },
+  { key: "recurrence", label: "Recurrence" },
   { key: "priority", label: "Priority" },
   { key: "status", label: "Status" },
   { key: "project", label: "Project" },
@@ -329,6 +330,8 @@ export interface SavedFilter {
   matchMode: "all" | "any";
   rules: FilterRule[];
   favorite?: boolean;
+  icon?: string;
+  color?: string;
   defaultLayout?: LayoutMode;
   defaultGroupMode?: GroupMode;
   defaultSwimlaneMode?: SwimlaneMode;

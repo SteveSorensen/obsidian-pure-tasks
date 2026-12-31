@@ -283,7 +283,7 @@ export class PureSearchModal extends Modal {
       { id: "nav-today", label: "Go to Today", icon: "calendar-check-2", filter: { kind: "smart", smart: "today" } },
       { id: "nav-upcoming", label: "Go to Upcoming", icon: "calendar-days", filter: { kind: "smart", smart: "scheduled" } },
       { id: "nav-all", label: "Go to All Tasks", icon: "layers", filter: { kind: "smart", smart: "all" } },
-      { id: "nav-filters", label: "Go to Filters & Tags", icon: "layout-grid", filter: { kind: "filtersHome" } },
+      { id: "nav-filters", label: "Go to Filters", icon: "layout-grid", filter: { kind: "filtersHome" } },
       { id: "nav-dashboard", label: "Go to Dashboard", icon: "bar-chart-2", filter: { kind: "dashboard" } },
       { id: "nav-templates", label: "Go to Templates", icon: "copy", filter: { kind: "templates" } },
     ];
@@ -460,9 +460,9 @@ export class PureSearchModal extends Modal {
           items.push({
             id: `flt::${f.id}`,
             kind: "filter",
-            section: "Filters & Tags",
+            section: "Filters",
             label: f.name,
-            icon: "droplet",
+            icon: f.icon || "droplet",
             rightLabel: "Filter",
             onSelect: () => {
               this.close();
