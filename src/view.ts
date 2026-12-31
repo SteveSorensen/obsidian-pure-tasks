@@ -1183,6 +1183,161 @@ export class PureTasksView extends ItemView {
     await this.plugin.openFileInPureNode(task.filePath);
   }
 
+  private getTaskPomodoroState(task: PureTask): {
+    isActive: boolean;
+    status: "idle" | "running" | "paused";
+    phase: "work" | "shortBreak" | "longBreak";
+    remainingSec: number;
+    pastCount: number;
+    totalMinutes: number;
+  } {
+    const snap = this.plugin.pomodoro.getSnapshot();
+    const isActive =
+      snap.target.kind === "task" &&
+      (snap.target.taskId === task.id || snap.target.filePath === task.filePath);
+    const log = this.plugin.settings.pomodoroLog || [];
+    let pastCount = 0;
+    let totalSec = 0;
+    for (const entry of log) {
+      if (
+        entry.phase === "work" &&
+        !entry.skipped &&
+        entry.taskTitle === task.title &&
+        (!entry.projectName || entry.projectName === task.projectName)
+      ) {
+        pastCount++;
+        totalSec += entry.durationSec || 0;
+      }
+    }
+    return {
+      isActive,
+      status: snap.status,
+      phase: snap.phase,
+      remainingSec: snap.remainingSec,
+      pastCount,
+      totalMinutes: Math.round(totalSec / 60),
+    };
+  }
+
+  private startPomodoroForTask(
+    task: PureTask,
+    triggerEl: HTMLElement | null,
+    clientX: number,
+    clientY: number,
+    autoStart = false
+  ): void {
+    const snap = this.plugin.pomodoro.getSnapshot();
+    const alreadyActive =
+      snap.target.kind === "task" &&
+      (snap.target.taskId === task.id || snap.target.filePath === task.filePath);
+    if (!alreadyActive) {
+      this.plugin.pomodoro.setTargetTask(task);
+    }
+    if (autoStart) {
+      if (this.plugin.pomodoro.getSnapshot().status === "idle") {
+        this.plugin.pomodoro.setPhase("work");
+      }
+      this.plugin.pomodoro.start();
+    } else if (triggerEl) {
+      this.plugin.togglePomodoroPopover(triggerEl, clientX, clientY, { initialMode: "timer" });
+    }
+  }
+
+  private renderPomodoroBadgeButton(
+    parent: HTMLElement,
+    task: PureTask,
+    inlineMode: boolean
+  ): boolean {
+    if (this.plugin.settings.enablePomodoroModule === false || !task.isYamlNote) return false;
+    const state = this.getTaskPomodoroState(task);
+    if (!state.isActive && state.pastCount === 0) return false;
+
+    const snap = this.plugin.pomodoro.getSnapshot();
+    const alwaysShow = this.visibleProperties.includes("pomodoro");
+    const hoverCls = inlineMode && !state.isActive && !alwaysShow ? "is-hover-only" : "";
+    const statusCls = state.isActive
+      ? state.status === "running"
+        ? "is-active is-running"
+        : state.status === "paused"
+          ? "is-active is-paused"
+          : "is-active"
+      : "is-past";
+
+    const tooltipParts: string[] = [];
+    if (state.isActive) {
+      const stateWord =
+        state.status === "running"
+          ? `Running (${formatPomodoroTime(state.remainingSec)})`
+          : state.status === "paused"
+            ? `Paused (${formatPomodoroTime(state.remainingSec)})`
+            : "Selected for Pomodoro";
+      tooltipParts.push(stateWord);
+    }
+    if (state.pastCount > 0) {
+      tooltipParts.push(
+        `${state.pastCount} ${state.pastCount === 1 ? "session" : "sessions"} (${state.totalMinutes}m)`
+      );
+    }
+    const tooltip = `${tooltipParts.join(" · ")} — Click to open Pomodoro`;
+
+    const btn = parent.createEl("button", {
+      cls: `pt-pomo-task-btn ${statusCls} ${hoverCls}`,
+      attr: {
+        type: "button",
+        "aria-label": tooltip,
+        "data-tooltip-position": "top",
+      },
+    });
+    const phaseColor =
+      state.phase === "shortBreak"
+        ? snap.settings.breakColor
+        : state.phase === "longBreak"
+          ? snap.settings.longBreakColor
+          : snap.settings.focusColor;
+    btn.setCssProps({ "--pt-pomo-badge-color": phaseColor });
+    const ico = btn.createSpan({ cls: "pt-pomo-task-ico" });
+    setIcon(ico, "timer");
+    if (state.pastCount > 0) {
+      btn.createSpan({ cls: "pt-pomo-task-count", text: String(state.pastCount) });
+    }
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.startPomodoroForTask(task, btn, e.clientX, e.clientY, false);
+    });
+    return true;
+  }
+
+  private showNativePomodoroMenu(e: MouseEvent, task: PureTask): void {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!task.isYamlNote || this.plugin.settings.enablePomodoroModule === false) return;
+    const state = this.getTaskPomodoroState(task);
+    const trigger = e.currentTarget as HTMLElement | null;
+    const menu = new Menu();
+    if (state.isActive && state.status === "running") {
+      menu.addItem((item) =>
+        item
+          .setTitle("Pause Pomodoro")
+          .setIcon("pause")
+          .onClick(() => this.plugin.pomodoro.pause())
+      );
+    } else {
+      menu.addItem((item) =>
+        item
+          .setTitle(state.isActive ? "Resume Pomodoro" : "Start Pomodoro")
+          .setIcon("play")
+          .onClick(() => this.startPomodoroForTask(task, trigger, e.clientX, e.clientY, true))
+      );
+    }
+    menu.addItem((item) =>
+      item
+        .setTitle("Open Pomodoro Timer")
+        .setIcon("timer")
+        .onClick(() => this.startPomodoroForTask(task, trigger, e.clientX, e.clientY, false))
+    );
+    menu.showAtMouseEvent(e);
+  }
+
   private showTaskProjectMenu(
     e: MouseEvent,
     task: PureTask,
@@ -1270,6 +1425,25 @@ export class PureTasksView extends ItemView {
           .setIcon("git-fork")
           .onClick(() => {
             void this.openTaskInPureNode(task);
+          })
+      );
+    }
+    if (this.plugin.settings.enablePomodoroModule !== false && task.isYamlNote) {
+      const pomoState = this.getTaskPomodoroState(task);
+      menu.addItem((item) =>
+        item
+          .setTitle(
+            pomoState.isActive && pomoState.status === "running"
+              ? "Pause Pomodoro"
+              : "Start Pomodoro"
+          )
+          .setIcon(pomoState.isActive && pomoState.status === "running" ? "pause" : "timer")
+          .onClick(() => {
+            if (pomoState.isActive && pomoState.status === "running") {
+              this.plugin.pomodoro.pause();
+            } else {
+              this.startPomodoroForTask(task, null, e.clientX, e.clientY, true);
+            }
           })
       );
     }
@@ -2930,23 +3104,32 @@ export class PureTasksView extends ItemView {
 
     this.pomodoroChromeUnsub?.();
     this.pomodoroChromeUnsub = null;
-    if (pomoHdrBtn) {
+    if (this.plugin.settings.enablePomodoroModule !== false) {
       const hdrBtn = pomoHdrBtn;
+      const initSnap = this.plugin.pomodoro.getSnapshot();
+      let lastPomoSig = `${initSnap.target.kind === "task" ? initSnap.target.taskId : ""}|${initSnap.status}|${initSnap.phase}|${initSnap.todayWorkCount}`;
       this.pomodoroChromeUnsub = this.plugin.pomodoro.subscribe((snap) => {
-        hdrBtn.toggleClass("is-running", snap.status === "running");
-        hdrBtn.toggleClass("is-break", snap.phase === "shortBreak");
-        hdrBtn.toggleClass("is-long-break", snap.phase === "longBreak");
-        hdrBtn.setCssProps({
-          "--pt-pomo-focus": snap.settings.focusColor,
-          "--pt-pomo-break": snap.settings.breakColor,
-          "--pt-pomo-long-break": snap.settings.longBreakColor,
-        });
-        hdrBtn.setAttr(
-          "title",
-          snap.status !== "idle"
-            ? `Pomodoro (${formatPomodoroTime(snap.remainingSec)})`
-            : "Pomodoro Timer"
-        );
+        if (hdrBtn) {
+          hdrBtn.toggleClass("is-running", snap.status === "running");
+          hdrBtn.toggleClass("is-break", snap.phase === "shortBreak");
+          hdrBtn.toggleClass("is-long-break", snap.phase === "longBreak");
+          hdrBtn.setCssProps({
+            "--pt-pomo-focus": snap.settings.focusColor,
+            "--pt-pomo-break": snap.settings.breakColor,
+            "--pt-pomo-long-break": snap.settings.longBreakColor,
+          });
+          hdrBtn.setAttr(
+            "title",
+            snap.status !== "idle"
+              ? `Pomodoro (${formatPomodoroTime(snap.remainingSec)})`
+              : "Pomodoro Timer"
+          );
+        }
+        const nextSig = `${snap.target.kind === "task" ? snap.target.taskId : ""}|${snap.status}|${snap.phase}|${snap.todayWorkCount}`;
+        if (nextSig !== lastPomoSig) {
+          lastPomoSig = nextSig;
+          this.render();
+        }
       });
     }
 
@@ -4185,13 +4368,16 @@ export class PureTasksView extends ItemView {
     }
 
     // Visible Properties dropdown with checkmarks (under Layout / Display)
-    const propOptions = this.isPureNodeInstalled()
-      ? [...BUILTIN_VISIBLE_PROPERTIES, { key: "pureNode", label: "Pure Node" }]
-      : BUILTIN_VISIBLE_PROPERTIES;
+    const propOptions = [...BUILTIN_VISIBLE_PROPERTIES];
+    if (this.isPureNodeInstalled()) {
+      propOptions.push({ key: "pureNode", label: "Pure Node" });
+    }
+    if (this.plugin.settings.enablePomodoroModule !== false) {
+      propOptions.push({ key: "pomodoro", label: "Pomodoro" });
+    }
+    const allowedPropKeys = new Set(propOptions.map((o) => o.key));
     const activeProps = new Set(
-      this.isPureNodeInstalled()
-        ? this.visibleProperties
-        : this.visibleProperties.filter((k) => k !== "pureNode")
+      this.visibleProperties.filter((k) => allowedPropKeys.has(k))
     );
     appendPropertiesDropdown(propOptions, activeProps, (key) => {
       const next = new Set(this.visibleProperties);
@@ -8991,6 +9177,8 @@ export class PureTasksView extends ItemView {
     const showTags = visibleProps.has("tags");
     const showSubtasks = visibleProps.has("subtasks");
     const showPureNode = visibleProps.has("pureNode") && this.isPureNodeInstalled();
+    const showPomodoro =
+      visibleProps.has("pomodoro") && this.plugin.settings.enablePomodoroModule !== false;
 
     const sorted = [...list].sort((a, b) => {
       if (a.completed !== b.completed) return a.completed ? 1 : -1;
@@ -9043,6 +9231,7 @@ export class PureTasksView extends ItemView {
     if (showPriority) addHeader("Priority", "priority");
     if (showTags) addHeader("Tags");
     if (showPureNode) addHeader("Pure Node", undefined, "pt-col-node");
+    if (showPomodoro) addHeader("Pomodoro", undefined, "pt-col-pomo");
 
     const tbody = table.createEl("tbody");
     const today = todayISO();
@@ -9219,6 +9408,22 @@ export class PureTasksView extends ItemView {
           });
         } else {
           tdNode.setText("—");
+        }
+      }
+
+      if (showPomodoro) {
+        const tdPomo = tr.createEl("td", {
+          cls: `pt-col-pomo ${task.isYamlNote ? "pt-table-cell-interactive" : ""}`,
+        });
+        const rendered = this.renderPomodoroBadgeButton(tdPomo, task, false);
+        if (!rendered) {
+          tdPomo.setText("—");
+        }
+        if (task.isYamlNote) {
+          tdPomo.addEventListener("click", (e) => {
+            if (!rendered) this.showNativePomodoroMenu(e, task);
+          });
+          tdPomo.addEventListener("contextmenu", (e) => this.showNativePomodoroMenu(e, task));
         }
       }
     }
@@ -9615,6 +9820,7 @@ export class PureTasksView extends ItemView {
         void this.openTaskInPureNode(task);
       });
     }
+    this.renderPomodoroBadgeButton(titleEl, task, true);
     titleEl.addEventListener("click", (e) => {
       if (
         task.isYamlNote &&

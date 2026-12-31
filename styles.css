@@ -4462,7 +4462,66 @@ body.is-mobile .pt-cal-rail-resizer {
 .pt-table tbody tr.is-done .pt-table-title { text-decoration: line-through; }
 
 .pt-col-done { width: 38px; text-align: center; }
-.pt-col-node { width: 68px; text-align: center; }
+.pt-col-node { width: 76px; text-align: center; }
+.pt-col-pomo { width: 76px; text-align: center; }
+.pt-pomo-task-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 2px 5px;
+  margin-left: 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+.pt-table .pt-pomo-task-btn {
+  margin-left: 0;
+}
+.pt-pomo-task-btn:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--pt-pomo-badge-color, var(--interactive-accent));
+}
+.pt-pomo-task-btn.is-active {
+  color: var(--pt-pomo-badge-color, var(--bz-red));
+}
+.pt-pomo-task-btn.is-running .pt-pomo-task-ico {
+  animation: pt-pomo-pulse 1.8s ease-in-out infinite;
+}
+.pt-pomo-task-btn.is-hover-only {
+  opacity: 0;
+}
+.pt-row:hover .pt-pomo-task-btn.is-hover-only,
+.pt-board-card:hover .pt-pomo-task-btn.is-hover-only,
+.pt-pomo-task-btn.is-hover-only:focus-visible {
+  opacity: 0.75;
+}
+.pt-pomo-task-ico {
+  display: inline-flex;
+  align-items: center;
+}
+.pt-pomo-task-ico svg {
+  width: 14px;
+  height: 14px;
+}
+.pt-pomo-task-count {
+  font-size: calc(var(--pt-base) * 0.73);
+  font-weight: 600;
+  line-height: 1;
+}
+@keyframes pt-pomo-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pt-pomo-task-btn.is-running .pt-pomo-task-ico {
+    animation: none;
+  }
+}
 .pt-table-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .pt-table-cell-interactive {
   cursor: pointer;
