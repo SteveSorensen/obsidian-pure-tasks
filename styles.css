@@ -413,7 +413,8 @@
 
 /* === BRAZZAI-TOKENS START === */
 /* Generated from StyleGuide v1.0.0 (Obsidian) — DO NOT HAND-EDIT; run npm run build in StyleGuide */
-/* Scope under your plugin root class alongside .brazzai-scope */
+/* Define --bz-* custom properties on body and .brazzai-scope so Obsidian modals, body-mounted popovers, and settings tabs inherit them too. */
+body,
 .brazzai-scope {
   --bz-base: var(--font-text-size, 16px);
   --bz-text-title: calc(var(--bz-base) * 1.375);
@@ -494,9 +495,13 @@
   --bz-dur-fast: 120ms;
   --bz-dur-std: 140ms;
   --bz-dur-pop: 200ms;
+}
+
+.brazzai-scope {
   -webkit-font-smoothing: antialiased;
 }
 
+body.theme-dark,
 .theme-dark .brazzai-scope {
   --bz-green: #44B25A;
   --bz-yellow: #FBE918;
@@ -560,6 +565,7 @@
 .pt-custom-repeat-shell,
 .pt-modal {
   --pt-base: var(--bz-base, var(--font-text-size, 16px));
+  --pt-accent: var(--bz-accent);
   --pt-text-title: var(--bz-text-title, calc(var(--pt-base) * 1.375));
   --pt-text-heading: var(--bz-text-heading, calc(var(--pt-base) * 0.9375));
   --pt-text-body: var(--bz-text-body, calc(var(--pt-base) * 0.9375));
@@ -2522,8 +2528,8 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
 }
 
 :is(.pure-tasks-root, .modal-container .modal) .pt-btn-primary{
-  background: var(--pt-accent, var(--bz-gray700));
-  color: #fff;
+  background: var(--pt-accent, var(--bz-accent));
+  color: var(--text-on-accent, #ffffff);
   border: none;
 }
 
@@ -2850,7 +2856,8 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
 .pt-table tbody tr.is-completing,
 .pt-cal-chip.is-completing,
 .pt-shop-item.is-completing,
-.pt-shop-card.is-completing {
+.pt-shop-card.is-completing,
+.pt-shop-pantry-tile.is-completing {
   transition: opacity 180ms var(--pt-ease), transform 180ms var(--pt-ease);
 }
 
@@ -2858,7 +2865,8 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
 .pt-table tbody tr.is-completing-out,
 .pt-cal-chip.is-completing-out,
 .pt-shop-item.is-completing-out,
-.pt-shop-card.is-completing-out {
+.pt-shop-card.is-completing-out,
+.pt-shop-pantry-tile.is-completing-out {
   opacity: 0;
   transform: translateX(6px);
   pointer-events: none;
@@ -2874,7 +2882,8 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
   .pt-table tbody tr.is-completing,
   .pt-cal-chip.is-completing,
   .pt-shop-item.is-completing,
-  .pt-shop-card.is-completing {
+  .pt-shop-card.is-completing,
+  .pt-shop-pantry-tile.is-completing {
     transition: none;
   }
 
@@ -2882,7 +2891,8 @@ body.is-mobile :is(.pure-tasks-root, .modal-container .modal) .pt-prio-color-btn
   .pt-table tbody tr.is-completing-out,
   .pt-cal-chip.is-completing-out,
   .pt-shop-item.is-completing-out,
-  .pt-shop-card.is-completing-out {
+  .pt-shop-card.is-completing-out,
+  .pt-shop-pantry-tile.is-completing-out {
     transform: none;
   }
 }
@@ -8808,9 +8818,9 @@ body.is-mobile .pure-tasks-root button.pt-row-sel-cb {
 }
 
 .pt-col-popover button.pt-tag-pop-scope.is-on .pt-tag-pop-check {
-  background: var(--pt-accent, var(--bz-gray700));
-  border-color: var(--pt-accent, var(--bz-gray700));
-  color: #ffffff;
+  background: var(--pt-accent, var(--bz-accent));
+  border-color: var(--pt-accent, var(--bz-accent));
+  color: var(--text-on-accent, #ffffff);
 }
 
 .pt-tag-pop-check svg {
@@ -9108,7 +9118,7 @@ body.is-mobile .pure-tasks-root button.pt-row-sel-cb {
 }
 
 .pt-col-popover input.pt-pp-inline-input:focus {
-  border-color: var(--pt-accent, var(--bz-gray700));
+  border-color: var(--pt-accent, var(--bz-accent));
   outline: none;
 }
 
@@ -9117,8 +9127,8 @@ body.is-mobile .pure-tasks-root button.pt-row-sel-cb {
   padding: 0 10px;
   border: none;
   border-radius: 6px;
-  background: var(--pt-accent, var(--bz-gray700));
-  color: #ffffff;
+  background: var(--pt-accent, var(--bz-accent));
+  color: var(--text-on-accent, #ffffff);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -11357,49 +11367,122 @@ body.is-mobile .pt-shop-item-more {
 
 .pt-shop-restock-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 8px;
 }
 
-.pure-tasks-root button.pt-shop-restock-item {
+.pure-tasks-root .pt-shop-restock-item {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  border-radius: 10px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+@media (hover: hover) {
+  .pure-tasks-root .pt-shop-restock-item:hover {
+    border-color: var(--pt-accent);
+  }
+}
+
+.pure-tasks-root button.pt-shop-restock-main {
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
+  overflow: hidden;
   text-align: left;
-  border: 1px solid var(--background-modifier-border);
-  background: var(--background-primary);
+  white-space: normal;
+  border: none;
+  background: transparent;
   box-shadow: none;
-  border-radius: 10px;
-  padding: 9px 12px;
+  border-radius: 0;
+  padding: 9px 10px 9px 12px;
   height: auto;
   cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  touch-action: manipulation;
+  transition: background-color 140ms ease;
 }
 
-.pure-tasks-root button.pt-shop-restock-item:hover {
-  border-color: var(--pt-accent);
-  background: var(--background-secondary);
+@media (hover: hover) {
+  .pure-tasks-root button.pt-shop-restock-main:hover {
+    background: var(--background-secondary);
+  }
+}
+
+.pure-tasks-root button.pt-shop-restock-edit,
+.pure-tasks-root button.pt-shop-restock-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  padding: 0;
+  border: none;
+  border-left: 1px solid var(--bz-border-hairline, var(--background-modifier-border));
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-faint);
+  height: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.pure-tasks-root button.pt-shop-restock-edit svg,
+.pure-tasks-root button.pt-shop-restock-dismiss svg {
+  width: 14px;
+  height: 14px;
+}
+
+@media (hover: hover) {
+  .pure-tasks-root button.pt-shop-restock-edit:hover,
+  .pure-tasks-root button.pt-shop-restock-dismiss:hover {
+    color: var(--text-normal);
+    background: var(--background-modifier-hover);
+  }
+}
+
+body.is-mobile .pure-tasks-root button.pt-shop-restock-edit,
+body.is-mobile .pure-tasks-root button.pt-shop-restock-dismiss {
+  width: 38px;
 }
 
 .pt-shop-restock-info {
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
 }
 
 .pt-shop-restock-name {
   font-size: calc(var(--pt-base) * 0.9);
   font-weight: 600;
   color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pt-shop-restock-meta {
   font-size: calc(var(--pt-base) * 0.78);
   color: var(--text-muted);
   margin-top: 2px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .pt-shop-restock-plus {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--pt-accent);
   flex-shrink: 0;
 }
@@ -12205,6 +12288,15 @@ body.pt-is-marquee-selecting {
 
 .pt-shop-editor-col {
   min-width: 0;
+}
+
+.pt-shop-repeat-host {
+  margin-top: 4px;
+}
+
+.pt-shop-mini-repeat {
+  padding: 0;
+  gap: 8px;
 }
 
 .pt-shop-editor-hint {

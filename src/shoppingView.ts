@@ -17,9 +17,11 @@ import {
   bulkSetCatalogDefaultStore,
   bulkSetCatalogRecurring,
   clearCompletedInStore,
+  computeItemAutoRestockDays,
   createShoppingStore,
   deleteOrMergeCatalogAisle,
   deleteShoppingStore,
+  dismissRestockSuggestion,
   moveShoppingItem,
   removeCatalogItem,
   removeCatalogUsual,
@@ -32,6 +34,7 @@ import {
   saveStoreOrder,
   setCatalogDefaultStore,
   setCatalogRecurring,
+  setRestockDismissed,
   toggleShoppingItem,
   updateCatalogItem,
 } from "./shopping";
@@ -43,10 +46,20 @@ interface ItemEditorOptions {
   inPantry: boolean;
   store: string;
   recurring: boolean;
+  restockDays: number | null;
+  restockOff: boolean;
+  autoRestockDays: number | null;
   departments: string[];
   stores: string[];
   deleteLabel: string;
-  onSave: (next: { title: string; aisle: string | null; store: string; recurring: boolean }) => Promise<void>;
+  onSave: (next: {
+    title: string;
+    aisle: string | null;
+    store: string;
+    recurring: boolean;
+    restockMode: "auto" | "off" | "custom";
+    restockDays: number | null;
+  }) => Promise<void>;
   onDelete: () => Promise<void>;
 }
 
@@ -124,6 +137,217 @@ class ShoppingItemEditorModal extends Modal {
       if (isNew) newStoreInput.focus();
     });
 
+    contentEl.createDiv({ cls: "pt-shop-field-lbl", text: "Repeat" });
+    const repeatHost = contentEl.createDiv({ cls: "pt-shop-repeat-host" });
+
+    type ShopRepeatPreset = "auto" | "weekly" | "biweekly" | "monthly" | "off" | "custom";
+    type ShopRepeatUnit = "day" | "week" | "month";
+
+    const decomposeDays = (days: number): { interval: number; unit: ShopRepeatUnit } => {
+      if (days % 30 === 0 && days / 30 >= 1 && days / 30 <= 12) {
+        return { interval: days / 30, unit: "month" };
+      }
+      if (days % 7 === 0 && days / 7 >= 1 && days / 7 <= 52) {
+        return { interval: days / 7, unit: "week" };
+      }
+      return { interval: Math.max(1, Math.min(365, days)), unit: "day" };
+    };
+
+    const toTotalDays = (interval: number, unit: ShopRepeatUnit): number => {
+      const mult = unit === "month" ? 30 : unit === "week" ? 7 : 1;
+      return Math.max(1, Math.min(365, Math.round(interval) * mult));
+    };
+
+    const formatCustomSummary = (interval: number, unit: ShopRepeatUnit): string => {
+      if (interval === 1) {
+        return unit === "day" ? "Every Day" : unit === "week" ? "Every Week" : "Every Month";
+      }
+      const unitLbl = unit === "day" ? "Days" : unit === "week" ? "Weeks" : "Months";
+      return `Every ${interval} ${unitLbl}`;
+    };
+
+    let repeatPreset: ShopRepeatPreset = o.restockOff
+      ? "off"
+      : o.restockDays === 7
+        ? "weekly"
+        : o.restockDays === 14
+          ? "biweekly"
+          : o.restockDays === 30
+            ? "monthly"
+            : o.restockDays && o.restockDays >= 1
+              ? "custom"
+              : "auto";
+    let customOpen = repeatPreset === "custom";
+    const initialDecomp = decomposeDays(o.restockDays ?? o.autoRestockDays ?? 14);
+    let customInterval = initialDecomp.interval;
+    let customUnit: ShopRepeatUnit = initialDecomp.unit;
+
+    const renderMiniRepeat = () => {
+      repeatHost.empty();
+      const drawer = repeatHost.createDiv({ cls: "pt-repeat-drawer pt-shop-mini-repeat" });
+
+      // Row 1: Segmented Slider Bar matching Task Repeat (Auto | Weekly | Monthly | Off)
+      const quickSeg = drawer.createDiv({ cls: "pt-rep-seg" });
+      const topPresets: Array<{ id: ShopRepeatPreset; label: string }> = [
+        { id: "auto", label: "Auto" },
+        { id: "weekly", label: "Weekly" },
+        { id: "monthly", label: "Monthly" },
+        { id: "off", label: "Off" },
+      ];
+      for (const p of topPresets) {
+        const isAct = !customOpen && repeatPreset === p.id;
+        const btn = quickSeg.createEl("button", {
+          cls: `pt-rep-seg-btn ${isAct ? "is-active" : ""}`,
+          text: p.label,
+          attr: { type: "button", "aria-pressed": isAct ? "true" : "false" },
+        });
+        btn.addEventListener("click", () => {
+          repeatPreset = p.id;
+          customOpen = false;
+          renderMiniRepeat();
+        });
+      }
+
+      // Row 2: Secondary Pill Row matching Task Repeat (Biweekly + Custom disclosure)
+      const subRow = drawer.createDiv({ cls: "pt-rep-sub-actions" });
+
+      const isBiweekly = !customOpen && repeatPreset === "biweekly";
+      const biBtn = subRow.createEl("button", {
+        cls: `pt-rep-pill-btn ${isBiweekly ? "is-active" : ""}`,
+        attr: { type: "button", "aria-pressed": isBiweekly ? "true" : "false" },
+      });
+      biBtn.createSpan({ text: "Biweekly" });
+      biBtn.createSpan({ cls: "pt-rep-pill-hint", text: "14d" });
+      biBtn.addEventListener("click", () => {
+        repeatPreset = "biweekly";
+        customOpen = false;
+        renderMiniRepeat();
+      });
+
+      const isCustomActive = customOpen || repeatPreset === "custom";
+      const customBtn = subRow.createEl("button", {
+        cls: `pt-rep-pill-btn pt-rep-custom-toggle ${isCustomActive ? "is-active" : ""} ${customOpen ? "is-expanded" : ""}`,
+        attr: { type: "button", "aria-expanded": customOpen ? "true" : "false" },
+      });
+      const customIco = customBtn.createSpan({ cls: "pt-rep-pill-ico" });
+      setIcon(customIco, "sliders-horizontal");
+      customBtn.createSpan({ text: "Custom" });
+      const customChev = customBtn.createSpan({ cls: "pt-rep-pill-chev" });
+      setIcon(customChev, "chevron-down");
+      customBtn.addEventListener("click", () => {
+        if (!customOpen) {
+          if (repeatPreset === "weekly") {
+            customInterval = 1;
+            customUnit = "week";
+          } else if (repeatPreset === "biweekly") {
+            customInterval = 2;
+            customUnit = "week";
+          } else if (repeatPreset === "monthly") {
+            customInterval = 1;
+            customUnit = "month";
+          }
+          repeatPreset = "custom";
+          customOpen = true;
+        } else {
+          customOpen = false;
+        }
+        renderMiniRepeat();
+      });
+
+      const summaryText =
+        repeatPreset === "auto"
+          ? o.autoRestockDays
+            ? `Auto · Every ~${o.autoRestockDays} days (from history)`
+            : "Auto · Learns from purchase history"
+          : repeatPreset === "weekly"
+            ? "Every Week"
+            : repeatPreset === "biweekly"
+              ? "Every 2 Weeks"
+              : repeatPreset === "monthly"
+                ? "Every Month"
+                : repeatPreset === "off"
+                  ? "Off · Won't appear in Due to Restock"
+                  : formatCustomSummary(customInterval, customUnit);
+
+      if (!customOpen) {
+        drawer.createDiv({ cls: "pt-rep-summary", text: summaryText });
+        return;
+      }
+
+      // Level 2: Expanded Mini Custom Pattern Builder (matching Task Repeat)
+      const customWrap = drawer.createDiv({ cls: "pt-rep-custom" });
+      customWrap.createDiv({ cls: "pt-rep-divider" });
+
+      const previewEl = customWrap.createDiv({ cls: "pt-rep-preview", text: formatCustomSummary(customInterval, customUnit) });
+
+      const everyRow = customWrap.createDiv({ cls: "pt-rep-row" });
+      everyRow.createSpan({ cls: "pt-rep-lbl", text: "Every" });
+      const stepper = everyRow.createDiv({ cls: "pt-rep-stepper" });
+
+      const decBtn = stepper.createEl("button", {
+        cls: "pt-rep-step-btn",
+        attr: { type: "button", "aria-label": "Decrease interval" },
+      });
+      setIcon(decBtn, "minus");
+
+      const numInput = stepper.createEl("input", {
+        cls: "pt-rep-step-input",
+        attr: {
+          type: "number",
+          inputmode: "numeric",
+          min: "1",
+          max: "365",
+          value: String(customInterval),
+        },
+      });
+
+      const incBtn = stepper.createEl("button", {
+        cls: "pt-rep-step-btn",
+        attr: { type: "button", "aria-label": "Increase interval" },
+      });
+      setIcon(incBtn, "plus");
+
+      const syncInterval = (nextVal: number) => {
+        const maxVal = customUnit === "month" ? 12 : customUnit === "week" ? 52 : 365;
+        customInterval = Math.max(1, Math.min(maxVal, Math.round(nextVal) || 1));
+        numInput.value = String(customInterval);
+        previewEl.setText(formatCustomSummary(customInterval, customUnit));
+      };
+      decBtn.addEventListener("click", () => syncInterval(customInterval - 1));
+      incBtn.addEventListener("click", () => syncInterval(customInterval + 1));
+      numInput.addEventListener("input", () => {
+        const v = parseInt(numInput.value, 10);
+        if (Number.isFinite(v) && v >= 1) {
+          customInterval = Math.min(365, v);
+          previewEl.setText(formatCustomSummary(customInterval, customUnit));
+        }
+      });
+
+      const unitSeg = customWrap.createDiv({ cls: "pt-rep-seg pt-rep-mini-seg" });
+      const units: Array<{ id: ShopRepeatUnit; label: string }> = [
+        { id: "day", label: "Day" },
+        { id: "week", label: "Week" },
+        { id: "month", label: "Month" },
+      ];
+      for (const u of units) {
+        const isAct = customUnit === u.id;
+        const uBtn = unitSeg.createEl("button", {
+          cls: `pt-rep-seg-btn ${isAct ? "is-active" : ""}`,
+          text: u.label,
+          attr: { type: "button", "aria-pressed": isAct ? "true" : "false" },
+        });
+        uBtn.addEventListener("click", () => {
+          customUnit = u.id;
+          syncInterval(customInterval);
+          renderMiniRepeat();
+        });
+      }
+      // Move preview cleanly below unit selector (matching Task Repeat)
+      customWrap.appendChild(previewEl);
+    };
+
+    renderMiniRepeat();
+
     const recurRow = contentEl.createEl("label", { cls: "pt-shop-editor-recur" });
     const recurBox = recurRow.createEl("input", { attr: { type: "checkbox" } });
     recurBox.checked = o.recurring;
@@ -165,8 +389,25 @@ class ShoppingItemEditorModal extends Modal {
         if (aisle === "__NEW__") aisle = newAisleInput.value.trim() || o.aisle;
         let store = storeSel.value;
         if (store === "__NEW__") store = newStoreInput.value.trim() || o.store;
+        let restockMode: "auto" | "off" | "custom" = "auto";
+        let restockDays: number | null = null;
+        if (repeatPreset === "off") {
+          restockMode = "off";
+        } else if (repeatPreset === "weekly") {
+          restockMode = "custom";
+          restockDays = 7;
+        } else if (repeatPreset === "biweekly") {
+          restockMode = "custom";
+          restockDays = 14;
+        } else if (repeatPreset === "monthly") {
+          restockMode = "custom";
+          restockDays = 30;
+        } else if (repeatPreset === "custom") {
+          restockMode = "custom";
+          restockDays = toTotalDays(customInterval, customUnit);
+        }
         this.close();
-        await o.onSave({ title, aisle, store, recurring: recurBox.checked });
+        await o.onSave({ title, aisle, store, recurring: recurBox.checked, restockMode, restockDays });
       })();
     };
     saveBtn.addEventListener("click", doSave);
@@ -189,6 +430,14 @@ class ShoppingItemEditorModal extends Modal {
   }
 }
 
+function isItemRestockOff(data: ShoppingData, title: string): boolean {
+  const k = normKey(title);
+  return (
+    data.dismissedRestock.some((t) => normKey(t) === k) ||
+    data.excludedUsuals.some((t) => normKey(t) === k)
+  );
+}
+
 /** Opens the unified editor for a Pantry (Plan Trip) item. */
 function openEditPantryItem(
   app: App,
@@ -199,6 +448,7 @@ function openEditPantryItem(
   shoppingFolder: string,
   onRefresh: () => Promise<void>
 ): void {
+  const initialRestockOff = isItemRestockOff(data, c.title);
   new ShoppingItemEditorModal(app, {
     mode: "pantry",
     title: c.title,
@@ -206,6 +456,9 @@ function openEditPantryItem(
     inPantry: true,
     store: c.defaultStore ?? "",
     recurring: c.recurring,
+    restockDays: c.restockDays,
+    restockOff: initialRestockOff,
+    autoRestockDays: computeItemAutoRestockDays(data.history, c.title),
     departments: data.departments,
     stores: allStoreNames,
     deleteLabel: "Remove from Pantry",
@@ -220,12 +473,19 @@ function openEditPantryItem(
           await moveShoppingItem(app, shoppingFolder, { ...onList, title: next.title }, store, false);
         }
       }
+      const nextRestockDays = next.restockMode === "custom" ? next.restockDays : null;
       await updateCatalogItem(app, shoppingFolder, c, {
         title: next.title,
         department: next.aisle ?? c.department,
         defaultStore: store || null,
         recurring: next.recurring,
+        restockDays: nextRestockDays,
       });
+      if (next.restockMode === "off") {
+        await setRestockDismissed(app, shoppingFolder, next.title, true);
+      } else if (initialRestockOff) {
+        await setRestockDismissed(app, shoppingFolder, next.title, false);
+      }
       await onRefresh();
     },
     onDelete: async () => {
@@ -262,6 +522,7 @@ function openEditShoppingItem(
   onRefresh: () => Promise<void>
 ): void {
   const cat = findCatalogForTitle(data, item.title);
+  const initialRestockOff = isItemRestockOff(data, item.title);
   new ShoppingItemEditorModal(app, {
     mode: "list",
     title: item.title,
@@ -269,6 +530,9 @@ function openEditShoppingItem(
     inPantry: !!cat,
     store: item.store,
     recurring: cat?.recurring ?? false,
+    restockDays: cat?.restockDays ?? null,
+    restockOff: initialRestockOff,
+    autoRestockDays: computeItemAutoRestockDays(data.history, item.title),
     departments: data.departments,
     stores: allStoreNames,
     deleteLabel: "Remove Item",
@@ -283,16 +547,23 @@ function openEditShoppingItem(
         await moveShoppingItem(app, shoppingFolder, current, store, false);
       }
       const defStore = normKey(store) === normKey(UNASSIGNED_STORE) ? null : store;
+      const nextRestockDays = next.restockMode === "custom" ? next.restockDays : null;
       if (cat) {
         await updateCatalogItem(app, shoppingFolder, cat, {
           title: next.title,
           department: next.aisle ?? cat.department,
           defaultStore: defStore ?? cat.defaultStore,
           recurring: next.recurring,
+          restockDays: nextRestockDays,
         });
-      } else if (next.aisle || next.recurring) {
+      } else if (next.aisle || next.recurring || nextRestockDays) {
         const aisle = next.aisle ?? "General";
-        await addCatalogItem(app, shoppingFolder, next.title, aisle, defStore, next.recurring);
+        await addCatalogItem(app, shoppingFolder, next.title, aisle, defStore, next.recurring, nextRestockDays);
+      }
+      if (next.restockMode === "off") {
+        await setRestockDismissed(app, shoppingFolder, next.title, true);
+      } else if (initialRestockOff) {
+        await setRestockDismissed(app, shoppingFolder, next.title, false);
       }
       await onRefresh();
     },
@@ -436,6 +707,21 @@ export interface ShoppingViewState {
   pendingFadeTimer: number | null;
   pendingCommitTimer: number | null;
   pendingFadeActive: boolean;
+  pendingPantryToggles: Map<
+    string,
+    {
+      action: "add" | "remove";
+      title: string;
+      targetStore: string;
+      existingItem: ShoppingItem | null;
+      tileEl: HTMLElement;
+      circleEl: HTMLElement | null;
+      fadeOnCommit: boolean;
+    }
+  >;
+  pendingPantryFadeTimer: number | null;
+  pendingPantryCommitTimer: number | null;
+  pendingPantryFadeActive: boolean;
 }
 
 export function createInitialShoppingState(): ShoppingViewState {
@@ -478,6 +764,10 @@ export function createInitialShoppingState(): ShoppingViewState {
     pendingFadeTimer: null,
     pendingCommitTimer: null,
     pendingFadeActive: false,
+    pendingPantryToggles: new Map(),
+    pendingPantryFadeTimer: null,
+    pendingPantryCommitTimer: null,
+    pendingPantryFadeActive: false,
   };
 }
 
@@ -575,6 +865,116 @@ function handleShoppingCheckClick(
   state.pendingCommitTimer = window.setTimeout(() => {
     state.pendingCommitTimer = null;
     void flushShoppingCompletions(app, tasksFolder, state, onRefresh);
+  }, SHOP_COMPLETION_COMMIT_DELAY_MS);
+}
+
+function clearPantryToggleTimers(state: ShoppingViewState): void {
+  if (state.pendingPantryFadeTimer !== null) {
+    window.clearTimeout(state.pendingPantryFadeTimer);
+    state.pendingPantryFadeTimer = null;
+  }
+  if (state.pendingPantryCommitTimer !== null) {
+    window.clearTimeout(state.pendingPantryCommitTimer);
+    state.pendingPantryCommitTimer = null;
+  }
+  state.pendingPantryFadeActive = false;
+}
+
+async function flushPantryToggles(
+  app: App,
+  shoppingFolder: string,
+  state: ShoppingViewState,
+  onRefresh: () => Promise<void>
+): Promise<void> {
+  clearPantryToggleTimers(state);
+  if (state.pendingPantryToggles.size === 0) return;
+  const entries = Array.from(state.pendingPantryToggles.values());
+  state.pendingPantryToggles.clear();
+  for (const entry of entries) {
+    if (entry.action === "remove" && entry.existingItem) {
+      await removeShoppingItem(app, entry.existingItem);
+    } else if (entry.action === "add") {
+      await addShoppingItem(app, shoppingFolder, entry.title, entry.targetStore);
+    }
+  }
+  await onRefresh();
+}
+
+function handlePantryTileToggle(
+  app: App,
+  shoppingFolder: string,
+  c: CatalogItem,
+  existingOnList: ShoppingItem | null,
+  tileEl: HTMLElement,
+  circleEl: HTMLElement | null,
+  fadeOnCommit: boolean,
+  state: ShoppingViewState,
+  onRefresh: () => Promise<void>
+): void {
+  const key = normKey(c.title);
+  const setVisualChecked = (checked: boolean) => {
+    tileEl.toggleClass("is-on-list", checked);
+    if (circleEl) {
+      circleEl.toggleClass("is-checked", checked);
+      circleEl.empty();
+      if (checked) setIcon(circleEl, "check");
+    }
+  };
+
+  // Tapping again during the grace period cancels the pending add/remove (accidental-tap undo)
+  if (state.pendingPantryToggles.has(key)) {
+    const prev = state.pendingPantryToggles.get(key);
+    state.pendingPantryToggles.delete(key);
+    setVisualChecked(prev?.action === "remove");
+    tileEl.removeClass("is-completing");
+    tileEl.removeClass("is-completing-out");
+    if (state.pendingPantryToggles.size === 0) {
+      clearPantryToggleTimers(state);
+    }
+    return;
+  }
+
+  // Keep other pending items steady while tapping additional tiles
+  if (state.pendingPantryFadeActive) {
+    state.pendingPantryFadeActive = false;
+    for (const entry of state.pendingPantryToggles.values()) {
+      entry.tileEl.removeClass("is-completing-out");
+    }
+  }
+
+  const action: "add" | "remove" = existingOnList ? "remove" : "add";
+  const targetStore =
+    state.pantryTargetStore !== "AUTO"
+      ? state.pantryTargetStore
+      : c.defaultStore || UNASSIGNED_STORE;
+
+  state.pendingPantryToggles.set(key, {
+    action,
+    title: c.title,
+    targetStore,
+    existingItem: existingOnList,
+    tileEl,
+    circleEl,
+    fadeOnCommit,
+  });
+
+  setVisualChecked(action === "add");
+  tileEl.addClass("is-completing");
+
+  clearPantryToggleTimers(state);
+  state.pendingPantryFadeTimer = window.setTimeout(() => {
+    state.pendingPantryFadeTimer = null;
+    state.pendingPantryFadeActive = true;
+    for (const entry of state.pendingPantryToggles.values()) {
+      if (entry.fadeOnCommit) {
+        entry.tileEl.addClass("is-completing-out");
+      }
+    }
+  }, SHOP_COMPLETION_FADE_DELAY_MS);
+
+  state.pendingPantryCommitTimer = window.setTimeout(() => {
+    state.pendingPantryCommitTimer = null;
+    void flushPantryToggles(app, shoppingFolder, state, onRefresh);
   }, SHOP_COMPLETION_COMMIT_DELAY_MS);
 }
 
@@ -2037,21 +2437,97 @@ function renderPantryMode(
 
     const restockGrid = restockSec.createDiv({ cls: "pt-shop-restock-grid" });
     for (const s of data.dueSuggestions) {
-      const row = restockGrid.createEl("button", {
-        cls: "pt-shop-restock-item",
-        attr: { type: "button" },
+      const row = restockGrid.createDiv({ cls: "pt-shop-restock-item" });
+      const mainBtn = row.createEl("button", {
+        cls: "pt-shop-restock-main",
+        attr: { type: "button", "aria-label": `Add ${s.title} to shopping list` },
       });
-      const left = row.createDiv({ cls: "pt-shop-restock-info" });
+      const left = mainBtn.createDiv({ cls: "pt-shop-restock-info" });
       left.createDiv({ cls: "pt-shop-restock-name", text: s.title });
       left.createDiv({
         cls: "pt-shop-restock-meta",
-        text: `Every ~${s.avgDays}d · last ${s.daysSinceLast}d ago · ${s.store}`,
+        text: `Every ${s.isCustomCadence ? "" : "~"}${s.avgDays}d · last ${s.daysSinceLast}d ago · ${s.store}`,
       });
-      const plus = row.createSpan({ cls: "pt-shop-restock-plus" });
+      const plus = mainBtn.createSpan({ cls: "pt-shop-restock-plus" });
       setIcon(plus, "plus");
-      row.addEventListener("click", () => {
+      mainBtn.addEventListener("click", () => {
         void (async () => {
           await addShoppingItem(app, shoppingFolder, s.title, s.store);
+          await onRefresh();
+        })();
+      });
+
+      const editBtn = row.createEl("button", {
+        cls: "pt-shop-restock-edit",
+        attr: {
+          type: "button",
+          "aria-label": `Edit ${s.title}`,
+          title: "Edit Item",
+        },
+      });
+      setIcon(editBtn, "pencil");
+      editBtn.addEventListener("click", () => {
+        const cat = findCatalogForTitle(data, s.title);
+        const existingOnList = openItemByKey.get(normKey(s.title));
+        if (cat) {
+          openEditPantryItem(app, data, cat, existingOnList, allStoreNames, shoppingFolder, onRefresh);
+        } else {
+          const initialRestockOff = isItemRestockOff(data, s.title);
+          new ShoppingItemEditorModal(app, {
+            mode: "pantry",
+            title: s.title,
+            aisle: s.department ?? "General",
+            inPantry: false,
+            store: normKey(s.store) === normKey(UNASSIGNED_STORE) ? "" : s.store,
+            recurring: false,
+            restockDays: null,
+            restockOff: initialRestockOff,
+            autoRestockDays: computeItemAutoRestockDays(data.history, s.title),
+            departments: data.departments,
+            stores: allStoreNames,
+            deleteLabel: "Dismiss",
+            onSave: async (next) => {
+              let store = next.store.trim();
+              if (store && !allStoreNames.some((st) => normKey(st) === normKey(store))) {
+                store = (await createShoppingStore(app, shoppingFolder, store)) ?? store;
+              }
+              const nextRestockDays = next.restockMode === "custom" ? next.restockDays : null;
+              await addCatalogItem(
+                app,
+                shoppingFolder,
+                next.title,
+                next.aisle ?? "General",
+                store || null,
+                next.recurring,
+                nextRestockDays
+              );
+              if (next.restockMode === "off") {
+                await setRestockDismissed(app, shoppingFolder, next.title, true);
+              } else if (initialRestockOff) {
+                await setRestockDismissed(app, shoppingFolder, next.title, false);
+              }
+              await onRefresh();
+            },
+            onDelete: async () => {
+              await dismissRestockSuggestion(app, shoppingFolder, s.title);
+              await onRefresh();
+            },
+          }).open();
+        }
+      });
+
+      const dismissBtn = row.createEl("button", {
+        cls: "pt-shop-restock-dismiss",
+        attr: {
+          type: "button",
+          "aria-label": `Dismiss ${s.title} from Due to Restock`,
+          title: "Dismiss",
+        },
+      });
+      setIcon(dismissBtn, "x");
+      dismissBtn.addEventListener("click", () => {
+        void (async () => {
+          await dismissRestockSuggestion(app, shoppingFolder, s.title);
           await onRefresh();
         })();
       });
@@ -2397,7 +2873,9 @@ function renderPantryMode(
 
   const renderPantryItem = (containerEl: HTMLElement, c: CatalogItem, variant: "chip" | "check" | "list" | "board") => {
     const existingOnList = openItemByKey.get(normKey(c.title)) ?? null;
-    const isAdded = Boolean(existingOnList);
+    const pendingToggle = state.pendingPantryToggles.get(normKey(c.title));
+    const isAdded = pendingToggle ? pendingToggle.action === "add" : Boolean(existingOnList);
+    const isPendingFade = Boolean(pendingToggle && pendingToggle.fadeOnCommit && state.pendingPantryFadeActive);
     const isPantrySel = state.selectedPantryTitles.has(c.title);
     const showPantrySel = state.selectMode || state.selectedPantryTitles.size > 0;
     const effStore = existingOnList?.store || c.defaultStore || null;
@@ -2413,7 +2891,7 @@ function renderPantryMode(
         : "pt-shop-chip";
 
     const tile = containerEl.createDiv({
-      cls: `pt-shop-pantry-tile ${variantCls} ${isAdded ? "is-on-list" : ""} ${isPantrySel ? "is-selected" : ""} ${storeColor ? "has-store-color" : ""}`,
+      cls: `pt-shop-pantry-tile ${variantCls} ${isAdded ? "is-on-list" : ""} ${pendingToggle ? "is-completing" : ""} ${isPendingFade ? "is-completing-out" : ""} ${isPantrySel ? "is-selected" : ""} ${storeColor ? "has-store-color" : ""}`,
       attr: {
         "data-pantry-title": c.title,
         draggable: showPantrySel || effGroup === "none" ? "false" : "true",
@@ -2438,6 +2916,7 @@ function renderPantryMode(
       });
     }
 
+    let circleEl: HTMLElement | null = null;
     if (showPantrySel) {
       const selBox = tile.createEl("input", {
         cls: "pt-sel-box",
@@ -2452,9 +2931,9 @@ function renderPantryMode(
         onRerender();
       });
     } else {
-      const circle = tile.createSpan({ cls: `pt-shop-check-circle ${isAdded ? "is-checked" : ""}` });
+      circleEl = tile.createSpan({ cls: `pt-shop-check-circle ${isAdded ? "is-checked" : ""}` });
       if (isAdded) {
-        setIcon(circle, "check");
+        setIcon(circleEl, "check");
       }
     }
 
@@ -2572,6 +3051,18 @@ function renderPantryMode(
     };
     tile.addEventListener("contextmenu", showTileMenu);
 
+    const moreBtn = tile.createEl("button", {
+      cls: "pt-shop-item-more",
+      attr: { type: "button", "aria-label": `Edit or manage ${c.title}`, title: "Edit Item" },
+    });
+    setIcon(moreBtn, "more-horizontal");
+    moreBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showTileMenu(e);
+    });
+    moreBtn.addEventListener("touchstart", (e) => e.stopPropagation(), { passive: true });
+
     let pressTimer: number | null = null;
     let longPressed = false;
     tile.addEventListener("touchstart", () => {
@@ -2604,18 +3095,18 @@ function renderPantryMode(
         onRerender();
         return;
       }
-      void (async () => {
-        if (existingOnList) {
-          await removeShoppingItem(app, existingOnList);
-        } else {
-          const target =
-            state.pantryTargetStore !== "AUTO"
-              ? state.pantryTargetStore
-              : c.defaultStore || UNASSIGNED_STORE;
-          await addShoppingItem(app, shoppingFolder, c.title, target);
-        }
-        await onRefresh();
-      })();
+      const fadeOnCommit = Boolean(existingOnList) && state.pantryActiveGroup === "__ON_LIST__";
+      handlePantryTileToggle(
+        app,
+        shoppingFolder,
+        c,
+        existingOnList,
+        tile,
+        circleEl,
+        fadeOnCommit,
+        state,
+        onRefresh
+      );
     });
     tile.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {

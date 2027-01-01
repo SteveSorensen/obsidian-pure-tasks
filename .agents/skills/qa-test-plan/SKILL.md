@@ -39,7 +39,7 @@ cd /Users/Steve/GitHub/PureTasks \
   && node -e 'const m=require("./manifest.json"); const [maj,min]=m.minAppVersion.split(".").map(Number); if(m.description.length>250 || /obsidian/i.test(m.description) || maj<1 || (maj===1 && min<13)) process.exit(1);'
 ```
 
-*(Whenever Obsidian's community scanner or review bot flags a new warning/error, add a matching automated check here and in `AGENTS.md` across `PureTasks`, `PureNode`, and `PureEPUB`.)*
+*(Whenever Obsidian's community scanner or review bot flags a new warning/error, add a matching automated check here and in `AGENTS.md` across `PureTasks`, `PureNode`, and `PureEPUB`. For shared design tokens/components or `src/aiKit/` fixes, edit in `/Users/Steve/GitHub/StyleGuide` — including `StyleGuide/kits/ai/` — and sync via `scripts/sync.mjs` or `scripts/sync-ai-kit.mjs`.)*
 
 ---
 

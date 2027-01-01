@@ -2017,6 +2017,7 @@ export class TaskDetailModal extends Modal {
       e.stopPropagation();
       this.activeTagsPopoverCleanup?.();
       this.activeTagsPopoverCleanup = openProjectTypePopover({
+        app: this.app,
         triggerEl: projBtn,
         clientX: e.clientX,
         clientY: e.clientY,

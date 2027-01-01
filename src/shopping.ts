@@ -29,6 +29,7 @@ export interface CatalogItem {
   department: string;
   defaultStore: string | null;
   recurring: boolean;
+  restockDays: number | null;
   lineNumber: number;
 }
 
@@ -43,6 +44,7 @@ export interface RestockSuggestion {
   store: string;
   department: string | null;
   avgDays: number;
+  isCustomCadence?: boolean;
   daysSinceLast: number;
   purchaseCount: number;
   lastBought: string;
@@ -54,6 +56,7 @@ export interface ShoppingData {
   catalog: CatalogItem[];
   departments: string[];
   excludedUsuals: string[];
+  dismissedRestock: string[];
   history: ShoppingHistoryEntry[];
   dueSuggestions: RestockSuggestion[];
   totalOpen: number;
@@ -64,25 +67,42 @@ const CHECKBOX_RE = /^\s*-\s+\[([ xX])\]\s+(.*)$/;
 const CATALOG_ITEM_RE = /^\s*(?:-\s+(?:\[[ xX]\]\s+)?)?(.*?)(?:\s+@([^\s@][^@]*?))?\s*$/;
 
 const RECURRING_TAG_RE = /\s+#recurring\s*$/i;
+const RESTOCK_DAYS_RE = /\s+~(\d+)d\s*$/i;
 
 function splitCatalogLine(
   trimmed: string
-): { title: string; store: string | null; recurring: boolean } | null {
+): { title: string; store: string | null; recurring: boolean; restockDays: number | null } | null {
   let body = trimmed;
   let recurring = false;
   if (RECURRING_TAG_RE.test(body)) {
     recurring = true;
     body = body.replace(RECURRING_TAG_RE, "");
   }
+  let restockDays: number | null = null;
+  const rm = body.match(RESTOCK_DAYS_RE);
+  if (rm) {
+    const n = parseInt(rm[1], 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 365) restockDays = n;
+    body = body.replace(RESTOCK_DAYS_RE, "");
+  }
   const m = body.match(CATALOG_ITEM_RE);
   if (!m) return null;
-  return { title: (m[1] || "").trim(), store: m[2] ? m[2].trim() : null, recurring };
+  return { title: (m[1] || "").trim(), store: m[2] ? m[2].trim() : null, recurring, restockDays };
 }
 
-function catalogLineText(title: string, store: string | null, recurring: boolean): string {
+function catalogLineText(
+  title: string,
+  store: string | null,
+  recurring: boolean,
+  restockDays: number | null = null
+): string {
   const suffix =
     store && normalizeKey(store) !== normalizeKey(UNASSIGNED_STORE) ? ` @${store.trim()}` : "";
-  return `- ${title.trim()}${suffix}${recurring ? " #recurring" : ""}`;
+  const cadence =
+    restockDays && Number.isFinite(restockDays) && restockDays >= 1
+      ? ` ~${Math.round(restockDays)}d`
+      : "";
+  return `- ${title.trim()}${suffix}${cadence}${recurring ? " #recurring" : ""}`;
 }
 
 function normalizeKey(s: string): string {
@@ -201,13 +221,14 @@ export function parseCatalogFile(content: string): { items: CatalogItem[]; depar
     if (!trimmed.startsWith("- ")) continue;
     const parts = splitCatalogLine(trimmed);
     if (!parts || !parts.title) continue;
-    const { title, store: defaultStore, recurring } = parts;
+    const { title, store: defaultStore, recurring, restockDays } = parts;
     if (!departments.includes(currentDept)) departments.push(currentDept);
     items.push({
       title,
       department: currentDept,
       defaultStore,
       recurring,
+      restockDays,
       lineNumber: i,
     });
   }
@@ -215,11 +236,41 @@ export function parseCatalogFile(content: string): { items: CatalogItem[]; depar
   return { items, departments };
 }
 
+export function computeItemAutoRestockDays(
+  history: ShoppingHistoryEntry[],
+  title: string
+): number | null {
+  const targetKey = normalizeKey(title);
+  if (!targetKey) return null;
+  const entries = history
+    .filter((h) => normalizeKey(h.item) === targetKey)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const uniqueDates: ShoppingHistoryEntry[] = [];
+  for (const e of entries) {
+    if (uniqueDates.length === 0 || uniqueDates[uniqueDates.length - 1].date !== e.date) {
+      uniqueDates.push(e);
+    }
+  }
+  if (uniqueDates.length < 2) return null;
+  let totalGap = 0;
+  let gapCount = 0;
+  for (let i = 1; i < uniqueDates.length; i++) {
+    const gap = daysBetweenISO(uniqueDates[i - 1].date, uniqueDates[i].date);
+    if (gap > 0) {
+      totalGap += gap;
+      gapCount++;
+    }
+  }
+  if (gapCount === 0) return null;
+  return Math.max(2, Math.round(totalGap / gapCount));
+}
+
 export function computeRestockSuggestions(
   history: ShoppingHistoryEntry[],
   catalog: CatalogItem[],
   openItemKeys: Set<string>,
-  today: string = todayISO()
+  today: string = todayISO(),
+  dismissedKeys?: Set<string>
 ): RestockSuggestion[] {
   const byKey = new Map<string, ShoppingHistoryEntry[]>();
   for (const h of history) {
@@ -238,6 +289,7 @@ export function computeRestockSuggestions(
   const suggestions: RestockSuggestion[] = [];
   for (const [key, entries] of byKey.entries()) {
     if (openItemKeys.has(key)) continue;
+    if (dismissedKeys?.has(key)) continue;
     const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date));
     // Deduplicate same-day purchases
     const uniqueDates: ShoppingHistoryEntry[] = [];
@@ -246,31 +298,42 @@ export function computeRestockSuggestions(
         uniqueDates.push(e);
       }
     }
-    if (uniqueDates.length < 2) continue;
 
-    let totalGap = 0;
-    let gapCount = 0;
-    for (let i = 1; i < uniqueDates.length; i++) {
-      const gap = daysBetweenISO(uniqueDates[i - 1].date, uniqueDates[i].date);
-      if (gap > 0) {
-        totalGap += gap;
-        gapCount++;
+    const cat = catalogMap.get(key);
+    const customDays = cat?.restockDays ?? null;
+    let avgDays: number;
+    let isCustomCadence = false;
+
+    if (customDays && customDays >= 1) {
+      if (uniqueDates.length < 1) continue;
+      avgDays = customDays;
+      isCustomCadence = true;
+    } else {
+      if (uniqueDates.length < 2) continue;
+      let totalGap = 0;
+      let gapCount = 0;
+      for (let i = 1; i < uniqueDates.length; i++) {
+        const gap = daysBetweenISO(uniqueDates[i - 1].date, uniqueDates[i].date);
+        if (gap > 0) {
+          totalGap += gap;
+          gapCount++;
+        }
       }
+      if (gapCount === 0) continue;
+      avgDays = Math.max(2, Math.round(totalGap / gapCount));
     }
-    if (gapCount === 0) continue;
 
-    const avgDays = Math.max(2, Math.round(totalGap / gapCount));
     const latest = uniqueDates[uniqueDates.length - 1];
     const daysSinceLast = daysBetweenISO(latest.date, today);
     const urgency = daysSinceLast / avgDays;
 
     if (urgency >= 0.85) {
-      const cat = catalogMap.get(key);
       suggestions.push({
         title: cat?.title || latest.item,
         store: cat?.defaultStore || latest.store || UNASSIGNED_STORE,
         department: cat?.department ?? null,
         avgDays,
+        isCustomCadence,
         daysSinceLast,
         purchaseCount: uniqueDates.length,
         lastBought: latest.date,
@@ -337,6 +400,10 @@ export function parseExcludedUsuals(content: string): string[] {
   return parseCatalogFrontmatterList(content, "excluded_usuals");
 }
 
+export function parseDismissedRestock(content: string): string[] {
+  return parseCatalogFrontmatterList(content, "dismissed_restock");
+}
+
 export async function loadShoppingData(
   app: App,
   tasksFolder: string,
@@ -349,6 +416,7 @@ export async function loadShoppingData(
   let departments: string[] = [];
   let storeOrder: string[] = [];
   let excludedUsuals: string[] = [];
+  let dismissedRestock: string[] = [];
 
   if (folderAbstract instanceof TFolder) {
     const mdFiles = folderAbstract.children
@@ -364,6 +432,7 @@ export async function loadShoppingData(
           departments = parsed.departments;
           storeOrder = parseStoreOrder(content);
           excludedUsuals = parseExcludedUsuals(content);
+          dismissedRestock = parseDismissedRestock(content);
         }
         continue;
       }
@@ -408,13 +477,17 @@ export async function loadShoppingData(
   }
 
   const history = await readShoppingHistory(app, tasksFolder);
-  const dueSuggestions = computeRestockSuggestions(history, catalog, openItemKeys);
+  const hiddenRestockKeys = new Set(
+    [...dismissedRestock, ...excludedUsuals].map((t) => normalizeKey(t))
+  );
+  const dueSuggestions = computeRestockSuggestions(history, catalog, openItemKeys, todayISO(), hiddenRestockKeys);
 
   return {
     stores,
     catalog,
     departments,
     excludedUsuals,
+    dismissedRestock,
     history,
     dueSuggestions,
     totalOpen,
@@ -625,7 +698,7 @@ export async function setCatalogDefaultStore(
     const parts = splitCatalogLine(trimmed);
     if (!parts) continue;
     if (normalizeKey(parts.title) === targetKey) {
-      lines[i] = catalogLineText(parts.title || itemTitle, storeName, parts.recurring);
+      lines[i] = catalogLineText(parts.title || itemTitle, storeName, parts.recurring, parts.restockDays);
       await app.vault.modify(file, lines.join("\n"));
       return true;
     }
@@ -646,14 +719,15 @@ export async function addCatalogItem(
   title: string,
   department: string,
   defaultStore: string | null,
-  recurring = false
+  recurring = false,
+  restockDays: number | null = null
 ): Promise<boolean> {
   const cleanTitle = title.trim();
   if (!cleanTitle) return false;
   const dept = department.trim() || "General";
   const cleanFolder = await ensureShoppingFolder(app, shoppingFolder);
   const catPath = `${cleanFolder}/${CATALOG_FILENAME}`;
-  const newLine = catalogLineText(cleanTitle, defaultStore, recurring);
+  const newLine = catalogLineText(cleanTitle, defaultStore, recurring, restockDays);
 
   const file = app.vault.getAbstractFileByPath(catPath);
   if (!(file instanceof TFile)) {
@@ -755,7 +829,7 @@ export async function bulkSetCatalogDefaultStore(
     if (!parts) continue;
     const k = normalizeKey(parts.title);
     if (targetKeys.has(k)) {
-      lines[i] = catalogLineText(parts.title, storeName, parts.recurring);
+      lines[i] = catalogLineText(parts.title, storeName, parts.recurring, parts.restockDays);
       matched.add(k);
       updated++;
     }
@@ -815,7 +889,7 @@ export async function bulkSetCatalogRecurring(
     if (!parts) continue;
     const k = normalizeKey(parts.title);
     if (targetKeys.has(k)) {
-      lines[i] = catalogLineText(parts.title, parts.store, recurring);
+      lines[i] = catalogLineText(parts.title, parts.store, recurring, parts.restockDays);
       matched.add(k);
       updated++;
     }
@@ -877,7 +951,7 @@ export async function bulkMoveCatalogAisle(
       if (parts) {
         const k = normalizeKey(parts.title);
         if (targetKeys.has(k)) {
-          extracted.push(catalogLineText(parts.title, parts.store, parts.recurring));
+          extracted.push(catalogLineText(parts.title, parts.store, parts.recurring, parts.restockDays));
           matched.add(k);
           continue;
         }
@@ -965,7 +1039,13 @@ export async function updateCatalogItem(
   app: App,
   shoppingFolder: string,
   original: CatalogItem,
-  next: { title: string; department: string; defaultStore: string | null; recurring?: boolean }
+  next: {
+    title: string;
+    department: string;
+    defaultStore: string | null;
+    recurring?: boolean;
+    restockDays?: number | null;
+  }
 ): Promise<void> {
   const cleanTitle = next.title.trim();
   const cleanDept = next.department.trim() || original.department || "General";
@@ -977,7 +1057,8 @@ export async function updateCatalogItem(
   if (!(file instanceof TFile)) return;
 
   const recurring = next.recurring ?? original.recurring;
-  const updatedLine = catalogLineText(cleanTitle, next.defaultStore, recurring);
+  const restockDays = next.restockDays !== undefined ? next.restockDays : original.restockDays;
+  const updatedLine = catalogLineText(cleanTitle, next.defaultStore, recurring, restockDays);
 
   // Same aisle -> edit in place
   if (normalizeKey(cleanDept) === normalizeKey(original.department)) {
@@ -992,7 +1073,7 @@ export async function updateCatalogItem(
 
   // Moved to a different aisle -> remove old line, then insert under target ## Aisle
   await removeCatalogItem(app, shoppingFolder, original.lineNumber);
-  await addCatalogItem(app, shoppingFolder, cleanTitle, cleanDept, next.defaultStore, recurring);
+  await addCatalogItem(app, shoppingFolder, cleanTitle, cleanDept, next.defaultStore, recurring, restockDays);
 }
 
 export async function setCatalogRecurring(
@@ -1174,6 +1255,62 @@ export async function addCatalogUsual(
       excluded.filter((t) => normalizeKey(t) !== targetKey)
     );
   }
+  const dismissed = parseDismissedRestock(content);
+  if (dismissed.some((t) => normalizeKey(t) === targetKey)) {
+    await saveCatalogFrontmatterList(
+      app,
+      shoppingFolder,
+      "dismissed_restock",
+      dismissed.filter((t) => normalizeKey(t) !== targetKey)
+    );
+  }
+}
+
+export async function setRestockDismissed(
+  app: App,
+  shoppingFolder: string,
+  title: string,
+  dismissed: boolean
+): Promise<void> {
+  const cleanTitle = title.trim();
+  if (!cleanTitle) return;
+  const file = await ensureCatalogFile(app, shoppingFolder);
+  const content = await app.vault.read(file);
+  const targetKey = normalizeKey(cleanTitle);
+
+  const curDismissed = parseDismissedRestock(content);
+  const hasDismissed = curDismissed.some((t) => normalizeKey(t) === targetKey);
+  if (dismissed && !hasDismissed) {
+    await saveCatalogFrontmatterList(app, shoppingFolder, "dismissed_restock", [
+      ...curDismissed,
+      cleanTitle,
+    ]);
+  } else if (!dismissed) {
+    if (hasDismissed) {
+      await saveCatalogFrontmatterList(
+        app,
+        shoppingFolder,
+        "dismissed_restock",
+        curDismissed.filter((t) => normalizeKey(t) !== targetKey)
+      );
+    }
+    const excluded = parseExcludedUsuals(content);
+    if (excluded.some((t) => normalizeKey(t) === targetKey)) {
+      await saveExcludedUsuals(
+        app,
+        shoppingFolder,
+        excluded.filter((t) => normalizeKey(t) !== targetKey)
+      );
+    }
+  }
+}
+
+export async function dismissRestockSuggestion(
+  app: App,
+  shoppingFolder: string,
+  title: string
+): Promise<void> {
+  await setRestockDismissed(app, shoppingFolder, title, true);
 }
 
 export async function removeCatalogUsual(
@@ -1212,6 +1349,15 @@ export async function restoreExcludedUsual(
       excluded.filter((t) => normalizeKey(t) !== targetKey)
     );
   }
+  const dismissed = parseDismissedRestock(content);
+  if (dismissed.some((t) => normalizeKey(t) === targetKey)) {
+    await saveCatalogFrontmatterList(
+      app,
+      shoppingFolder,
+      "dismissed_restock",
+      dismissed.filter((t) => normalizeKey(t) !== targetKey)
+    );
+  }
 }
 
 export async function renameShoppingStore(
@@ -1246,7 +1392,7 @@ export async function renameShoppingStore(
         if (!trimmed.startsWith("- ")) return line;
         const parts = splitCatalogLine(trimmed);
         if (!parts || !parts.store || normalizeKey(parts.store) !== oldKey) return line;
-        return catalogLineText(parts.title, newName, parts.recurring);
+        return catalogLineText(parts.title, newName, parts.recurring, parts.restockDays);
       })
       .join("\n");
 
@@ -1300,7 +1446,7 @@ export async function deleteShoppingStore(
         const parts = splitCatalogLine(trimmed);
         if (!parts || !parts.store || normalizeKey(parts.store) !== targetKey) return line;
         clearedDefaults++;
-        return catalogLineText(parts.title, null, parts.recurring);
+        return catalogLineText(parts.title, null, parts.recurring, parts.restockDays);
       })
       .join("\n");
 

@@ -1,4 +1,4 @@
-import { App, Menu, Modal, Notice, setIcon } from "obsidian";
+import { App, Menu, Modal, Notice, Scope, setIcon } from "obsidian";
 import type PureTasksPlugin from "./main";
 import { cloneTaskNote, createOrMergeTaskNote, createProjectFolder, loadVaultData, reopenTaskNote } from "./parser";
 import { openDatePopover, TaskDetailModal } from "./taskDetailModal";
@@ -37,6 +37,7 @@ export async function createProjectEntry(
 }
 
 export function openProjectTypePopover(opts: {
+  app?: App;
   triggerEl: HTMLElement | null;
   clientX: number;
   clientY: number;
@@ -88,9 +89,13 @@ export function openProjectTypePopover(opts: {
     navItems[activeIdx]?.el.scrollIntoView({ block: "nearest" });
   };
 
+  const popScope = opts.app ? new Scope() : null;
   const cleanup = () => {
     if (closed) return;
     closed = true;
+    if (popScope && opts.app) {
+      opts.app.keymap.popScope(popScope);
+    }
     document.removeEventListener("mousedown", onOutside);
     window.removeEventListener("keydown", onKey, true);
     pop.remove();
@@ -409,8 +414,23 @@ export function openProjectTypePopover(opts: {
       cleanup();
     }
   };
-  // Attach Escape capture immediately on window so batched click+Escape peels off
-  // only this popover and never leaks through to an enclosing Obsidian Modal.
+  // Push a keymap Scope when app is provided so Escape peels off only this popover
+  // before Obsidian's enclosing Modal scope handles it.
+  if (popScope && opts.app) {
+    popScope.register([], "Escape", () => {
+      if (addingSubForFolder || addingProject) {
+        addingSubForFolder = null;
+        addingProject = false;
+        renderList();
+        renderFooter();
+        filterInput.focus();
+        return false;
+      }
+      cleanup();
+      return false;
+    });
+    opts.app.keymap.pushScope(popScope);
+  }
   window.addEventListener("keydown", onKey, true);
   window.setTimeout(() => {
     if (closed) return;
